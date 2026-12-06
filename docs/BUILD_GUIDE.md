@@ -1,5 +1,16 @@
 # Сборка минимального приложения
 
+## Editor C# project-build process service (09.122)
+
+The service is part of `astro_editor`; its Windows unit test launches a controlled copy of its own test binary as a fake PowerShell child. Build and run the focused integration set from an x64 Visual Studio 2022 Developer environment:
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_editor astro_editor_csharp_project_build_process_tests --parallel 8
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(runtime\.csharp_project_build\.integration|editor\.csharp_code_workspace\.unit|editor\.executable_path\.unit|editor\.csharp_project_build_process\.unit|editor\.native_editor_appcontainer_benchmark\.integration)$"
+```
+
+The test does not need PowerShell or launch C# source. It validates process argument parsing, inherited standard handles, output capture, and exit status. It does not test the five-minute timeout by waiting five minutes. See D405 and [09.122 report](reports/09.122-csharp-project-build-process-service.md).
+
 ## Editor executable-path service (09.121)
 
 The helper is part of `astro_editor`; its Windows unit test checks the running executable path. From an x64 MSVC developer shell:

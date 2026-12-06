@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Editor C# project-build process boundary (09.122)
+
+`buildCSharpProjectWin32()` owns only the existing click-triggered PowerShell project-build process and returns its exit code plus captured output. It preserves `SearchPathW(pwsh.exe)`, inherited standard handles (`NUL` input and a temporary combined stdout/stderr log), the project-root working directory, `CreateProcessW`, and the 300-second timeout/124 termination code. This is not a sandbox and does not execute editor AI proposals. Metadata validation, AppContainer, and game-test worker launch remain separate Windows-specific paths. See D405 and [09.122 report](reports/09.122-csharp-project-build-process-service.md).
+
 ## Editor executable path boundary (09.121)
 
 `resolveCurrentEditorExecutablePath()` exposes the running executable path through `astro::core::Result<std::filesystem::path>`. The Win32 implementation is isolated in `EditorExecutablePathWin32.cpp`; Editor benchmark capture validation, optimization evidence sizing and TGA comparison use the same validated result. This extracts only executable-path lookup. Process creation, AppContainer checks, metadata workers and C# game-test sandbox remain Windows-specific and are not represented as portable. See D404 and [09.121 report](reports/09.121-editor-executable-path-service.md).

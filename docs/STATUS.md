@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.122 C# project-build process service
+
+Implemented the Win32 process boundary for the existing C# project-build action. Editor Release build succeeded; focused regression passed **5/5**. Full Windows x64 Release CTest passed **181, failed 0, skipped 1 of 182 in 336.95 s**; the conditional mixed-DPI smoke skipped because available displays shared one scale. The service preserves current child arguments, inherited standard handles, project working directory, temporary-log capture, five-minute timeout and exit behavior. No C# metadata/game-test sandbox code changed. Stage 09 remains open; see D405 and [09.122](reports/09.122-csharp-project-build-process-service.md).
+
 ## Stage 09 continuation — 09.121 Editor executable-path service
 
 Три вызова `GetModuleFileNameW` перенесены в `EditorExecutablePathWin32.cpp`; `main.cpp` использует проверяемый `Result<filesystem::path>`. Поведение benchmark capture, размера exe в optimization report и TGA comparison сохранено. Новый unit и focused benchmark/AppContainer набор: **4/4**. Полный Windows Release CTest: **180 passed, 0 failed, 1 условный equal-scale mixed-DPI skip из 181 за 339.25 s**. Остальные process/AppContainer/C# worker API ещё Windows-only; Linux Editor не включён. См. D404 и [09.121](reports/09.121-editor-executable-path-service.md).

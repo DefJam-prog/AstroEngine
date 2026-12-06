@@ -12,6 +12,7 @@
 #include "CSharpBuildManifest.hpp"
 #include "CSharpMetadataDiagnostics.hpp"
 #include "EditorExecutablePath.hpp"
+#include "CSharpProjectBuild.hpp"
 #if defined(ASTRO_EDITOR_CSHARP_SANDBOX_WORKER) && defined(ASTRO_EDITOR_METADATA_VALIDATOR_DLL) && defined(ASTRO_EDITOR_DOTNET_ROOT)
 #include "CSharpSandboxGameTest.hpp"
 #endif
@@ -286,97 +287,6 @@ using astro::scene::Entity;
 using astro::scene::EntityId;
 using astro::scene::Scene;
 using Microsoft::WRL::ComPtr;
-
-struct CSharpBuildResult final { DWORD exitCode{1}; std::string output; };
-
-std::wstring quoteProcessArgument(const std::wstring& value)
-{
-    std::wstring result = L"\"";
-    std::size_t slashes = 0;
-    for (const wchar_t ch : value)
-    {
-        if (ch == L'\\') { ++slashes; continue; }
-        if (ch == L'\"') { result.append(slashes * 2 + 1, L'\\'); result.push_back(ch); slashes = 0; continue; }
-        result.append(slashes, L'\\');
-        slashes = 0;
-        result.push_back(ch);
-    }
-    result.append(slashes * 2, L'\\');
-    result.push_back(L'\"');
-    return result;
-}
-
-CSharpBuildResult buildCSharpProject(const std::filesystem::path& projectRoot)
-{
-    CSharpBuildResult result;
-#if defined(ASTRO_EDITOR_DOTNET_ROOT)
-    const auto outputPath = std::filesystem::temp_directory_path()
-        / (L"astro-csharp-build-output-" + std::to_wstring(GetCurrentProcessId()) + L"-"
-            + std::to_wstring(GetTickCount64()) + L".log");
-    std::error_code ec;
-    SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-    HANDLE output = CreateFileW(outputPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-        &inheritable, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (output == INVALID_HANDLE_VALUE) { result.output = "Cannot create C# build log"; return result; }
-    HANDLE input = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-        &inheritable, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (input == INVALID_HANDLE_VALUE)
-    {
-        CloseHandle(output);
-        std::filesystem::remove(outputPath, ec);
-        result.output = "Cannot open a non-interactive input handle for C# build";
-        return result;
-    }
-    wchar_t pwsh[MAX_PATH]{};
-    if (!SearchPathW(nullptr, L"pwsh.exe", nullptr, MAX_PATH, pwsh, nullptr))
-    {
-        CloseHandle(output);
-        CloseHandle(input);
-        std::filesystem::remove(outputPath, ec);
-        result.output = "PowerShell 7 (pwsh.exe) is not available on PATH";
-        return result;
-    }
-    const std::filesystem::path script = pathFromUtf8(ASTRO_EDITOR_REPOSITORY_ROOT)
-        / L"tools" / L"csharp" / L"build-project.ps1";
-    std::wstring command = quoteProcessArgument(pwsh) + L" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "
-        + quoteProcessArgument(script.wstring()) + L" -ProjectRoot " + quoteProcessArgument(projectRoot.wstring())
-        + L" -DotnetRoot " + quoteProcessArgument(pathFromUtf8(ASTRO_EDITOR_DOTNET_ROOT).wstring());
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdOutput = output;
-    startup.hStdError = output;
-    startup.hStdInput = input;
-    PROCESS_INFORMATION process{};
-    const BOOL started = CreateProcessW(pwsh, command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
-        nullptr, projectRoot.c_str(), &startup, &process);
-    CloseHandle(output);
-    CloseHandle(input);
-    if (!started)
-    {
-        std::filesystem::remove(outputPath, ec);
-        result.output = "Could not start PowerShell C# build (Windows error " + std::to_string(GetLastError()) + ")";
-        return result;
-    }
-    const DWORD waitResult = WaitForSingleObject(process.hProcess, 300000);
-    if (waitResult == WAIT_TIMEOUT)
-    {
-        TerminateProcess(process.hProcess, 124);
-        WaitForSingleObject(process.hProcess, 5000);
-        result.exitCode = 124;
-    }
-    else GetExitCodeProcess(process.hProcess, &result.exitCode);
-    CloseHandle(process.hThread);
-    CloseHandle(process.hProcess);
-    std::ifstream log(outputPath, std::ios::binary);
-    result.output.assign(std::istreambuf_iterator<char>(log), std::istreambuf_iterator<char>());
-    std::filesystem::remove(outputPath, ec);
-#else
-    (void)projectRoot;
-    result.output = "C# project build is unavailable in this Editor configuration";
-#endif
-    return result;
-}
 
 std::string detectConfiguredCSharpSdk()
 {
@@ -7236,7 +7146,7 @@ public:
         bool pendingCSharpCodeCreate = false;
         bool csharpCodeWorkspaceDrawn = false;
         bool csharpBuildRunning = false;
-        std::future<CSharpBuildResult> csharpBuildFuture;
+        std::future<astro::editor::CSharpBuildResult> csharpBuildFuture;
         bool csharpMetadataValidationRunning = false;
         std::future<astro::editor::CSharpMetadataValidationResult> csharpMetadataValidationFuture;
         std::string csharpMetadataValidationOutput;
@@ -13584,7 +13494,9 @@ public:
                                     csharpCodeDiagnostics.clear();
                                     csharpCodeBuildOutput.clear();
                                     csharpBuildFuture = std::async(std::launch::async, [root = activeProjectRoot] {
-                                        return buildCSharpProject(root);
+                                        return astro::editor::buildCSharpProjectWin32(root,
+                                            pathFromUtf8(ASTRO_EDITOR_REPOSITORY_ROOT),
+                                            pathFromUtf8(ASTRO_EDITOR_DOTNET_ROOT));
                                     });
                                     csharpCodeMessage = tr("C# project build started");
                                 }
@@ -13615,7 +13527,7 @@ public:
                         if (csharpBuildRunning && csharpBuildFuture.valid()
                             && csharpBuildFuture.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
                         {
-                            CSharpBuildResult result;
+                            astro::editor::CSharpBuildResult result;
                             try { result = csharpBuildFuture.get(); }
                             catch (const std::exception& error) { result.output = error.what(); }
                             csharpBuildRunning = false;

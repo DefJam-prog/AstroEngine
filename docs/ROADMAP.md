@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.122 C# project-build process service
+
+Extracted the existing Windows PowerShell project-build child process from `editor/main.cpp` into `CSharpProjectBuildWin32`. The fake-child unit test covers command-line parsing with Unicode/space-containing paths, non-interactive input, combined output, exit-code propagation, and the no-SDK diagnostic. Focused regression passed **5/5**; full Windows Release CTest passed **181/182**, with zero failures and one conditional mixed-DPI skip. Existing C# build integration and AppContainer benchmark remain regression checks. This narrows the Editor source boundary; it does not provide a sandbox or enable Linux Editor. See D405 and [09.122 report](reports/09.122-csharp-project-build-process-service.md).
+
 ## Stage 09 continuation — 09.121 Editor executable-path service
 
 Centralized the three Editor executable-path queries behind `resolveCurrentEditorExecutablePath()` and a Win32-only implementation; call sites retain their prior failure diagnostics and fallback behavior. The new Windows unit test and benchmark/AppContainer focused set passed **4/4**. Full Release CTest passed **180 passed, 0 failed, 1 conditional equal-scale mixed-DPI skip (181 total) in 339.25 s**. Other process/sandbox APIs remain Windows-specific, so Linux Editor remains gated. See D404 and [09.121 report](reports/09.121-editor-executable-path-service.md).

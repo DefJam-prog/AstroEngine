@@ -2262,3 +2262,7 @@ Do not make the Linux Editor appear buildable by merely excluding `CSharpMetadat
 # D404 — Centralize Editor executable-path lookup (09.121)
 
 Move `GetModuleFileNameW` into `EditorExecutablePathWin32.cpp` and expose a checked `Result<filesystem::path>` to Editor call sites. Preserve the existing 32768-character bound and each caller's diagnostic behavior. Cover the resolved path with a Windows unit test and run benchmark/AppContainer and full Release regressions. This is a narrow Windows implementation boundary; it does not abstract process launch, AppContainer, C# workers, or enable Linux Editor. See [09.121 report](reports/09.121-editor-executable-path-service.md).
+
+# D405 — Isolate the existing Editor C# project-build process (09.122)
+
+Move only the click-triggered C# project-build `CreateProcessW` flow into `CSharpProjectBuildWin32`. Preserve `pwsh.exe` lookup, argument order/quoting, inherited `NUL` input and combined temporary output handles, project-root working directory, 300000 ms timeout, termination code 124, exit-code reporting and diagnostics. Verify process argument parsing and captured output through a controlled fake child, alongside the existing C# build and AppContainer regressions. Do not treat this ordinary project build as a sandbox and do not change metadata-validation or game-test worker isolation. This does not enable non-Windows Editor. See [09.122 report](reports/09.122-csharp-project-build-process-service.md).

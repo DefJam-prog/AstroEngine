@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — C# project-build process service (09.122)
+
+The Editor's project-build button now calls a small Win32 service instead of keeping PowerShell process setup in `editor/main.cpp`. It retains `pwsh.exe` lookup, non-interactive standard handles, project-root working directory, five-minute timeout, exit code, and captured log. A Windows test launches a controlled fake `pwsh.exe` and checks argument parsing for Unicode/space-containing paths and captured output. Focused regression passed **5/5**; full Windows Release CTest passed **181/182**, with one conditional mixed-DPI skip and zero failures. This remains a normal user-triggered project build, not a sandbox; metadata and game-test workers were not changed. See D405 and [09.122](docs/reports/09.122-csharp-project-build-process-service.md).
+
 ## Stage 09 continuation — Editor executable-path service (09.121)
 
 Moved the three Editor `GetModuleFileNameW` lookups into `EditorExecutablePathWin32.cpp` behind a `Result<filesystem::path>` interface. Benchmark capture validation, optimization-report executable size, and TGA comparison preserve their prior behavior. The new path unit test passed, focused benchmark/AppContainer checks passed **4/4**, and full Windows Release CTest passed **180 passed, 0 failed, 1 conditional mixed-DPI skip of 181 in 339.25 s**. Other process and AppContainer calls remain Win32-specific; Linux Editor is still gated. See [09.121](docs/reports/09.121-editor-executable-path-service.md), D404.

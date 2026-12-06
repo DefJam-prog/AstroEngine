@@ -1,5 +1,17 @@
 # Проверки и критерии готовности функций
 
+## 09.122 — Editor C# project-build process service
+
+From an x64 Visual Studio 2022 Developer environment:
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_editor astro_editor_csharp_project_build_process_tests --parallel 8
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(runtime\.csharp_project_build\.integration|editor\.csharp_code_workspace\.unit|editor\.executable_path\.unit|editor\.csharp_project_build_process\.unit|editor\.native_editor_appcontainer_benchmark\.integration)$"
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1
+```
+
+The process unit test stages itself as `pwsh.exe` in a unique temporary directory, restricts child lookup to that fake, then checks the real `CreateProcessW`/handle/output path without invoking PowerShell or compiling user project code. It covers Unicode and spaces in project/script/SDK paths, non-interactive stdin, captured arguments/output, success and nonzero exit codes, and the unchanged missing-SDK diagnostic. The full suite result and log path are recorded in [09.122 report](reports/09.122-csharp-project-build-process-service.md). The unit does not wait five minutes to exercise timeout termination; the implementation retains the prior 300-second timeout and 124 code. The project-build action is not a sandbox.
+
 ## 09.121 — Editor executable-path service
 
 Build in the Visual Studio 2022 x64 developer environment and run the focused set:

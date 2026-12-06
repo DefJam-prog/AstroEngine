@@ -525,10 +525,21 @@ core::Result<void> registerSceneCommands(core::CommandRegistry& commands, Scene&
         [&scene](core::EngineContext&, const SetSpriteRendererPayload& payload, core::CommandTransaction& transaction) {
             const auto* existing = scene.spriteRenderer(payload.entity);
             const auto before = existing ? std::optional<SpriteRendererComponent>{*existing} : std::nullopt;
+            auto after = std::make_shared<std::optional<SpriteRendererComponent>>();
             return transaction.addStep("set SpriteRenderer",
-                [&scene, payload] { return scene.setSpriteRenderer(payload.entity, payload.texture, payload.visible); },
+                [&scene, payload, after] {
+                    if (*after) return scene.restoreSpriteRenderer(payload.entity, **after);
+                    auto applied = scene.setSpriteRenderer(payload.entity, payload.texture, payload.visible);
+                    if (!applied) return applied;
+                    const auto* component = scene.spriteRenderer(payload.entity);
+                    if (!component)
+                        return core::Result<void>::failure({core::ErrorCode::InternalError,
+                            "SpriteRenderer assignment could not be read back"});
+                    after->emplace(*component);
+                    return core::Result<void>::success();
+                },
                 [&scene, entity = payload.entity, before] {
-                    if (before) return scene.setSpriteRenderer(entity, before->texture, before->visible);
+                    if (before) return scene.restoreSpriteRenderer(entity, *before);
                     return scene.removeSpriteRenderer(entity);
                 });
         });

@@ -1,6 +1,12 @@
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+if(WIN32)
+    find_program(ASTRO_PWSH_EXECUTABLE NAMES pwsh)
+    find_program(ASTRO_GIT_EXECUTABLE NAMES git)
+endif()
+set(ASTRO_CANDIDATE_SNAPSHOT_MANIFEST "" CACHE FILEPATH
+    "Explicit native candidate snapshot manifest for post-build provenance")
 set(imgui "${ASTRO_SPIKE_DEPS}/imgui")
-add_executable(astro_editor main.cpp ProjectFile.cpp ProjectPathPolicy.cpp Localization.cpp AssetBrowserModel.cpp SceneViewRenderPolicy.cpp EditorUiScalePolicy.cpp EditorWorkspaceLayoutPolicy.cpp CSharpPlayApproval.cpp CSharpCodeWorkspace.cpp CSharpBuildManifest.cpp CSharpMetadataDiagnostics.cpp VulkanSurfaceFormatProbe.cpp)
+add_executable(astro_editor main.cpp ProjectFile.cpp ProjectPathPolicy.cpp SdlBgfxWindowContext.cpp Localization.cpp AssetBrowserModel.cpp SceneViewRenderPolicy.cpp EditorUiScalePolicy.cpp EditorWorkspaceLayoutPolicy.cpp CSharpPlayApproval.cpp CSharpCodeWorkspace.cpp CSharpCodeChangeReview.cpp CSharpBuildManifest.cpp CSharpMetadataDiagnostics.cpp VulkanSurfaceFormatProbe.cpp)
 target_compile_features(astro_editor PRIVATE cxx_std_20)
 set_target_properties(astro_editor PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(astro_editor PRIVATE /W4 /EHsc /utf-8 /Zc:__cplusplus /Zc:preprocessor)
@@ -12,9 +18,31 @@ target_include_directories(astro_editor PRIVATE
     "${ASTRO_SPIKE_DEPS}/bgfx/include" "${ASTRO_SPIKE_DEPS}/bgfx/3rdparty/khronos/vulkan-local"
     "${ASTRO_SPIKE_DEPS}/bx/include"
     "${ASTRO_SPIKE_DEPS}/bgfx/examples/common/imgui")
-target_link_libraries(astro_editor PRIVATE astro_ai_editor astro_core astro_scene astro_scene_render2d astro_visual_logic astro_ui_editor astro_runtime_session astro_runtime_animation astro_runtime_camera astro_runtime_sdl_input astro_save_editor spike_imgui spike_bgfx spike_bimg spike_bx
+target_link_libraries(astro_editor PRIVATE astro_ai_editor astro_ai_optimization_review astro_core astro_scene astro_scene_render2d astro_visual_logic astro_ui_editor astro_runtime_session astro_runtime_animation astro_runtime_camera astro_runtime_sdl_input astro_save_editor spike_imgui spike_bgfx spike_bimg spike_bx
     d3d11 dxgi dxguid psapi windowscodecs ole32)
+if(WIN32 AND ASTRO_PWSH_EXECUTABLE AND (ASTRO_GIT_EXECUTABLE OR ASTRO_CANDIDATE_SNAPSHOT_MANIFEST))
+    set(_astro_optimization_provenance_script
+        "${PROJECT_SOURCE_DIR}/scripts/write-optimization-build-provenance.ps1")
+    set_property(TARGET astro_editor APPEND PROPERTY LINK_DEPENDS "${_astro_optimization_provenance_script}")
+    set(_astro_optimization_provenance_args
+        -SourceRoot "${PROJECT_SOURCE_DIR}"
+        -BuildDirectory "${PROJECT_BINARY_DIR}"
+        -Executable "$<TARGET_FILE:astro_editor>"
+        -Configuration "$<CONFIG>")
+    if(ASTRO_CANDIDATE_SNAPSHOT_MANIFEST)
+        list(APPEND _astro_optimization_provenance_args
+            -CandidateSnapshotManifest "${ASTRO_CANDIDATE_SNAPSHOT_MANIFEST}")
+    else()
+        list(APPEND _astro_optimization_provenance_args -GitExecutable "${ASTRO_GIT_EXECUTABLE}")
+    endif()
+    add_custom_command(TARGET astro_editor POST_BUILD
+        COMMAND "${ASTRO_PWSH_EXECUTABLE}" -NoLogo -NoProfile -File
+            "${_astro_optimization_provenance_script}"
+            ${_astro_optimization_provenance_args}
+        VERBATIM)
+endif()
 if(TARGET astro_gltf)
+    if(WIN32)
     set(_astro_editor_3d_shader_source "${ASTRO_SPIKE_DEPS}/bgfx/examples/runtime/shaders/dxbc")
     foreach(_astro_editor_3d_shader IN ITEMS vs_cubes.bin vs_stencil_texture.bin)
         if(NOT EXISTS "${_astro_editor_3d_shader_source}/${_astro_editor_3d_shader}")
@@ -131,18 +159,29 @@ if(TARGET astro_gltf)
             "${_astro_shaderc}"
         VERBATIM)
     add_custom_target(astro_editor_scene_view_shaders DEPENDS ${_astro_scene_shader_outputs})
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set(_astro_shaderc "${ASTRO_SPIKE_DEPS}/bgfx/.build/linux64_gcc/bin/shadercRelease")
+        include("${PROJECT_SOURCE_DIR}/cmake/AstroEditorShaderTargets.cmake")
+        astro_add_editor_vulkan_shaders(astro_editor_scene_view_shaders "${_astro_shaderc}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${ASTRO_SPIKE_DEPS}/bgfx"
+            "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+    else()
+        message(FATAL_ERROR "Editor Scene View shaders are configured only for Windows and Linux Vulkan")
+    endif()
     add_dependencies(astro_editor astro_editor_scene_view_shaders)
     target_sources(astro_editor PRIVATE SceneViewCamera3D.cpp SceneCameraPose.cpp)
     target_link_libraries(astro_editor PRIVATE astro_gltf astro_runtime_render3d astro_scene_render3d astro_runtime_sdl_wic_image)
     target_compile_definitions(astro_editor PRIVATE ASTRO_EDITOR_HAS_RENDER3D_SCENE_VIEW=1
         "ASTRO_EDITOR_3D_SHADER_DIR=\"${CMAKE_CURRENT_BINARY_DIR}/shaders\""
         "ASTRO_EDITOR_RENDER3D_FIXTURE_DIR=\"${PROJECT_SOURCE_DIR}/tests/fixtures/render3d_scene_project\"")
-    add_custom_command(TARGET astro_editor POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_astro_editor_3d_shader_source}/vs_cubes.bin" "${CMAKE_CURRENT_BINARY_DIR}/shaders/vs_cubes.bin"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_astro_editor_3d_shader_source}/fs_cubes.bin" "${CMAKE_CURRENT_BINARY_DIR}/shaders/fs_cubes.bin"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_astro_editor_3d_shader_source}/vs_stencil_texture.bin" "${CMAKE_CURRENT_BINARY_DIR}/shaders/vs_stencil_texture.bin"
-        VERBATIM)
+    if(WIN32)
+        add_custom_command(TARGET astro_editor POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_astro_editor_3d_shader_source}/vs_cubes.bin" "${CMAKE_CURRENT_BINARY_DIR}/shaders/vs_cubes.bin"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_astro_editor_3d_shader_source}/fs_cubes.bin" "${CMAKE_CURRENT_BINARY_DIR}/shaders/fs_cubes.bin"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_astro_editor_3d_shader_source}/vs_stencil_texture.bin" "${CMAKE_CURRENT_BINARY_DIR}/shaders/vs_stencil_texture.bin"
+            VERBATIM)
+    endif()
     if(BUILD_TESTING)
         add_test(NAME editor.bgfx.backend.default.smoke COMMAND astro_editor --smoke-bgfx-backend)
         set_tests_properties(editor.bgfx.backend.default.smoke PROPERTIES
@@ -172,13 +211,65 @@ if(ASTRO_DOTNET_ROOT)
     target_compile_definitions(astro_editor PRIVATE "ASTRO_EDITOR_DOTNET_ROOT=\"${_astro_editor_dotnet_root}\"")
 endif()
 if(ASTRO_BUILD_CSHARP_RUNTIME AND ASTRO_DOTNET_ROOT)
-    add_subdirectory("${PROJECT_SOURCE_DIR}/tools/csharp/metadata-validator"
-        "${CMAKE_BINARY_DIR}/tools/csharp/metadata-validator")
+    if(NOT TARGET astro_csharp_metadata_validator)
+        add_subdirectory("${PROJECT_SOURCE_DIR}/tools/csharp/metadata-validator"
+            "${CMAKE_BINARY_DIR}/tools/csharp/metadata-validator")
+    endif()
+    if(BUILD_TESTING AND TARGET astro_appcontainer_native_process_probe)
+        add_dependencies(astro_csharp_metadata_validator astro_appcontainer_native_process_probe)
+    endif()
     file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/tools/csharp/metadata-validator/publish/AstroEngine.CSharpMetadataValidator.dll"
         _astro_metadata_validator_dll)
     target_compile_definitions(astro_editor PRIVATE
         "ASTRO_EDITOR_METADATA_VALIDATOR_DLL=\"${_astro_metadata_validator_dll}\"")
     add_dependencies(astro_editor astro_csharp_metadata_validator)
+    if(TARGET astro_csharp_sandbox_game_test_worker)
+        target_sources(astro_editor PRIVATE CSharpSandboxGameTest.cpp)
+        target_compile_definitions(astro_editor PRIVATE
+            "ASTRO_EDITOR_CSHARP_SANDBOX_WORKER=\"$<TARGET_FILE:astro_csharp_sandbox_game_test_worker>\"")
+        add_dependencies(astro_editor astro_csharp_sandbox_game_test_worker)
+
+        if(TARGET astro_csharp_script_sample)
+            file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/engine/runtime/csharp_sample/managed/AstroEngine.CSharpSample.dll"
+                _astro_csharp_visual_assembly)
+            file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/engine/runtime/csharp_sample/managed/AstroEngine.CSharpSample.runtimeconfig.json"
+                _astro_csharp_visual_runtimeconfig)
+            file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/engine/runtime/csharp_sample/managed/AstroEngine.CSharpSample.Dependency.dll"
+                _astro_csharp_visual_sidecar)
+            file(TO_CMAKE_PATH "${PROJECT_SOURCE_DIR}/samples/csharp_runtime/SceneMotion.cs"
+                _astro_csharp_visual_source)
+            target_compile_definitions(astro_editor PRIVATE ASTRO_EDITOR_CSHARP_VISUAL_SMOKE=1
+                "ASTRO_EDITOR_CSHARP_VISUAL_ASSEMBLY=\"${_astro_csharp_visual_assembly}\""
+                "ASTRO_EDITOR_CSHARP_VISUAL_RUNTIMECONFIG=\"${_astro_csharp_visual_runtimeconfig}\""
+                "ASTRO_EDITOR_CSHARP_VISUAL_SIDECAR=\"${_astro_csharp_visual_sidecar}\""
+                "ASTRO_EDITOR_CSHARP_VISUAL_SOURCE=\"${_astro_csharp_visual_source}\"")
+            add_dependencies(astro_editor astro_csharp_script_sample)
+        endif()
+
+        if(BUILD_TESTING)
+            add_executable(astro_csharp_game_test_runner_tests
+                "${PROJECT_SOURCE_DIR}/tests/integration/ai/CSharpSandboxGameTestRunnerTests.cpp"
+                CSharpSandboxGameTest.cpp CSharpPlayApproval.cpp CSharpBuildManifest.cpp)
+            target_include_directories(astro_csharp_game_test_runner_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+            target_link_libraries(astro_csharp_game_test_runner_tests PRIVATE
+                astro_ai_game_tester astro_assets astro_scene)
+            target_compile_features(astro_csharp_game_test_runner_tests PRIVATE cxx_std_20)
+            target_compile_options(astro_csharp_game_test_runner_tests PRIVATE /W4 /EHsc /utf-8 /Zc:__cplusplus)
+            add_dependencies(astro_csharp_game_test_runner_tests
+                astro_csharp_script_sample astro_csharp_metadata_validator astro_csharp_sandbox_game_test_worker)
+            add_test(NAME ai.csharp_game_test_suite.integration
+                COMMAND astro_csharp_game_test_runner_tests
+                    "${ASTRO_DOTNET_ROOT}"
+                    "${_astro_metadata_validator_dll}"
+                    "$<TARGET_FILE:astro_csharp_sandbox_game_test_worker>"
+                    "${PROJECT_BINARY_DIR}/engine/runtime/csharp_sample/managed/AstroEngine.CSharpSample.dll"
+                    "${PROJECT_BINARY_DIR}/engine/runtime/csharp_sample/managed/AstroEngine.CSharpSample.runtimeconfig.json"
+                    "${PROJECT_SOURCE_DIR}/samples/csharp_runtime/SceneMotion.cs"
+                    "${PROJECT_BINARY_DIR}/engine/runtime/csharp_sample/managed/AstroEngine.CSharpSample.Dependency.dll")
+            set_tests_properties(ai.csharp_game_test_suite.integration PROPERTIES
+                LABELS "integration;ai;game-test;csharp;security" TIMEOUT 90 RUN_SERIAL TRUE)
+        endif()
+    endif()
 endif()
 if(TARGET astro_runtime_csharp)
     target_link_libraries(astro_editor PRIVATE astro_runtime_csharp)
@@ -189,6 +280,18 @@ endif()
 if(TARGET astro_runtime_puzzle)
     target_link_libraries(astro_editor PRIVATE astro_runtime_puzzle)
     target_compile_definitions(astro_editor PRIVATE ASTRO_EDITOR_HAS_PUZZLE_RUNTIME=1)
+endif()
+if(TARGET astro_ai_game_tester)
+    target_link_libraries(astro_editor PRIVATE astro_ai_game_tester)
+    target_compile_definitions(astro_editor PRIVATE ASTRO_EDITOR_HAS_AI_GAME_TESTER=1)
+endif()
+if(TARGET astro_ai_runtime_tester)
+    target_link_libraries(astro_editor PRIVATE astro_ai_runtime_tester)
+    target_compile_definitions(astro_editor PRIVATE ASTRO_EDITOR_HAS_AI_RUNTIME_TESTER=1)
+endif()
+if(TARGET astro_ai_save_tester)
+    target_link_libraries(astro_editor PRIVATE astro_ai_save_tester)
+    target_compile_definitions(astro_editor PRIVATE ASTRO_EDITOR_HAS_AI_SAVE_TESTER=1)
 endif()
 if(TARGET astro_runtime_puzzle_save)
     target_link_libraries(astro_editor PRIVATE astro_runtime_puzzle_save)
@@ -256,6 +359,33 @@ if(BUILD_TESTING)
                 -P "${PROJECT_SOURCE_DIR}/tests/smoke/editor_3d_benchmark.cmake")
         set_tests_properties(editor.scene_view3d.benchmark.smoke PROPERTIES
             TIMEOUT 180 LABELS "smoke;editor;performance;3d" RUN_SERIAL TRUE)
+
+        if(WIN32)
+            if(ASTRO_PWSH_EXECUTABLE AND ASTRO_DOTNET_ROOT)
+                add_test(NAME editor.native_editor_appcontainer_benchmark.integration
+                    COMMAND "${ASTRO_PWSH_EXECUTABLE}" -NoProfile -File
+                        "${PROJECT_SOURCE_DIR}/tests/integration/runtime/NativeEditorBenchmarkTests.ps1"
+                        -RepositoryRoot "${PROJECT_SOURCE_DIR}"
+                        -DotnetRoot "${ASTRO_DOTNET_ROOT}"
+                        -ValidatorProject "${PROJECT_SOURCE_DIR}/tools/csharp/metadata-validator/AstroEngine.CSharpMetadataValidator.csproj"
+                        -WorkParent "${PROJECT_BINARY_DIR}/tests/native-editor-appcontainer-benchmark"
+                        -EditorExecutable "$<TARGET_FILE:astro_editor>"
+                        -Fixture "${PROJECT_SOURCE_DIR}/tests/fixtures/render3d_scene_project/Assets/Models/triangle.gltf")
+                set_tests_properties(editor.native_editor_appcontainer_benchmark.integration PROPERTIES
+                    TIMEOUT 150 LABELS "integration;ai;optimization;security;appcontainer;performance;3d" RUN_SERIAL TRUE)
+            endif()
+            if(ASTRO_PWSH_EXECUTABLE AND ASTRO_GIT_EXECUTABLE)
+                add_test(NAME editor.ai_optimization_pair.integration
+                    COMMAND "${ASTRO_PWSH_EXECUTABLE}" -NoProfile -File
+                        "${PROJECT_SOURCE_DIR}/scripts/run-optimization-pair.ps1"
+                        -BaselineExecutable "$<TARGET_FILE:astro_editor>"
+                        -CandidateExecutable "$<TARGET_FILE:astro_editor>"
+                        -OutputDirectory "${PROJECT_BINARY_DIR}/tests/optimization-pair"
+                        -VerifyIntegrityFailure)
+                set_tests_properties(editor.ai_optimization_pair.integration PROPERTIES
+                    TIMEOUT 180 LABELS "integration;ai;optimization;performance;3d" RUN_SERIAL TRUE)
+            endif()
+        endif()
 
         add_test(NAME editor.primitive_material.smoke
             COMMAND "${CMAKE_COMMAND}" -DAPP=$<TARGET_FILE:astro_editor>
@@ -364,6 +494,34 @@ if(BUILD_TESTING)
                   -P "${PROJECT_SOURCE_DIR}/tests/smoke/editor_runtime_bgfx_game_view_texture.cmake")
           set_tests_properties(editor.runtime_bgfx_game_view_mask.smoke PROPERTIES
               TIMEOUT 60 LABELS "smoke;editor;graphics;render3d;runtime;texture;alpha;mask" RUN_SERIAL TRUE)
+          add_test(NAME editor.runtime_bgfx_game_view_mask_vertex_color.smoke
+              COMMAND "${CMAKE_COMMAND}"
+                  "-DAPP=$<TARGET_FILE:astro_editor>"
+                  "-DWORK_DIR=${PROJECT_BINARY_DIR}/tests/runtime-bgfx-game-view-mask-vertex-color"
+                  "-DMASK=ON"
+                  "-DVERTEX_COLOR_MASK=ON"
+                  -P "${PROJECT_SOURCE_DIR}/tests/smoke/editor_runtime_bgfx_game_view_texture.cmake")
+          set_tests_properties(editor.runtime_bgfx_game_view_mask_vertex_color.smoke PROPERTIES
+              TIMEOUT 60 LABELS "smoke;editor;graphics;render3d;runtime;alpha;mask" RUN_SERIAL TRUE)
+          add_test(NAME editor.runtime_bgfx_game_view_mask_lit_color.smoke
+              COMMAND "${CMAKE_COMMAND}"
+                  "-DAPP=$<TARGET_FILE:astro_editor>"
+                  "-DWORK_DIR=${PROJECT_BINARY_DIR}/tests/runtime-bgfx-game-view-mask-lit-color"
+                  "-DMASK=ON"
+                  "-DLIT_MASK=ON"
+                  "-DVERTEX_COLOR_MASK=ON"
+                  -P "${PROJECT_SOURCE_DIR}/tests/smoke/editor_runtime_bgfx_game_view_texture.cmake")
+          set_tests_properties(editor.runtime_bgfx_game_view_mask_lit_color.smoke PROPERTIES
+              TIMEOUT 60 LABELS "smoke;editor;graphics;render3d;runtime;alpha;mask;lighting" RUN_SERIAL TRUE)
+          add_test(NAME editor.runtime_bgfx_game_view_mask_lit_textured.smoke
+              COMMAND "${CMAKE_COMMAND}"
+                  "-DAPP=$<TARGET_FILE:astro_editor>"
+                  "-DWORK_DIR=${PROJECT_BINARY_DIR}/tests/runtime-bgfx-game-view-mask-lit-textured"
+                  "-DMASK=ON"
+                  "-DLIT_MASK=ON"
+                  -P "${PROJECT_SOURCE_DIR}/tests/smoke/editor_runtime_bgfx_game_view_texture.cmake")
+          set_tests_properties(editor.runtime_bgfx_game_view_mask_lit_textured.smoke PROPERTIES
+              TIMEOUT 60 LABELS "smoke;editor;graphics;render3d;runtime;alpha;mask;lighting;texture" RUN_SERIAL TRUE)
           foreach(_mip_filter IN ITEMS 9984 9985 9986 9987)
               add_test(NAME "editor.runtime_bgfx_game_view_mipmap.${_mip_filter}.smoke"
                   COMMAND "${CMAKE_COMMAND}"
@@ -409,6 +567,62 @@ if(BUILD_TESTING)
     add_test(NAME editor.ai_change_review.smoke COMMAND astro_editor --smoke-ai-change-review)
     set_tests_properties(editor.ai_change_review.smoke PROPERTIES
         TIMEOUT 30 LABELS "smoke;editor;ai;commands" RUN_SERIAL TRUE)
+
+    add_test(NAME editor.ai_codex_plan_review.smoke COMMAND astro_editor --smoke-ai-codex-plan-review)
+    set_tests_properties(editor.ai_codex_plan_review.smoke PROPERTIES
+        TIMEOUT 30 LABELS "smoke;editor;ai;commands;serialization;security" RUN_SERIAL TRUE)
+
+    add_test(NAME editor.ai_csharp_change_review.smoke COMMAND astro_editor --smoke-ai-csharp-change-review)
+    set_tests_properties(editor.ai_csharp_change_review.smoke PROPERTIES
+        TIMEOUT 30 LABELS "smoke;editor;ai;csharp;filesystem;security" RUN_SERIAL TRUE)
+
+    add_test(NAME editor.ai_native_optimization_proposal_review.smoke
+        COMMAND astro_editor --smoke-ai-native-proposal-review)
+    set_tests_properties(editor.ai_native_optimization_proposal_review.smoke PROPERTIES
+        TIMEOUT 30 LABELS "smoke;editor;ai;optimization;filesystem;security" RUN_SERIAL TRUE)
+
+    if(TARGET astro_ai_game_tester)
+        add_test(NAME editor.ai_game_tester.smoke COMMAND astro_editor --smoke-ai-game-tester)
+        set_tests_properties(editor.ai_game_tester.smoke PROPERTIES
+            TIMEOUT 30 LABELS "smoke;editor;ai;game-test;runtime;input;serialization" RUN_SERIAL TRUE)
+        add_test(NAME editor.ai_game_tester.case_visual.smoke
+            COMMAND astro_editor --smoke-ai-game-tester-case-visual)
+        set_tests_properties(editor.ai_game_tester.case_visual.smoke PROPERTIES
+            TIMEOUT 45 LABELS "smoke;editor;ai;game-test;evidence;visual;render3d" RUN_SERIAL TRUE)
+        add_test(NAME editor.ai_game_tester.campaign_case_visual.smoke
+            COMMAND astro_editor --smoke-ai-game-tester-case-visual-campaign)
+        set_tests_properties(editor.ai_game_tester.campaign_case_visual.smoke PROPERTIES
+            TIMEOUT 45 LABELS "smoke;editor;ai;game-test;evidence;visual;campaign" RUN_SERIAL TRUE)
+        add_test(NAME editor.ai_game_tester.save_case_visual.smoke
+            COMMAND astro_editor --smoke-ai-game-tester-case-visual-save)
+        set_tests_properties(editor.ai_game_tester.save_case_visual.smoke PROPERTIES
+            TIMEOUT 45 LABELS "smoke;editor;ai;game-test;evidence;visual;save" RUN_SERIAL TRUE)
+        add_test(NAME editor.ai_game_tester.physics_case_visual.smoke
+            COMMAND astro_editor --smoke-ai-game-tester-case-visual-physics)
+        set_tests_properties(editor.ai_game_tester.physics_case_visual.smoke PROPERTIES
+            TIMEOUT 45 LABELS "smoke;editor;ai;game-test;evidence;visual;physics" RUN_SERIAL TRUE)
+        add_test(NAME editor.ai_game_tester.input_case_visual.smoke
+            COMMAND astro_editor --smoke-ai-game-tester-case-visual-input)
+        set_tests_properties(editor.ai_game_tester.input_case_visual.smoke PROPERTIES
+            TIMEOUT 45 LABELS "smoke;editor;ai;game-test;evidence;visual;input" RUN_SERIAL TRUE)
+        if(TARGET astro_csharp_script_sample AND TARGET astro_csharp_sandbox_game_test_worker
+            AND ASTRO_BUILD_CSHARP_RUNTIME AND ASTRO_DOTNET_ROOT)
+            add_test(NAME editor.ai_game_tester.csharp_case_visual.smoke
+                COMMAND astro_editor --smoke-ai-game-tester-case-visual-csharp)
+            set_tests_properties(editor.ai_game_tester.csharp_case_visual.smoke PROPERTIES
+                TIMEOUT 90 LABELS "smoke;editor;ai;game-test;evidence;visual;csharp;security" RUN_SERIAL TRUE)
+        endif()
+        add_test(NAME editor.ai_game_tester.cancel.smoke COMMAND astro_editor --smoke-ai-game-tester-cancel)
+        set_tests_properties(editor.ai_game_tester.cancel.smoke PROPERTIES
+            TIMEOUT 30 LABELS "smoke;editor;ai;game-test;cancellation" RUN_SERIAL TRUE)
+        add_test(NAME editor.ai_game_tester.evidence.smoke COMMAND astro_editor --smoke-ai-game-tester-evidence)
+        set_tests_properties(editor.ai_game_tester.evidence.smoke PROPERTIES
+            TIMEOUT 30 LABELS "smoke;editor;ai;game-test;evidence;serialization;security" RUN_SERIAL TRUE)
+        add_test(NAME editor.ai_game_tester.game_view_evidence.smoke
+            COMMAND astro_editor --smoke-ai-game-tester-game-view-evidence)
+        set_tests_properties(editor.ai_game_tester.game_view_evidence.smoke PROPERTIES
+            TIMEOUT 30 LABELS "smoke;editor;ai;game-test;evidence;render3d" RUN_SERIAL TRUE)
+    endif()
 
     add_test(NAME editor.ai_sprite_visibility_review.smoke
         COMMAND astro_editor --smoke-ai-sprite-visibility-review)
@@ -507,6 +721,16 @@ if(BUILD_TESTING)
         set_tests_properties(editor.scene_view_mask_cutoff.${_alpha_case}.smoke PROPERTIES
             TIMEOUT 30 LABELS "smoke;graphics;render3d;alpha;mask" RUN_SERIAL TRUE)
     endforeach()
+    foreach(_lit_case IN ITEMS color textured)
+        add_test(NAME editor.scene_view_mask_lit.${_lit_case}.smoke
+            COMMAND astro_editor --smoke-mask-lit-${_lit_case})
+        set_tests_properties(editor.scene_view_mask_lit.${_lit_case}.smoke PROPERTIES
+            TIMEOUT 30 LABELS "smoke;graphics;render3d;alpha;mask;lighting" RUN_SERIAL TRUE)
+    endforeach()
+    add_test(NAME editor.scene_view_mask_unlit.color.smoke
+        COMMAND astro_editor --smoke-mask-unlit-color)
+    set_tests_properties(editor.scene_view_mask_unlit.color.smoke PROPERTIES
+        TIMEOUT 30 LABELS "smoke;graphics;render3d;alpha;mask" RUN_SERIAL TRUE)
     foreach(_mip_case IN ITEMS near far)
         add_test(NAME editor.scene_view_mask_mips.${_mip_case}.smoke
             COMMAND astro_editor --smoke-mask-mips-${_mip_case})

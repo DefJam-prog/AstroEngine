@@ -18,8 +18,12 @@ void main()
 	vec4 color = v_color0;
 	if (u_alphaParams.x < 0.5)
 		color.a = 1.0;
-	else if (u_alphaParams.x < 1.5 && color.a < u_alphaParams.y)
-		discard;
+	else if (u_alphaParams.x < 1.5)
+	{
+		if (color.a < u_alphaParams.y)
+			discard;
+		color.a = 1.0;
+	}
 	if (u_alphaParams.z < 0.5)
 		color.rgb = linearToSrgb(color.rgb);
 	gl_FragColor = color;

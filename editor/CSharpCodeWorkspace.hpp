@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace astro::editor
@@ -26,6 +27,7 @@ public:
     [[nodiscard]] core::Result<void> create(const std::filesystem::path& projectRoot,
         const std::filesystem::path& relativeScript);
     [[nodiscard]] core::Result<void> save();
+    [[nodiscard]] core::Result<void> saveIfUnchanged(std::string_view expectedDiskText);
     [[nodiscard]] core::Result<std::filesystem::path> resolve(const std::filesystem::path& projectRoot,
         const std::filesystem::path& relativeScript, bool allowMissingLeaf) const;
 

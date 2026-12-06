@@ -169,6 +169,13 @@ struct ScriptBuildBindingStatus
     std::string diagnostic;
 };
 
+struct ScriptBuildManagedDependency
+{
+    std::string relativePath;
+    std::string sha256;
+    std::filesystem::path path;
+};
+
 struct ScriptBuildReport
 {
     ScriptBuildFreshness freshness = ScriptBuildFreshness::Missing;
@@ -178,6 +185,7 @@ struct ScriptBuildReport
     std::string assemblySha256;
     std::string runtimeConfigRelativePath;
     std::string runtimeConfigSha256;
+    std::vector<ScriptBuildManagedDependency> managedDependencies;
     std::vector<ScriptBuildBindingStatus> bindings;
     std::vector<std::string> diagnostics;
     bool requiresRegistration = false;

@@ -4,11 +4,16 @@
 #include <string>
 #include "ProjectFile.hpp"
 #include "ProjectPathPolicy.hpp"
+#include "SdlBgfxWindowContext.hpp"
 #include "Localization.hpp"
 #include "CSharpPlayApproval.hpp"
 #include "CSharpCodeWorkspace.hpp"
+#include "CSharpCodeChangeReview.hpp"
 #include "CSharpBuildManifest.hpp"
 #include "CSharpMetadataDiagnostics.hpp"
+#if defined(ASTRO_EDITOR_CSHARP_SANDBOX_WORKER) && defined(ASTRO_EDITOR_METADATA_VALIDATOR_DLL) && defined(ASTRO_EDITOR_DOTNET_ROOT)
+#include "CSharpSandboxGameTest.hpp"
+#endif
 #include "AssetBrowserModel.hpp"
 #include "SceneViewRenderPolicy.hpp"
 #include "VulkanSurfaceFormatProbe.hpp"
@@ -17,6 +22,28 @@
 #include "astro/assets/AssetRegistry.hpp"
 #include "astro/assets/MaterialAsset.hpp"
 #include "astro/ai/CodexChangeReviewModel.hpp"
+#include "astro/ai/CodexPlanFile.hpp"
+#include "astro/ai/CodexPlanReviewModel.hpp"
+#include "astro/ai/CodexCodeChangeFile.hpp"
+#include "astro/ai/CodexProjectFiles.hpp"
+#include "astro/ai/NativeOptimizationProposal.hpp"
+#include "astro/ai/OptimizationReview.hpp"
+#if defined(ASTRO_EDITOR_HAS_AI_GAME_TESTER)
+#include "astro/ai/GameTestEvidence.hpp"
+#include "astro/ai/PuzzleTestScenarioFile.hpp"
+#include "astro/ai/PuzzleCampaignTestScenarioFile.hpp"
+#include "astro/ai/PhysicsTestScenarioFile.hpp"
+#include "astro/ai/GameTestSuiteRunner.hpp"
+#include "astro/ai/VisualImageComparison.hpp"
+#if defined(ASTRO_EDITOR_HAS_AI_RUNTIME_TESTER)
+#include "astro/ai/RuntimeInputTestScenarioFile.hpp"
+#include "astro/runtime/InputMapping.hpp"
+#endif
+#include "astro/runtime/PuzzleCampaign.hpp"
+#endif
+#if defined(ASTRO_EDITOR_HAS_AI_SAVE_TESTER)
+#include "astro/ai/PuzzleSaveTestRunner.hpp"
+#endif
 #include "astro/logic/VisualLogicGraph.hpp"
 #include "astro/runtime/AnimationTimeline.hpp"
 #include "astro/runtime/CameraRig.hpp"
@@ -82,7 +109,11 @@
 #include <limits>
 #include <utility>
 #include <future>
+#include <stop_token>
+#include <condition_variable>
+#include <variant>
 #include <charconv>
+#include <type_traits>
 #include <unordered_map>
 #include <mutex>
 
@@ -125,6 +156,93 @@ const char* tr(const char* text) noexcept
 {
     return astro::editor::translateEditorText(text, gEditorLanguage);
 }
+#if defined(ASTRO_EDITOR_HAS_AI_GAME_TESTER)
+using AiGameTestReportVariant = std::variant<std::monostate,
+    astro::ai::PuzzleGameTestReport,
+    astro::ai::PuzzleCampaignGameTestReport,
+    astro::ai::PhysicsGameTestReport,
+    astro::ai::GameTestSuiteReport
+#if defined(ASTRO_EDITOR_HAS_AI_RUNTIME_TESTER)
+    , astro::ai::RuntimeInputTestReport
+#endif
+#if defined(ASTRO_EDITOR_HAS_AI_SAVE_TESTER)
+    , astro::ai::PuzzleSaveLoadTestReport
+#endif
+    >;
+
+struct AiGameTestJobCompletion final
+{
+    std::string kind;
+    std::filesystem::path projectRoot;
+    AiGameTestReportVariant report;
+    std::string error;
+    bool cancelled = false;
+};
+
+struct AiGameTestJob final
+{
+    std::stop_source cancellation;
+    std::future<AiGameTestJobCompletion> future;
+    bool running = false;
+    std::string kind;
+    std::string message;
+    std::filesystem::path projectRoot;
+
+    ~AiGameTestJob()
+    {
+        cancellation.request_stop();
+        if (future.valid()) future.wait();
+    }
+};
+
+template <typename Work>
+bool startAiGameTestJob(AiGameTestJob& job, std::string kind,
+    std::filesystem::path projectRoot, Work work)
+{
+    if (job.running) return false;
+    job.cancellation = std::stop_source{};
+    const auto token = job.cancellation.get_token();
+    job.kind = kind;
+    job.projectRoot = projectRoot;
+    try
+    {
+        job.future = std::async(std::launch::async,
+            [kind = std::move(kind), projectRoot = std::move(projectRoot),
+                work = std::move(work), token]() mutable {
+                AiGameTestJobCompletion completion;
+                completion.kind = std::move(kind);
+                completion.projectRoot = std::move(projectRoot);
+                try
+                {
+                    auto result = work(token);
+                    if (!result)
+                    {
+                        completion.cancelled = result.error().code == astro::core::ErrorCode::Cancelled;
+                        completion.error = result.error().message;
+                    }
+                    else completion.report = std::move(result).value();
+                }
+                catch (const std::exception& exception)
+                {
+                    completion.error = exception.what();
+                }
+                catch (...)
+                {
+                    completion.error = "AI Game Tester job failed with an unknown exception";
+                }
+                return completion;
+            });
+        job.running = true;
+        job.message.clear();
+        return true;
+    }
+    catch (const std::exception& exception)
+    {
+        job.message = exception.what();
+        return false;
+    }
+}
+#endif
 std::string localizedSceneViewDiagnostics(const std::string_view diagnostics)
 {
     std::string result;
@@ -385,6 +503,12 @@ public:
         double prepareMs = 0.0, submitMs = 0.0;
         double composeMs = 0.0, boundsMs = 0.0, geometryMs = 0.0, transientCopyMs = 0.0;
         double meshPrepareMs = 0.0, meshSubmitMs = 0.0;
+        double meshCollectMs = 0.0, meshCameraSetupMs = 0.0, meshSortKeysMs = 0.0, meshSortMs = 0.0;
+        double meshCacheLookupMs = 0.0, meshAssetResolveMs = 0.0, meshGeometryConvertMs = 0.0;
+        double meshBoundsMs = 0.0, meshMaterialPrepareMs = 0.0, meshGpuUploadMs = 0.0;
+        std::uint32_t meshCacheHits = 0, meshCacheMisses = 0, meshCacheRefreshes = 0;
+        std::uint32_t primitiveCacheHits = 0, primitiveCacheMisses = 0, primitiveCacheRefreshes = 0;
+        std::uint32_t meshModelContextHits = 0, meshModelContextMisses = 0;
     };
     explicit SceneViewTarget(const bgfx::ViewId view) : view_(view) {}
     ~SceneViewTarget() { reset(); }
@@ -470,6 +594,14 @@ public:
     [[nodiscard]] std::uint32_t frameMipmappedTextureSubmissions() const noexcept { return frameMipmappedTextureSubmissions_; }
     [[nodiscard]] std::uint32_t frameMaskMipmappedTextureSubmissions() const noexcept
     { return frameMaskMipmappedTextureSubmissions_; }
+    [[nodiscard]] std::uint32_t frameLitMaskColorSubmissions() const noexcept
+    { return frameLitMaskColorSubmissions_; }
+    [[nodiscard]] std::uint32_t frameLitMaskTexturedSubmissions() const noexcept
+    { return frameLitMaskTexturedSubmissions_; }
+    [[nodiscard]] std::uint32_t frameUnlitMaskColorSubmissions() const noexcept
+    { return frameUnlitMaskColorSubmissions_; }
+    [[nodiscard]] std::uint32_t frameUnlitMaskTexturedSubmissions() const noexcept
+    { return frameUnlitMaskTexturedSubmissions_; }
     [[nodiscard]] std::uint64_t sharedTextureCacheHits() const noexcept { return baseColorTextureCacheHits_; }
     [[nodiscard]] bx::Vec3 lastMeshOrigin() const noexcept { return lastMeshOrigin_; }
     [[nodiscard]] const std::string& meshError() const noexcept { return meshError_; }
@@ -478,6 +610,9 @@ public:
     [[nodiscard]] float cameraYaw() const noexcept { return camera3d_.yawRadians(); }
     [[nodiscard]] bool frameAllApplied() const noexcept { return frameAllApplied_; }
     void forceZeroLightLambert(const bool enabled) noexcept { forceZeroLightLambert_ = enabled; }
+    void enableMaskLitColorSmoke() noexcept { maskLitColorSmokeEnabled_ = true; }
+    void enableMaskUnlitColorSmoke(const EntityId entity) noexcept
+    { maskUnlitColorSmokeEntity_ = entity; }
 #if defined(ASTRO_EDITOR_HAS_RUNTIME_BGFX_3D)
     [[nodiscard]] bool runtimeBgfxAdapterUsed() const noexcept { return frameRuntimeBgfxAdapterUsed_; }
     [[nodiscard]] std::uint32_t frameRuntimeBgfxSubmissions() const noexcept
@@ -490,6 +625,10 @@ public:
     { return runtimeSceneRenderer_ ? runtimeSceneRenderer_->cachedMipTextureCount() : 0; }
     [[nodiscard]] std::uint32_t frameRuntimeBgfxTextureSubmissions() const noexcept
     { return frameRuntimeBgfxTextureSubmissions_; }
+    [[nodiscard]] std::uint32_t frameRuntimeBgfxLitMaskColorSubmissions() const noexcept
+    { return runtimeSceneRenderer_ ? runtimeSceneRenderer_->frameLitMaskColorSubmissions() : 0; }
+    [[nodiscard]] std::uint32_t frameRuntimeBgfxLitMaskTexturedSubmissions() const noexcept
+    { return runtimeSceneRenderer_ ? runtimeSceneRenderer_->frameLitMaskTexturedSubmissions() : 0; }
 #endif
 #endif
     [[nodiscard]] int framebufferWidth() const noexcept { return width_; }
@@ -650,6 +789,7 @@ private:
     struct CachedMesh final
     {
         astro::assets::AssetId model{};
+        std::string modelImportDigest;
         std::uint32_t mesh = 0, primitive = 0;
         std::uint8_t builtinPrimitive = 0;
         bx::Vec3 minimum{0.0f, 0.0f, 0.0f}, maximum{0.0f, 0.0f, 0.0f};
@@ -1037,6 +1177,16 @@ private:
         Timings* timings, const bool playRuntime3d, const bool forceZeroLightLambert)
     {
         const auto meshPrepareStart = std::chrono::steady_clock::now();
+        const auto nowIfMeasured = [timings]()
+        {
+            return timings ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        };
+        const auto addTiming = [](double* destination, const auto startedAt)
+        {
+            if (destination)
+                *destination += std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - startedAt).count();
+        };
         meshError_.clear();
         frameMeshSubmissions_ = 0;
         frameCameraDriven_ = false;
@@ -1045,6 +1195,8 @@ private:
         frameTexturedMeshSubmissions_ = 0;
         framePrimitiveMaterialSubmissions_ = 0;
         frameOpaqueMeshSubmissions_ = frameMaskMeshSubmissions_ = frameBlendMeshSubmissions_ = 0;
+        frameLitMaskColorSubmissions_ = frameLitMaskTexturedSubmissions_ = 0;
+        frameUnlitMaskColorSubmissions_ = frameUnlitMaskTexturedSubmissions_ = 0;
         frameMaterialFallbacks_ = 0;
         frameSourceSamplerSubmissions_ = 0;
         frameMipmappedTextureSubmissions_ = 0;
@@ -1311,6 +1463,12 @@ private:
         std::unordered_map<EntityId, bool> live;
         std::vector<DrawItem> drawItems;
         drawItems.reserve(scene.entities().size());
+        struct ModelGeometryFrameEntry final
+        {
+            std::optional<astro::render3d::ResolvedModelGeometry> geometry;
+            std::string error;
+        };
+        std::map<astro::assets::AssetId, ModelGeometryFrameEntry> modelGeometryByAsset;
         astro::editor::SceneViewBounds3D sceneBounds{
             {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()},
             {std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()}};
@@ -1322,13 +1480,46 @@ private:
                 const auto* component = scene.meshRenderer(entity.id);
                 if (!component || !component->visible) continue;
                 live.emplace(entity.id, true);
+                const auto cacheLookupStartedAt = nowIfMeasured();
                 auto found = meshCache_.find(entity.id);
+                addTiming(timings ? &timings->meshCacheLookupMs : nullptr, cacheLookupStartedAt);
+                const auto* currentModelReference = assets->findModel(component->model);
+                const std::string_view currentImportDigest = currentModelReference
+                    ? std::string_view(currentModelReference->importContentHash) : std::string_view{};
                 const bool changed = found == meshCache_.end() || found->second.model != component->model
-                    || found->second.mesh != component->meshIndex || found->second.primitive != component->primitiveIndex;
+                    || found->second.mesh != component->meshIndex || found->second.primitive != component->primitiveIndex
+                    || !astro::editor::sceneViewModelCacheMatches(found->second.model,
+                        found->second.modelImportDigest, component->model, currentImportDigest);
+                if (timings)
+                {
+                    if (found == meshCache_.end()) ++timings->meshCacheMisses;
+                    else if (changed) ++timings->meshCacheRefreshes;
+                    else ++timings->meshCacheHits;
+                }
                 if (changed)
                 {
                     if (found != meshCache_.end()) { releaseMesh(found->second); meshCache_.erase(found); }
-                    auto resolved = astro::render3d::resolveMeshRenderer(*assets, *component);
+                    const auto assetResolveStartedAt = nowIfMeasured();
+                    auto modelSource = modelGeometryByAsset.find(component->model);
+                    if (modelSource == modelGeometryByAsset.end())
+                    {
+                        if (timings) ++timings->meshModelContextMisses;
+                        ModelGeometryFrameEntry entry;
+                        auto loadedModel = astro::render3d::resolveModelGeometry(*assets, component->model);
+                        if (loadedModel) entry.geometry.emplace(std::move(loadedModel).value());
+                        else entry.error = loadedModel.error().message;
+                        modelSource = modelGeometryByAsset.emplace(component->model, std::move(entry)).first;
+                    }
+                    else if (timings) ++timings->meshModelContextHits;
+                    if (!modelSource->second.geometry)
+                    {
+                        addTiming(timings ? &timings->meshAssetResolveMs : nullptr, assetResolveStartedAt);
+                        addMeshDiagnostic(modelSource->second.error, entity.id, component->model);
+                        ++frameMeshDiagnostics_;
+                        continue;
+                    }
+                    auto resolved = astro::render3d::resolveMeshRenderer(
+                        *assets, *component, *modelSource->second.geometry);
                     const bool invalidMaterialOverride = !resolved && component->materialOverride.value != 0;
                     if (invalidMaterialOverride)
                     {
@@ -1336,8 +1527,10 @@ private:
                         // still needs the geometry so it can honor the documented vertex-color fallback.
                         auto geometryOnly = *component;
                         geometryOnly.materialOverride = {};
-                        resolved = astro::render3d::resolveMeshRenderer(*assets, geometryOnly);
+                        resolved = astro::render3d::resolveMeshRenderer(
+                            *assets, geometryOnly, *modelSource->second.geometry);
                     }
+                    addTiming(timings ? &timings->meshAssetResolveMs : nullptr, assetResolveStartedAt);
                     if (!resolved)
                     {
                         const auto* registeredModel = assets->findModel(component->model);
@@ -1352,6 +1545,7 @@ private:
                     { addMeshDiagnostic("3D Scene View mesh exceeds the 16-bit preview budget", entity.id, component->model);
                       ++frameMeshDiagnostics_; continue; }
                     static_assert(sizeof(SceneMeshVertex) == 36);
+                    const auto geometryConvertStartedAt = nowIfMeasured();
                     std::vector<SceneMeshVertex> vertices;
                     vertices.reserve(geometry.vertices().size());
                     for (const auto& v : geometry.vertices())
@@ -1364,8 +1558,10 @@ private:
                     std::vector<std::uint16_t> indices;
                     indices.reserve(geometry.triangleIndices().size());
                     for (auto index : geometry.triangleIndices()) indices.push_back(static_cast<std::uint16_t>(index));
+                    addTiming(timings ? &timings->meshGeometryConvertMs : nullptr, geometryConvertStartedAt);
                     CachedMesh gpu;
                     gpu.model = component->model; gpu.mesh = component->meshIndex; gpu.primitive = component->primitiveIndex;
+                    gpu.modelImportDigest = modelSource->second.geometry->model().importContentHash;
                     gpu.hasTexCoords = geometry.hasTexCoords();
                     gpu.hasNormals = geometry.hasNormals();
                     gpu.sourceMaterial = resolved.value().sourceMaterial;
@@ -1374,6 +1570,7 @@ private:
                         std::numeric_limits<float>::max()};
                     gpu.maximum = {std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
                         std::numeric_limits<float>::lowest()};
+                    const auto boundsStartedAt = nowIfMeasured();
                     for (const auto& v : geometry.vertices())
                     {
                         gpu.minimum.x = std::min(gpu.minimum.x, v.position.x);
@@ -1383,8 +1580,11 @@ private:
                         gpu.maximum.y = std::max(gpu.maximum.y, v.position.y);
                         gpu.maximum.z = std::max(gpu.maximum.z, v.position.z);
                     }
+                    addTiming(timings ? &timings->meshBoundsMs : nullptr, boundsStartedAt);
+                    const auto gpuUploadStartedAt = nowIfMeasured();
                     gpu.indices = bgfx::createIndexBuffer(bgfx::copy(indices.data(),
                         static_cast<std::uint32_t>(indices.size() * sizeof(std::uint16_t))));
+                    addTiming(timings ? &timings->meshGpuUploadMs : nullptr, gpuUploadStartedAt);
                     if (!bgfx::isValid(gpu.indices))
                     { releaseMesh(gpu); addMeshDiagnostic("bgfx could not upload Scene MeshRenderer geometry",
                         entity.id, component->model);
@@ -1407,12 +1607,16 @@ private:
                     cachedMesh.materialOverride = component->materialOverride;
                     cachedMesh.materialSourceHash = currentMaterialHash;
                     cachedMesh.materialAttempted = true;
+                    const auto materialPrepareStartedAt = nowIfMeasured();
                     prepareSceneMaterial(cachedMesh, *component, *assets);
+                    addTiming(timings ? &timings->meshMaterialPrepareMs : nullptr, materialPrepareStartedAt);
+                    const auto materialUploadStartedAt = nowIfMeasured();
                     if (!uploadSceneMeshVertices(cachedMesh))
                     {
                         cachedMesh.materialDiagnostic = "bgfx could not upload Scene MeshRenderer vertices";
                         cachedMesh.textured = false;
                     }
+                    addTiming(timings ? &timings->meshGpuUploadMs : nullptr, materialUploadStartedAt);
                 }
                 if (cachedMesh.projectBaseColorImage)
                 {
@@ -1446,6 +1650,7 @@ private:
                 { addMeshDiagnostic("Scene hierarchy has a missing Transform, invalid value, or parent cycle",
                     entity.id, component->model);
                   ++frameMeshDiagnostics_; continue; }
+                const auto worldBoundsStartedAt = nowIfMeasured();
                 astro::editor::SceneViewBounds3D meshBounds{
                     {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()},
                     {std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()}};
@@ -1470,10 +1675,12 @@ private:
                 }
                 if (!validBounds)
                 {
+                    addTiming(timings ? &timings->meshBoundsMs : nullptr, worldBoundsStartedAt);
                     addMeshDiagnostic("Transformed mesh bounds exceed the Scene View range", entity.id, component->model);
                     ++frameMeshDiagnostics_;
                     continue;
                 }
+                addTiming(timings ? &timings->meshBoundsMs : nullptr, worldBoundsStartedAt);
                 const auto& selectedMaterial = cachedMesh.materialData;
                 drawItems.push_back({entity.id, {model[0], model[1], model[2], model[3],
                     model[4], model[5], model[6], model[7], model[8], model[9], model[10], model[11],
@@ -1495,9 +1702,18 @@ private:
             const auto* primitive = scene.primitiveRenderer(entity.id);
             if (!primitive || !primitive->visible) continue;
             live.emplace(entity.id, true);
+            const auto cacheLookupStartedAt = nowIfMeasured();
             auto found = meshCache_.find(entity.id);
+            addTiming(timings ? &timings->meshCacheLookupMs : nullptr, cacheLookupStartedAt);
             const auto kind = static_cast<std::uint8_t>(primitive->primitive);
-            if (found == meshCache_.end() || found->second.builtinPrimitive != kind)
+            const bool primitiveChanged = found == meshCache_.end() || found->second.builtinPrimitive != kind;
+            if (timings)
+            {
+                if (found == meshCache_.end()) ++timings->primitiveCacheMisses;
+                else if (primitiveChanged) ++timings->primitiveCacheRefreshes;
+                else ++timings->primitiveCacheHits;
+            }
+            if (primitiveChanged)
             {
                 if (found != meshCache_.end()) { releaseMesh(found->second); meshCache_.erase(found); }
                 auto generated = astro::render3d::MeshData::makePrimitive(kind);
@@ -1508,6 +1724,7 @@ private:
                     continue;
                 }
                 const auto& geometry = generated.value();
+                const auto geometryConvertStartedAt = nowIfMeasured();
                 CachedMesh gpu;
                 gpu.builtinPrimitive = kind;
                 gpu.hasTexCoords = geometry.hasTexCoords();
@@ -1516,6 +1733,7 @@ private:
                     std::numeric_limits<float>::max()};
                 gpu.maximum = {std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
                     std::numeric_limits<float>::lowest()};
+                gpu.hasNormals = true;
                 gpu.sourceVertices.reserve(geometry.vertices().size());
                 for (const auto& vertex : geometry.vertices())
                 {
@@ -1524,6 +1742,15 @@ private:
                     gpu.sourceVertices.push_back({vertex.position.x, vertex.position.y, vertex.position.z,
                         color, vertex.texCoord0.x, vertex.texCoord0.y,
                         vertex.normal.x, vertex.normal.y, vertex.normal.z});
+                }
+                std::vector<std::uint16_t> indices;
+                indices.reserve(geometry.triangleIndices().size());
+                for (const auto index : geometry.triangleIndices())
+                    indices.push_back(static_cast<std::uint16_t>(index));
+                addTiming(timings ? &timings->meshGeometryConvertMs : nullptr, geometryConvertStartedAt);
+                const auto localBoundsStartedAt = nowIfMeasured();
+                for (const auto& vertex : geometry.vertices())
+                {
                     gpu.minimum.x = std::min(gpu.minimum.x, vertex.position.x);
                     gpu.minimum.y = std::min(gpu.minimum.y, vertex.position.y);
                     gpu.minimum.z = std::min(gpu.minimum.z, vertex.position.z);
@@ -1531,13 +1758,14 @@ private:
                     gpu.maximum.y = std::max(gpu.maximum.y, vertex.position.y);
                     gpu.maximum.z = std::max(gpu.maximum.z, vertex.position.z);
                 }
-                std::vector<std::uint16_t> indices;
-                indices.reserve(geometry.triangleIndices().size());
-                for (const auto index : geometry.triangleIndices())
-                    indices.push_back(static_cast<std::uint16_t>(index));
+                addTiming(timings ? &timings->meshBoundsMs : nullptr, localBoundsStartedAt);
+                const auto gpuUploadStartedAt = nowIfMeasured();
                 gpu.indices = bgfx::createIndexBuffer(bgfx::copy(indices.data(),
                     static_cast<std::uint32_t>(indices.size() * sizeof(std::uint16_t))));
-                if (!bgfx::isValid(gpu.indices) || !uploadSceneMeshVertices(gpu))
+                bool vertexUploadOk = false;
+                if (bgfx::isValid(gpu.indices)) vertexUploadOk = uploadSceneMeshVertices(gpu);
+                addTiming(timings ? &timings->meshGpuUploadMs : nullptr, gpuUploadStartedAt);
+                if (!bgfx::isValid(gpu.indices) || !vertexUploadOk)
                 {
                     releaseMesh(gpu);
                     addMeshDiagnostic("bgfx could not upload built-in 3D primitive geometry", entity.id);
@@ -1549,9 +1777,11 @@ private:
             }
             if (found == meshCache_.end()) continue;
             auto& primitiveMesh = found->second;
+            const auto materialLookupStartedAt = nowIfMeasured();
             const auto* registeredMaterial = assets && primitive->materialOverride.value
                 ? assets->findMaterial(primitive->materialOverride) : nullptr;
             const auto primitiveMaterialHash = registeredMaterial ? registeredMaterial->sourceSha256 : std::string{};
+            addTiming(timings ? &timings->meshMaterialPrepareMs : nullptr, materialLookupStartedAt);
             if (primitiveMesh.materialOverride != primitive->materialOverride || !primitiveMesh.materialAttempted
                 || primitiveMesh.materialSourceHash != primitiveMaterialHash)
             {
@@ -1562,12 +1792,16 @@ private:
                 {
                     const astro::scene::MeshRendererComponent materialSource{
                         primitive->id, 2, {}, 0, 0, primitive->visible, primitive->materialOverride};
+                    const auto materialPrepareStartedAt = nowIfMeasured();
                     prepareSceneMaterial(primitiveMesh, materialSource, *assets);
+                    addTiming(timings ? &timings->meshMaterialPrepareMs : nullptr, materialPrepareStartedAt);
+                    const auto materialUploadStartedAt = nowIfMeasured();
                     if (!uploadSceneMeshVertices(primitiveMesh))
                     {
                         primitiveMesh.textured = false;
                         primitiveMesh.materialDiagnostic = "bgfx could not upload primitive material vertices";
                     }
+                    addTiming(timings ? &timings->meshGpuUploadMs : nullptr, materialUploadStartedAt);
                 }
             }
             if (primitive->materialOverride.value != 0 && !primitiveMesh.textured
@@ -1586,6 +1820,7 @@ private:
                 ++frameMeshDiagnostics_;
                 continue;
             }
+            const auto worldBoundsStartedAt = nowIfMeasured();
             astro::editor::SceneViewBounds3D bounds{
                 {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()},
                 {std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()}};
@@ -1607,10 +1842,12 @@ private:
             }
             if (!validBounds)
             {
+                addTiming(timings ? &timings->meshBoundsMs : nullptr, worldBoundsStartedAt);
                 addMeshDiagnostic("Transformed primitive bounds are invalid", entity.id);
                 ++frameMeshDiagnostics_;
                 continue;
             }
+            addTiming(timings ? &timings->meshBoundsMs : nullptr, worldBoundsStartedAt);
             const auto& primitiveMaterialData = primitiveMesh.materialData;
             drawItems.push_back({entity.id, {model[0], model[1], model[2], model[3],
                 model[4], model[5], model[6], model[7], model[8], model[9], model[10], model[11],
@@ -1632,6 +1869,7 @@ private:
             if (!live.contains(it->first)) { releaseMesh(it->second); it = meshCache_.erase(it); }
             else ++it;
         }
+        const auto drawItemsBuiltAt = std::chrono::steady_clock::now();
 
         if (frameAllRequested_)
         {
@@ -1680,8 +1918,7 @@ private:
         bgfx::setViewTransform(view, viewMatrix.value().values.data(), projection.value().values.data());
         std::vector<astro::editor::SceneViewSortItem> sortedItems;
         sortedItems.reserve(drawItems.size());
-        std::unordered_map<EntityId, std::size_t> drawItemByEntity;
-        drawItemByEntity.reserve(drawItems.size());
+        const auto sortKeysStartedAt = std::chrono::steady_clock::now();
         for (std::size_t index = 0; index < drawItems.size(); ++index)
         {
             const auto& item = drawItems[index];
@@ -1691,21 +1928,44 @@ private:
                 item.transform[12], item.transform[13], item.transform[14], item.transform[15]};
             const auto worldCenter = bx::mul(bx::Vec3{0.0f, 0.0f, 0.0f}, model);
             const auto cameraCenter = bx::mul(worldCenter, viewMatrix.value().values.data());
-            sortedItems.push_back({item.entity, item.alphaMode, cameraCenter.z});
-            drawItemByEntity.emplace(item.entity, index);
+            sortedItems.push_back({item.entity, item.alphaMode, cameraCenter.z, index});
         }
+        const auto sortKeysFinishedAt = std::chrono::steady_clock::now();
         astro::editor::sortSceneViewItems(sortedItems);
         const auto meshPrepareDone = std::chrono::steady_clock::now();
         if (timings)
+        {
             timings->meshPrepareMs = std::chrono::duration<double, std::milli>(meshPrepareDone - meshPrepareStart).count();
+            timings->meshCollectMs = std::chrono::duration<double, std::milli>(drawItemsBuiltAt - meshPrepareStart).count();
+            timings->meshCameraSetupMs = std::chrono::duration<double, std::milli>(sortKeysStartedAt - drawItemsBuiltAt).count();
+            timings->meshSortKeysMs = std::chrono::duration<double, std::milli>(sortKeysFinishedAt - sortKeysStartedAt).count();
+            timings->meshSortMs = std::chrono::duration<double, std::milli>(meshPrepareDone - sortKeysFinishedAt).count();
+        }
         const auto meshSubmitStart = std::chrono::steady_clock::now();
         for (const auto& sortedItem : sortedItems)
         {
-            const auto itemIndex = drawItemByEntity.find(sortedItem.entity);
-            if (itemIndex == drawItemByEntity.end()) continue;
-            const auto& item = drawItems[itemIndex->second];
+            if (sortedItem.drawItemIndex >= drawItems.size()) continue;
+            const auto& item = drawItems[sortedItem.drawItemIndex];
             const auto found = meshCache_.find(item.entity);
             if (found == meshCache_.end()) continue;
+            auto& mesh = found->second;
+            if ((maskLitColorSmokeEnabled_ || item.entity == maskUnlitColorSmokeEntity_)
+                && item.alphaMode == astro::assets::MaterialAlphaMode::Mask
+                && mesh.textured && mesh.materialData)
+            {
+                // Exercise the vertex-color shader with a vertex alpha mask. Scene View
+                // normally bakes factor-only material colors into a 1x1 texture, which would
+                // make this shader variant unreachable through the standard project fixture.
+                releaseBaseColorTexture(mesh);
+                mesh.textured = false;
+                for (auto& vertex : mesh.sourceVertices) vertex.color = 0x80ff00ffu;
+                if (!uploadSceneMeshVertices(mesh))
+                {
+                    addMeshDiagnostic("Could not upload the vertex-color MASK smoke fixture", item.entity);
+                    ++frameMeshDiagnostics_;
+                    continue;
+                }
+            }
             float model[16];
             std::copy(item.transform.begin(), item.transform.end(), model);
             lastMeshOrigin_ = bx::mul(bx::Vec3{0.0f, 0.0f, 0.0f}, model);
@@ -1732,7 +1992,6 @@ private:
             else { state |= BGFX_STATE_WRITE_Z; ++frameOpaqueMeshSubmissions_; }
             bgfx::setUniform(alphaParams_, alphaParams);
             bgfx::setState(state);
-            const auto& mesh = found->second;
             bool useDirectionalLighting = false;
             if ((!directionalLights.empty() || !pointLights.empty() || forceZeroLightLambert) && mesh.hasNormals
                 && bgfx::isValid(litProgram3d_) && bgfx::isValid(litTexturedProgram3d_))
@@ -1759,6 +2018,17 @@ private:
             const auto program = useDirectionalLighting
                 ? (mesh.textured ? litTexturedProgram3d_ : litProgram3d_)
                 : (mesh.textured ? texturedProgram3d_ : program3d_);
+            if (!useDirectionalLighting && item.alphaMode == astro::assets::MaterialAlphaMode::Mask
+                && item.entity == maskUnlitColorSmokeEntity_)
+            {
+                if (mesh.textured) ++frameUnlitMaskTexturedSubmissions_;
+                else ++frameUnlitMaskColorSubmissions_;
+            }
+            if (useDirectionalLighting && item.alphaMode == astro::assets::MaterialAlphaMode::Mask)
+            {
+                if (mesh.textured) ++frameLitMaskTexturedSubmissions_;
+                else ++frameLitMaskColorSubmissions_;
+            }
             if (mesh.textured && bgfx::isValid(baseColorSampler_))
             {
                 bgfx::setTexture(0, baseColorSampler_, mesh.baseColorTexture, mesh.baseColorSamplerFlags);
@@ -1904,6 +2174,10 @@ private:
     bool frameCameraDriven_ = false;
     std::uint32_t frameOpaqueMeshSubmissions_ = 0, frameMaskMeshSubmissions_ = 0,
         frameBlendMeshSubmissions_ = 0;
+    std::uint32_t frameLitMaskColorSubmissions_ = 0, frameLitMaskTexturedSubmissions_ = 0;
+    std::uint32_t frameUnlitMaskColorSubmissions_ = 0, frameUnlitMaskTexturedSubmissions_ = 0;
+    bool maskLitColorSmokeEnabled_ = false;
+    EntityId maskUnlitColorSmokeEntity_ = 0;
     std::uint32_t frameSourceSamplerSubmissions_ = 0, frameTextureTransformSubmissions_ = 0;
     std::uint32_t frameMipmappedTextureSubmissions_ = 0;
     std::uint32_t frameMaskMipmappedTextureSubmissions_ = 0;
@@ -2026,6 +2300,28 @@ bool runtimeBgfxSmokeAlphaMask()
     if (length == 0) return false;
     if (length >= value.size() || std::wstring_view(value.data()) != L"1")
         throw std::runtime_error("Runtime BGFX MASK smoke flag must be 1 when set");
+    return true;
+}
+
+bool runtimeBgfxSmokeVertexColorMask()
+{
+    std::array<wchar_t, 8> value{};
+    const auto length = GetEnvironmentVariableW(L"ASTRO_RUNTIME_BGFX_VERTEX_COLOR_MASK_SMOKE",
+        value.data(), static_cast<DWORD>(value.size()));
+    if (length == 0) return false;
+    if (length >= value.size() || std::wstring_view(value.data()) != L"1")
+        throw std::runtime_error("Runtime BGFX vertex-color MASK smoke flag must be 1 when set");
+    return true;
+}
+
+bool runtimeBgfxSmokeLitMask()
+{
+    std::array<wchar_t, 8> value{};
+    const auto length = GetEnvironmentVariableW(L"ASTRO_RUNTIME_BGFX_LIT_MASK_SMOKE", value.data(),
+        static_cast<DWORD>(value.size()));
+    if (length == 0) return false;
+    if (length >= value.size() || std::wstring_view(value.data()) != L"1")
+        throw std::runtime_error("Runtime BGFX lit MASK smoke flag must be 1 when set");
     return true;
 }
 
@@ -2463,7 +2759,7 @@ struct FramebufferReadbackComparison final
 FramebufferReadbackComparison smokeCompareFramebufferReadback(const std::filesystem::path& screenshot,
     const std::array<float, 4>& normalizedRect, const std::vector<std::uint8_t>& framebuffer,
     const int framebufferWidth, const int framebufferHeight, const bool backendBottomLeft,
-    const std::size_t minimumMatchPermille = 995)
+    const std::size_t minimumMatchPermille = 995, const bool compareAlpha = false)
 {
     FramebufferReadbackComparison result;
     if (framebufferWidth <= 0 || framebufferHeight <= 0
@@ -2524,13 +2820,16 @@ FramebufferReadbackComparison smokeCompareFramebufferReadback(const std::filesys
                 if (flipY) sourceY = framebufferHeight - 1 - sourceY;
                 const auto sourceOffset = (std::size_t(sourceY) * framebufferWidth + sourceX) * 4;
                 int delta = 0;
-                for (int channel = 0; channel < 3; ++channel)
+                for (int channel = 0; channel < (compareAlpha ? 4 : 3); ++channel)
                 {
-                    const int sourceChannel = swapRedBlue && channel != 1 ? 2 - channel : channel;
+                    const int sourceChannel = swapRedBlue && channel < 3 && channel != 1 ? 2 - channel : channel;
                     const auto screenValue = screen[screenOffset + channel];
                     const auto sourceValue = framebuffer[sourceOffset + sourceChannel];
-                    screenChannelSums[channel] += screenValue;
-                    sourceChannelSums[channel] += sourceValue;
+                    if (channel < 3)
+                    {
+                        screenChannelSums[channel] += screenValue;
+                        sourceChannelSums[channel] += sourceValue;
+                    }
                     delta = std::max(delta, std::abs(int(screenValue) - int(sourceValue)));
                 }
                 maximumDelta = std::max(maximumDelta, delta);
@@ -2875,15 +3174,18 @@ bool samePuzzleSnapshot(const astro::runtime::PuzzleSnapshot& lhs, const astro::
 bool drawPuzzleGameView(const astro::runtime::PuzzleGame& puzzle,
     std::optional<astro::runtime::GridPosition>& selected,
     std::optional<PuzzleCellPair>& pending,
-    const std::optional<astro::runtime::PuzzleMoveResult>& lastMove)
+    const std::optional<astro::runtime::PuzzleMoveResult>& lastMove,
+    const bool readOnly = false,
+    astro::ai::NormalizedTgaRect* normalizedBoardRect = nullptr)
 {
     ImGui::Text(tr("Puzzle   Score: %llu   Level: %llu / %llu"),
         static_cast<unsigned long long>(puzzle.score()),
         static_cast<unsigned long long>(puzzle.level()),
         static_cast<unsigned long long>(puzzle.levelTarget()));
-    ImGui::TextDisabled(tr("Click two neighboring tiles to swap. Moves resolve on the fixed runtime step."));
-    if (pending) ImGui::TextDisabled(tr("Move queued for the next runtime step."));
-    else if (lastMove && !lastMove->accepted) ImGui::TextDisabled(tr("That swap made no match."));
+    ImGui::TextDisabled(tr(readOnly ? "Read-only visual preview of the completed test case."
+        : "Click two neighboring tiles to swap. Moves resolve on the fixed runtime step."));
+    if (!readOnly && pending) ImGui::TextDisabled(tr("Move queued for the next runtime step."));
+    else if (!readOnly && lastMove && !lastMove->accepted) ImGui::TextDisabled(tr("That swap made no match."));
 
     const auto available = ImGui::GetContentRegionAvail();
     const float tileSize = std::floor(std::min(available.x / static_cast<float>(puzzle.width()),
@@ -2894,9 +3196,22 @@ bool drawPuzzleGameView(const astro::runtime::PuzzleGame& puzzle,
     const auto cursor = ImGui::GetCursorScreenPos();
     const ImVec2 boardMin(cursor.x + (available.x - boardSize.x) * 0.5f,
         cursor.y + (available.y - boardSize.y) * 0.5f);
+    if (normalizedBoardRect)
+    {
+        const auto* viewport = ImGui::GetMainViewport();
+        const auto& io = ImGui::GetIO();
+        if (viewport && io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f)
+        {
+            normalizedBoardRect->x = (boardMin.x - viewport->Pos.x) / io.DisplaySize.x;
+            normalizedBoardRect->y = (boardMin.y - viewport->Pos.y) / io.DisplaySize.y;
+            normalizedBoardRect->width = boardSize.x / io.DisplaySize.x;
+            normalizedBoardRect->height = boardSize.y / io.DisplaySize.y;
+        }
+    }
     ImGui::SetCursorScreenPos(boardMin);
-    ImGui::InvisibleButton("PuzzleBoardInput", boardSize);
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+    if (readOnly) ImGui::Dummy(boardSize);
+    else ImGui::InvisibleButton("PuzzleBoardInput", boardSize);
+    if (!readOnly && ImGui::IsItemClicked(ImGuiMouseButton_Left))
     {
         const auto mouse = ImGui::GetIO().MousePos;
         const auto column = static_cast<std::size_t>((mouse.x - boardMin.x) / tileSize);
@@ -2926,6 +3241,189 @@ bool drawPuzzleGameView(const astro::runtime::PuzzleGame& puzzle,
                 || (pending->second.column == column && pending->second.row == row)))
                 drawList->AddRect(cellMin, cellMax, IM_COL32(255, 245, 180, 255), 4.0f, 0, 2.0f);
         }
+    return true;
+}
+
+bool drawPhysicsGameTestView(const std::vector<astro::ai::PhysicsGameTestVisualBody>& bodies,
+    astro::ai::NormalizedTgaRect* normalizedBodiesRect = nullptr)
+{
+    if (bodies.empty()) return false;
+    const auto available = ImGui::GetContentRegionAvail();
+    const ImVec2 canvasSize((std::max)(available.x, 1.0f), (std::max)(available.y, 1.0f));
+    const auto canvasMin = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(canvasSize);
+    auto* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(canvasMin, ImVec2(canvasMin.x + canvasSize.x, canvasMin.y + canvasSize.y),
+        IM_COL32(18, 24, 34, 255));
+    double minX = std::numeric_limits<double>::max(), minY = minX;
+    double maxX = std::numeric_limits<double>::lowest(), maxY = maxX;
+    for (const auto& body : bodies)
+    {
+        const auto half = body.colliderHalfExtents;
+        minX = (std::min)(minX, (std::min)(body.startPosition.x, body.finalPosition.x) - half.x);
+        minY = (std::min)(minY, (std::min)(body.startPosition.y, body.finalPosition.y) - half.y);
+        maxX = (std::max)(maxX, (std::max)(body.startPosition.x, body.finalPosition.x) + half.x);
+        maxY = (std::max)(maxY, (std::max)(body.startPosition.y, body.finalPosition.y) + half.y);
+    }
+    const double worldWidth = (std::max)(maxX - minX, 1.0e-3);
+    const double worldHeight = (std::max)(maxY - minY, 1.0e-3);
+    constexpr float padding = 28.0f;
+    const float scale = (std::max)(1.0f, (std::min)((canvasSize.x - 2.0f * padding)
+        / static_cast<float>(worldWidth), (canvasSize.y - 2.0f * padding) / static_cast<float>(worldHeight)));
+    const float contentWidth = static_cast<float>(worldWidth) * scale;
+    const float contentHeight = static_cast<float>(worldHeight) * scale;
+    const ImVec2 origin(canvasMin.x + (canvasSize.x - contentWidth) * 0.5f,
+        canvasMin.y + (canvasSize.y - contentHeight) * 0.5f);
+    if (normalizedBodiesRect)
+    {
+        const auto* viewport = ImGui::GetMainViewport();
+        const auto& io = ImGui::GetIO();
+        if (viewport && io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f)
+        {
+            normalizedBodiesRect->x = (origin.x - viewport->Pos.x) / io.DisplaySize.x;
+            normalizedBodiesRect->y = (origin.y - viewport->Pos.y) / io.DisplaySize.y;
+            normalizedBodiesRect->width = contentWidth / io.DisplaySize.x;
+            normalizedBodiesRect->height = contentHeight / io.DisplaySize.y;
+        }
+    }
+    for (const auto& body : bodies)
+    {
+        const auto drawPosition = [&](const astro::scene::Vec3& position) {
+            return ImVec2(origin.x + static_cast<float>(position.x - minX) * scale,
+                origin.y + static_cast<float>(maxY - position.y) * scale);
+        };
+        const auto half = body.colliderHalfExtents;
+        const ImVec2 extent(static_cast<float>(half.x) * scale, static_cast<float>(half.y) * scale);
+        const ImU32 color = body.trigger ? IM_COL32(238, 180, 75, 255)
+            : body.bodyType == astro::runtime::BodyType2D::Dynamic
+                ? IM_COL32(83, 177, 255, 255) : IM_COL32(118, 204, 139, 255);
+        const auto start = drawPosition(body.startPosition);
+        const auto finish = drawPosition(body.finalPosition);
+        draw->AddLine(start, finish, IM_COL32(200, 210, 225, 180), 2.0f);
+        draw->AddRectFilled(ImVec2(finish.x - extent.x, finish.y - extent.y),
+            ImVec2(finish.x + extent.x, finish.y + extent.y), color, 3.0f);
+        draw->AddRect(ImVec2(finish.x - extent.x, finish.y - extent.y),
+            ImVec2(finish.x + extent.x, finish.y + extent.y), IM_COL32(240, 244, 250, 255), 3.0f, 0, 1.5f);
+    }
+    return true;
+}
+
+bool drawRuntimeInputTestView(const std::vector<astro::ai::RuntimeInputTestFrameResult>& frames,
+    astro::ai::NormalizedTgaRect* normalizedPlotRect = nullptr)
+{
+    if (frames.empty() || frames.size() > astro::ai::maxGameTestVisualInputFrames
+        || frames.front().actions.empty()
+        || frames.front().actions.size() > astro::ai::maxGameTestVisualInputActions) return false;
+    const auto available = ImGui::GetContentRegionAvail();
+    if (available.x < 260.0f || available.y < 120.0f) return false;
+    const auto canvasMin = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(available);
+    auto* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(canvasMin, ImVec2(canvasMin.x + available.x, canvasMin.y + available.y),
+        IM_COL32(18, 24, 34, 255));
+    constexpr float labelWidth = 136.0f;
+    constexpr float topMargin = 24.0f;
+    constexpr float bottomMargin = 22.0f;
+    const ImVec2 plotMin(canvasMin.x + labelWidth, canvasMin.y + topMargin);
+    const float plotWidth = available.x - labelWidth - 12.0f;
+    const float plotHeight = available.y - topMargin - bottomMargin;
+    const auto* viewport = ImGui::GetMainViewport();
+    const auto& io = ImGui::GetIO();
+    if (normalizedPlotRect && viewport && io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f)
+    {
+        normalizedPlotRect->x = (plotMin.x - viewport->Pos.x) / io.DisplaySize.x;
+        normalizedPlotRect->y = (plotMin.y - viewport->Pos.y) / io.DisplaySize.y;
+        normalizedPlotRect->width = plotWidth / io.DisplaySize.x;
+        normalizedPlotRect->height = plotHeight / io.DisplaySize.y;
+    }
+    const auto& actions = frames.front().actions;
+    const float cellWidth = plotWidth / static_cast<float>(frames.size());
+    const float cellHeight = plotHeight / static_cast<float>(actions.size());
+    draw->AddText(ImVec2(canvasMin.x + 8.0f, canvasMin.y + 4.0f), IM_COL32(210, 218, 230, 255),
+        tr("Input actions by frame"));
+    for (std::size_t row = 0; row < actions.size(); ++row)
+    {
+        const float y = plotMin.y + cellHeight * static_cast<float>(row);
+        draw->AddText(ImVec2(canvasMin.x + 8.0f, y + (std::max)(0.0f, (cellHeight - ImGui::GetTextLineHeight()) * 0.5f)),
+            IM_COL32(195, 205, 220, 255), actions[row].action.c_str());
+        for (std::size_t column = 0; column < frames.size(); ++column)
+        {
+            const auto action = std::find_if(frames[column].actions.begin(), frames[column].actions.end(),
+                [&](const auto& candidate) { return candidate.action == actions[row].action; });
+            const ImVec2 cellMin(plotMin.x + cellWidth * static_cast<float>(column), y);
+            const ImVec2 cellMax(cellMin.x + cellWidth, y + cellHeight);
+            ImU32 color = IM_COL32(49, 57, 70, 255);
+            if (action != frames[column].actions.end())
+            {
+                const auto& state = action->state;
+                if (state.pressed) color = IM_COL32(87, 206, 132, 255);
+                else if (state.released) color = IM_COL32(239, 151, 94, 255);
+                else if (state.down)
+                {
+                    const auto intensity = static_cast<int>(std::clamp(std::abs(state.value), 0.0f, 1.0f) * 90.0f);
+                    color = IM_COL32(47, 105 + intensity, 158 + intensity / 2, 255);
+                }
+            }
+            draw->AddRectFilled(cellMin, cellMax, color, 1.0f);
+            draw->AddRect(cellMin, cellMax, IM_COL32(31, 39, 51, 255));
+        }
+    }
+    return true;
+}
+
+bool drawCSharpTransformTestView(const astro::ai::CSharpGameTestVisualState& state,
+    astro::ai::NormalizedTgaRect* normalizedPlotRect = nullptr)
+{
+    const auto available = ImGui::GetContentRegionAvail();
+    if (available.x < 260.0f || available.y < 140.0f) return false;
+    const auto canvasMin = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(available);
+    auto* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(canvasMin, ImVec2(canvasMin.x + available.x, canvasMin.y + available.y),
+        IM_COL32(18, 24, 34, 255));
+    constexpr float labelWidth = 34.0f;
+    constexpr float topMargin = 27.0f;
+    constexpr float bottomMargin = 18.0f;
+    const ImVec2 plotMin(canvasMin.x + labelWidth, canvasMin.y + topMargin);
+    const float plotWidth = available.x - labelWidth - 14.0f;
+    const float rowHeight = (available.y - topMargin - bottomMargin) / 3.0f;
+    const auto* viewport = ImGui::GetMainViewport();
+    const auto& io = ImGui::GetIO();
+    if (normalizedPlotRect && viewport && io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f)
+    {
+        normalizedPlotRect->x = (plotMin.x - viewport->Pos.x) / io.DisplaySize.x;
+        normalizedPlotRect->y = (plotMin.y - viewport->Pos.y) / io.DisplaySize.y;
+        normalizedPlotRect->width = plotWidth / io.DisplaySize.x;
+        normalizedPlotRect->height = (rowHeight * 3.0f) / io.DisplaySize.y;
+    }
+    const std::array<double, 3> start{state.startPosition.x, state.startPosition.y, state.startPosition.z};
+    const std::array<double, 3> finish{state.finalPosition.x, state.finalPosition.y, state.finalPosition.z};
+    constexpr std::array<const char*, 3> labels{"X", "Y", "Z"};
+    draw->AddText(ImVec2(canvasMin.x + 8.0f, canvasMin.y + 5.0f), IM_COL32(210, 218, 230, 255),
+        tr("C# Transform positions: start and isolated result"));
+    for (std::size_t axis = 0; axis < start.size(); ++axis)
+    {
+        const float y = plotMin.y + rowHeight * (static_cast<float>(axis) + 0.5f);
+        const double span = (std::max)(std::abs(finish[axis] - start[axis]), 0.5);
+        const double low = (std::min)(start[axis], finish[axis]) - span * 0.2;
+        const double high = (std::max)(start[axis], finish[axis]) + span * 0.2;
+        const double range = high - low;
+        const auto coordinate = [&](const double value) {
+            return plotMin.x + static_cast<float>((value - low) / range) * plotWidth;
+        };
+        const float startX = coordinate(start[axis]);
+        const float finishX = coordinate(finish[axis]);
+        draw->AddText(ImVec2(canvasMin.x + 8.0f, y - ImGui::GetTextLineHeight() * 0.5f),
+            IM_COL32(210, 218, 230, 255), labels[axis]);
+        draw->AddLine(ImVec2(plotMin.x, y), ImVec2(plotMin.x + plotWidth, y), IM_COL32(67, 78, 95, 255), 2.0f);
+        draw->AddLine(ImVec2(startX, y), ImVec2(finishX, y), IM_COL32(180, 193, 212, 255), 3.0f);
+        draw->AddCircleFilled(ImVec2(startX, y), 7.0f, IM_COL32(116, 159, 213, 255));
+        draw->AddCircleFilled(ImVec2(finishX, y), 7.0f, IM_COL32(183, 126, 238, 255));
+        char values[96]{};
+        std::snprintf(values, sizeof(values), "%.3f  ->  %.3f", start[axis], finish[axis]);
+        draw->AddText(ImVec2(plotMin.x + 6.0f, y - ImGui::GetTextLineHeight() - 3.0f),
+            IM_COL32(180, 191, 207, 220), values);
+    }
     return true;
 }
 #endif
@@ -5520,6 +6018,7 @@ class Editor
 {
     SDL_Window* window = nullptr;
     bool sdl = false, graphics = false, gui = false, platform = false;
+    std::uint32_t lastBgfxFrameNumber_ = 0;
     int initialLogicalWidth_ = 1100, initialLogicalHeight_ = 720;
     bool requestedHighPixelDensity_ = false;
     bool clampGameViewWindowNextFrame_ = false;
@@ -5739,6 +6238,7 @@ public:
         initialLogicalHeight_ = workspaceLayout_.windowHeight;
         requestedHighPixelDensity_ = requestHighPixelDensity;
         const auto windowFlags = SDL_WINDOW_RESIZABLE
+            | (requestVulkanBackend ? SDL_WINDOW_VULKAN : 0)
             | (requestHighPixelDensity ? SDL_WINDOW_HIGH_PIXEL_DENSITY : 0);
         window = SDL_CreateWindow("AstroEngine Editor", initialLogicalWidth_, initialLogicalHeight_, windowFlags);
         if (!window) throw std::runtime_error(SDL_GetError());
@@ -5751,7 +6251,11 @@ public:
         bgfx::Init config;
         config.type = requestVulkanBackend ? bgfx::RendererType::Vulkan : bgfx::RendererType::Direct3D11;
         config.fallback = false;
-        config.swapChain.nwh = SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+        const auto nativeWindowContext = astro::editor::inspectSdlBgfxWindowContext(window);
+        if (!nativeWindowContext)
+            throw std::runtime_error(nativeWindowContext.error().message);
+        config.swapChain.nwh = nativeWindowContext.value().nativeWindow;
+        config.swapChain.ndt = nativeWindowContext.value().nativeDisplay;
         config.swapChain.width = static_cast<std::uint32_t>(pixelWidth);
         config.swapChain.height = static_cast<std::uint32_t>(pixelHeight);
         config.reset = BGFX_RESET_VSYNC;
@@ -5817,8 +6321,14 @@ public:
             .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true).end();
         static_assert(sizeof(ImDrawVert) == 20);
 #if defined(ASTRO_EDITOR_HAS_RENDER3D_SCENE_VIEW)
-        const auto shaderDirectory = std::filesystem::path(ASTRO_EDITOR_3D_SHADER_DIR)
-            / (requestVulkanBackend ? "vulkan" : "");
+        auto shaderRoot = std::filesystem::path(ASTRO_EDITOR_3D_SHADER_DIR);
+        const char* const requireAppContainer = SDL_getenv("ASTRO_EDITOR_REQUIRE_APPCONTAINER");
+        if (requireAppContainer && std::strcmp(requireAppContainer, "1") == 0)
+            if (const char* const sandboxShaderRoot = SDL_getenv("ASTRO_EDITOR_BENCHMARK_SHADER_DIR");
+                sandboxShaderRoot && *sandboxShaderRoot)
+                shaderRoot = std::filesystem::path(std::u8string(
+                    reinterpret_cast<const char8_t*>(sandboxShaderRoot)));
+        const auto shaderDirectory = shaderRoot / (requestVulkanBackend ? "vulkan" : "");
         const auto readShader = [](const std::filesystem::path& path) {
             std::ifstream input(path, std::ios::binary);
             if (!input) throw std::runtime_error("Cannot read 3D Scene View shader: " + path.string());
@@ -5970,17 +6480,55 @@ public:
         const bool codexCameraLensSmoke, const bool codexCameraActivationSmoke,
         const bool codexCameraClearSmoke, const bool codexTransformReviewSmoke,
         const bool codexReparentReviewSmoke, const bool hierarchyReparentSmoke,
-        const bool hierarchyReparentManySmoke, const bool multiTransformInspectorSmoke)
+        const bool hierarchyReparentManySmoke, const bool multiTransformInspectorSmoke,
+        const bool aiGameTesterSmoke, const bool aiGameTesterCaseVisualSmoke,
+        const astro::ai::GameTestSuiteCaseKind aiGameTesterCaseVisualKind,
+        const bool aiGameTesterCaseVisualPhysicsSmoke,
+        const bool aiGameTesterCaseVisualCSharpSmoke,
+        const bool aiGameTesterCancellationSmoke,
+        const bool aiGameTesterEvidenceSmoke, const bool aiGameTesterGameViewEvidenceSmoke,
+        const bool codexPlanFileSmoke,
+        const bool codexCSharpChangeSmoke, const bool codexNativeOptimizationProposalSmoke)
     {
+        if (benchmark3d && SDL_getenv("ASTRO_EDITOR_REQUIRE_APPCONTAINER")
+            && std::strcmp(SDL_getenv("ASTRO_EDITOR_REQUIRE_APPCONTAINER"), "1") == 0)
+        {
+            HANDLE token = nullptr;
+            DWORD appContainer = 0, tokenBytes = 0;
+            const bool tokenRead = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)
+                && GetTokenInformation(token, TokenIsAppContainer, &appContainer, sizeof(appContainer), &tokenBytes);
+            if (token) CloseHandle(token);
+            BOOL inJob = FALSE;
+            if (!tokenRead || appContainer == 0 || !IsProcessInJob(GetCurrentProcess(), nullptr, &inJob) || !inJob)
+                throw std::runtime_error("Sandboxed Editor benchmark requires AppContainer and Job Object membership");
+            const auto* const rendererName = bgfx::getRendererName(bgfx::getRendererType());
+            std::cout << "[editor-appcontainer] app_container=1 job=1 renderer="
+                << (rendererName ? rendererName : "unreported") << '\n';
+        }
         const bool codexReviewSmoke = codexChangeReviewSmoke || codexSpriteVisibilitySmoke
             || codexPrimitiveCreationSmoke || codexCameraAdditionSmoke || codexCameraLensSmoke
             || codexCameraActivationSmoke || codexCameraClearSmoke || codexTransformReviewSmoke
-            || codexReparentReviewSmoke;
+            || codexReparentReviewSmoke || codexPlanFileSmoke || codexCSharpChangeSmoke
+            || codexNativeOptimizationProposalSmoke;
         const bool maskMipSmoke = maskMipUvScale > 0;
+        const bool maskLitColorSmoke = alphaMaskBoundaryCase == 3;
+        const bool maskLitTexturedSmoke = alphaMaskBoundaryCase == 4;
+        const bool maskUnlitColorSmoke = alphaMaskBoundaryCase == 5;
+        const bool maskLitShaderSmoke = maskLitColorSmoke || maskLitTexturedSmoke;
+        const bool maskVertexColorSmoke = maskLitColorSmoke || maskUnlitColorSmoke;
+        const bool runtimeBgfxGameViewMaskVertexColorSmoke = runtimeBgfxGameViewSmoke
+            && runtimeBgfxSmokeVertexColorMask();
+        const bool runtimeBgfxGameViewLitMaskColorSmoke = runtimeBgfxGameViewMaskVertexColorSmoke
+            && runtimeBgfxSmokeLitMask();
+        const bool runtimeBgfxGameViewLitMaskTexturedSmoke = runtimeBgfxGameViewTextureSmoke
+            && runtimeBgfxSmokeLitMask();
+        const bool runtimeBgfxGameViewLitMaskSmoke = runtimeBgfxGameViewLitMaskColorSmoke
+            || runtimeBgfxGameViewLitMaskTexturedSmoke;
         const bool genericAlphaCompositionSmoke = smoke && alphaMaskBoundaryCase < 0
             && maskMipUvScale == 0 && gameViewCameraDiagnosticCase == 0
             && !assetBrowserSmoke && !assetBrowserModelPreviewSmoke && !primitiveMaterialSmoke
             && !multiTransformInspectorSmoke
+            && !aiGameTesterSmoke
             && !codexReviewSmoke
             && !runtimeBgfxGameViewSmoke && !runtimeBgfxGameViewFallbackSmoke
             && !runtimeBgfxGameViewTextureSmoke && !runtimeBgfxDirectionalLightSmoke
@@ -6014,7 +6562,9 @@ public:
             && SDL_getenv("ASTRO_VULKAN_COLOR_CHART_SMOKE") != nullptr;
         const bool framebufferReadbackSmoke = directionalLightNoLightSmoke
             || (runtimeBgfxGameViewTextureSmoke && !vulkanColorChartSmoke)
-            || alphaMaskBoundaryCase == 1 || genericAlphaCompositionSmoke;
+            || runtimeBgfxGameViewMaskVertexColorSmoke
+            || alphaMaskBoundaryCase == 1 || maskLitShaderSmoke || maskUnlitColorSmoke
+            || genericAlphaCompositionSmoke;
         if (monitorDpiSmoke && !configureMixedDpiTransitionSmoke()) return 77;
         std::filesystem::path languageSettingsPath;
         bool languageSettingsReadable = true;
@@ -6054,6 +6604,122 @@ public:
         bool running = true, resetLayout = true, docked = false;
         bool showProject = true, showDiagnostics = true, showVisualLogic = true, showGameView = true;
         bool showAIChangeReview = codexReviewSmoke;
+#if defined(ASTRO_EDITOR_HAS_AI_GAME_TESTER)
+        bool showAIGameTester = false;
+        AiGameTestJob aiGameTesterJob;
+        AiGameTestReportVariant aiLatestEvidenceReport;
+        std::filesystem::path aiLatestEvidenceProjectRoot;
+        std::filesystem::path aiLatestEvidencePath;
+        std::string aiLatestEvidenceMessage;
+        bool aiGameTesterEvidenceActionTriggered = false;
+        bool aiGameTesterScreenshotActionTriggered = false;
+        bool aiGameTesterScreenshotPending = false;
+        std::uint32_t aiGameTesterScreenshotWaitFrames = 0;
+        std::uint32_t aiGameTesterScreenshotStableFrames = 0;
+        std::uintmax_t aiGameTesterScreenshotLastSize = 0;
+        std::filesystem::path aiGameTesterScreenshotPendingPath;
+        std::vector<std::uint8_t> aiGameTesterScreenshotTga;
+        astro::ai::GameTestScreenshotKind aiGameTesterScreenshotKind =
+            astro::ai::GameTestScreenshotKind::EditorWindow;
+        std::array<char, 65> aiVisualBaselineId{'g', 'a', 'm', 'e', '-', 'v', 'i', 'e', 'w'};
+        astro::ai::VisualBaselineTolerance aiVisualBaselineTolerance;
+        std::array<astro::ai::VisualBaselineMaskRect, 16> aiVisualBaselineMasks{};
+        std::size_t aiVisualBaselineMaskCount = 0;
+        std::optional<astro::ai::VisualBaselineComparison> aiLatestVisualBaselineComparison;
+        bool aiGameViewReadbackPending = false;
+        std::vector<std::uint8_t> aiGameViewReadbackPixels;
+        std::uint32_t aiGameViewReadbackReadyFrame = 0;
+        int aiGameViewReadbackWidth = 0, aiGameViewReadbackHeight = 0;
+        std::string aiGameTesterScreenshotMessage;
+        std::uint64_t aiGameTesterScreenshotSequence = 0;
+        bool aiGameTesterVisualBaselineSmokePassed = false;
+        bool aiGameTesterAutoVisualSuite = aiGameTesterSmoke;
+        const bool aiGameTesterAutoVisualSuiteSmoke = aiGameTesterSmoke;
+        bool aiGameTesterAutoVisualSuiteCaptureQueued = false;
+        bool aiGameTesterAutoVisualSuiteComparePending = false;
+        bool aiGameTesterAutoVisualSuiteSmokePassed = false;
+        bool aiGameTesterAutoPuzzleCaseVisualSmokePassed = false;
+        bool aiGameTesterAutoPuzzleCaseBaselinePreserved = false;
+        bool aiGameTesterCaseVisualEvidenceSaveRequested = false;
+        bool aiGameTesterAutoPuzzleCaseEvidenceSaved = false;
+        bool aiGameTesterVisualScopeNoticeShown = false;
+        bool aiGameTesterPhysicsCompareLabelShown = false;
+        int aiGameTesterCaseVisualSmokePhase = 0;
+        std::vector<std::uint8_t> aiGameTesterCaseVisualSmokeBaseline;
+        const bool aiGameTesterAnyCaseVisualSmoke = aiGameTesterCaseVisualSmoke;
+        const std::string caseVisualSmokeScenarioId = aiGameTesterCaseVisualKind
+                == astro::ai::GameTestSuiteCaseKind::Campaign ? "smoke-campaign"
+            : aiGameTesterCaseVisualKind == astro::ai::GameTestSuiteCaseKind::PuzzleSave
+                ? "editor-smoke-level"
+            : aiGameTesterCaseVisualKind == astro::ai::GameTestSuiteCaseKind::Physics
+                ? "physics-smoke"
+            : aiGameTesterCaseVisualKind == astro::ai::GameTestSuiteCaseKind::CSharp
+                ? "csharp-visual-smoke"
+            : aiGameTesterCaseVisualKind == astro::ai::GameTestSuiteCaseKind::RuntimeInput
+                ? "movement-smoke" : "editor-smoke";
+        std::array<char, 65> aiGameTesterAutoVisualSuiteBaselineId{'g', 'a', 'm', 'e', '-', 'v', 'i', 'e', 'w'};
+        std::array<char, 65> aiPuzzleTestScenarioId{'s', 'm', 'o', 'k', 'e', '-', 'i', 'n', 't', 'r', 'o'};
+        std::optional<astro::ai::PuzzleGameTestReport> aiPuzzleTestReport;
+        std::filesystem::path aiPuzzleTestReportProjectRoot;
+        std::string aiPuzzleTestMessage;
+        bool aiGameTesterPanelDrawn = false;
+        std::array<char, 65> aiPuzzleCampaignTestScenarioId{'s', 'm', 'o', 'k', 'e', '-', 'c', 'a', 'm', 'p', 'a', 'i', 'g', 'n'};
+        std::optional<astro::ai::PuzzleCampaignGameTestReport> aiPuzzleCampaignTestReport;
+        std::filesystem::path aiPuzzleCampaignTestReportProjectRoot;
+        std::string aiPuzzleCampaignTestMessage;
+        std::size_t aiPhysicsStaticEntityIndex = 0;
+        std::size_t aiPhysicsDynamicEntityIndex = 0;
+        float aiPhysicsGravityY = -9.81f;
+        int aiPhysicsFixedSteps = 3;
+        float aiPhysicsDeltaSeconds = 0.1f;
+        float aiPhysicsStaticHalfExtentX = 2.0f;
+        float aiPhysicsStaticHalfExtentY = 0.5f;
+        float aiPhysicsDynamicHalfExtentX = 0.5f;
+        float aiPhysicsDynamicHalfExtentY = 0.5f;
+        int aiPhysicsExpectedEventCount = 0;
+        std::array<int, 8> aiPhysicsExpectedEventKinds{};
+        std::array<int, 8> aiPhysicsExpectedEventSteps{};
+        bool aiPhysicsAssertDynamicPosition = false;
+        float aiPhysicsExpectedX = 0.0f;
+        float aiPhysicsExpectedY = 0.0f;
+        float aiPhysicsPositionTolerance = 0.01f;
+        std::optional<astro::ai::PhysicsGameTestReport> aiPhysicsTestReport;
+        std::filesystem::path aiPhysicsTestReportProjectRoot;
+        std::string aiPhysicsTestMessage;
+        std::array<char, 65> aiPhysicsScenarioId{'s', 'm', 'o', 'k', 'e', '-', 'p', 'h', 'y', 's', 'i', 'c', 's'};
+        std::array<char, 65> aiGameTestSuiteId{'r', 'e', 'g', 'r', 'e', 's', 's', 'i', 'o', 'n'};
+        std::optional<astro::ai::GameTestSuiteReport> aiGameTestSuiteReport;
+        std::filesystem::path aiGameTestSuiteReportProjectRoot;
+        std::string aiGameTestSuiteMessage;
+        std::optional<astro::scene::Scene> aiGameSuiteSceneOverride;
+        std::optional<astro::runtime::PuzzleGame> aiGameSuitePuzzlePreview;
+        std::optional<std::size_t> aiGameSuitePuzzlePreviewCase;
+        std::optional<std::size_t> aiGameSuiteVisualCompareCase;
+        astro::ai::NormalizedTgaRect aiGameSuitePuzzleBoardRect;
+        astro::ai::NormalizedTgaRect aiGameSuiteVisualCompareRect;
+        bool aiGameSuitePuzzleBoardRectValid = false;
+        bool aiGameSuiteVisualCaptureStarted = false;
+        bool aiGameTestSuiteSmokeButtonClicked = false;
+        int aiGameTestSuiteSmokeClickPhase = 0;
+        int aiGameTestSuiteSmokeClickAttempts = 0;
+        ImVec2 aiGameTestSuiteSmokeButtonCenter{};
+#if defined(ASTRO_EDITOR_HAS_AI_RUNTIME_TESTER)
+        std::array<char, 65> aiRuntimeInputScenarioId{'m', 'o', 'v', 'e', 'm', 'e', 'n', 't', '-', 's', 'm', 'o', 'k', 'e'};
+        std::optional<astro::ai::RuntimeInputTestReport> aiRuntimeInputTestReport;
+        std::filesystem::path aiRuntimeInputTestReportProjectRoot;
+        std::string aiRuntimeInputTestMessage;
+        int aiRuntimeInputSmokeClickPhase = 0;
+        int aiRuntimeInputSmokeClickAttempts = 0;
+        ImVec2 aiRuntimeInputSmokeButtonCenter{};
+        bool aiRuntimeInputSmokeButtonClicked = false;
+#endif
+#if defined(ASTRO_EDITOR_HAS_AI_SAVE_TESTER)
+        std::array<char, 65> aiPuzzleSaveLevelId{'s', 'm', 'o', 'k', 'e', '-', 'l', 'e', 'v', 'e', 'l'};
+        std::optional<astro::ai::PuzzleSaveLoadTestReport> aiPuzzleSaveTestReport;
+        std::filesystem::path aiPuzzleSaveTestReportProjectRoot;
+        std::string aiPuzzleSaveTestMessage;
+#endif
+#endif
         bool showCodeWorkspace = true;
         bool showEditorSettings = smoke && !hierarchyReparentSmoke && !hierarchyReparentManySmoke;
         auto pendingEditorLanguage = gEditorLanguage;
@@ -6078,6 +6744,7 @@ public:
         bool vulkanColorChartWindowShown = false;
         std::uint64_t runtimeBgfxGameViewTexturePixels = 0;
         std::uint64_t runtimeBgfxGameViewSourceTexturePixels = 0;
+        std::uint64_t runtimeBgfxGameViewMaskColorPixels = 0;
         std::uint64_t runtimeBgfxDirectionalLightPixels = 0;
         std::uint64_t runtimeBgfxPointLightPixels = 0;
         std::vector<std::uint8_t> sceneViewReadbackPixels, gameViewReadbackPixels;
@@ -6105,6 +6772,15 @@ public:
         std::vector<std::string> benchmarkSceneNames;
         std::vector<double> meshSceneBuildMs;
         double meshModelImportMs = 0.0;
+        struct BenchmarkCaptureReadback final
+        {
+            bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
+            std::vector<std::uint8_t> pixels;
+            std::filesystem::path outputPath;
+            std::uint32_t readyFrame = 0;
+            int width = 0, height = 0;
+            bool pending = false;
+        } benchmarkCaptureReadback;
         astro::runtime::RuntimeSession playSession;
         std::optional<Scene> runtimeBgfxGameViewAuthoringScene;
         std::optional<Scene> directionalLightSmokeScene;
@@ -6224,9 +6900,12 @@ public:
         bool assetBrowserSelectionActivated = false;
         bool projectAssetImagePreviewShown = false;
         bool projectAssetModelPreviewShown = false;
+        bool projectModelReimportButtonDrawn = false;
         bool projectAssetModelViewportShown = false;
         bool projectModelPreviewViewportFullyVisible = false;
         bool projectModelPreviewCameraControlsSmokePassed = false;
+        bool projectModelReimportSmokeAttempted = false;
+        bool projectModelReimportSmokePassed = false;
         bool projectAssetPreviewRightDragActive = false;
         bool projectAssetPreviewMiddleDragActive = false;
         bool projectModelPreviewRightDragSmokePassed = false;
@@ -6259,6 +6938,7 @@ public:
         std::size_t projectModelPreviewVertexCount = 0;
         std::size_t projectModelPreviewIndexCount = 0;
         std::string projectModelPreviewDiagnostic;
+        std::string projectModelReimportMessage;
         std::size_t assetBrowserVisibleCount = 0;
         std::optional<astro::assets::AssetId> assetBrowserExpectedSelection;
         char name[256] = "My Game";
@@ -6272,6 +6952,27 @@ public:
         astro::core::AIEditorApi aiEditorApi(commands);
         astro::ai::CodexProjectAdapter codexProjectAdapter(aiEditorApi);
         astro::ai::CodexChangeReviewModel codexChangeReview;
+        astro::ai::CodexPlanReviewModel codexPlanReview;
+        astro::editor::CSharpCodeChangeReview csharpCodeChangeReview;
+        std::array<char, 513> codexPlanRelativePath{};
+        std::copy_n("AI/Plans/plan.astro-codex-plan", sizeof("AI/Plans/plan.astro-codex-plan"),
+            codexPlanRelativePath.data());
+        int codexPlanFileSmokePhase = 0;
+        EntityId codexPlanFilePrimitiveEntity = 0;
+        bool codexPlanFilePreviewReadOnly = false;
+        bool codexPlanFileDiffShown = false;
+        bool codexPlanFileProjectRootShown = false;
+        int codexCSharpChangeSmokePhase = 0;
+        bool codexCSharpChangePreviewReadOnly = false;
+        bool codexCSharpChangeApplied = false;
+        std::array<char, 65> codexCSharpChangeId{};
+        std::copy_n("change-1", sizeof("change-1"), codexCSharpChangeId.data());
+        std::array<char, 65> codexNativeOptimizationProposalId{};
+        std::copy_n("native-change-1", sizeof("native-change-1"), codexNativeOptimizationProposalId.data());
+        std::optional<astro::ai::NativeOptimizationProposal> nativeOptimizationProposalPreview;
+        int codexNativeOptimizationProposalSmokePhase = 0;
+        bool codexNativeOptimizationProposalSourceReadOnly = false;
+        bool codexNativeOptimizationProposalDiffShown = false;
         std::array<char, 241> aiProposedName{};
         std::optional<EntityId> aiProposedNameEntity;
         bool aiProposedSpriteVisible = true;
@@ -6335,6 +7036,13 @@ public:
         bool hierarchyReparentSmokeSourceRowSeen = false;
         bool hierarchyReparentSmokeTargetRowSeen = false;
         ImVec2 hierarchyReparentSmokeSourceCenter{};
+        ImVec2 hierarchyDeleteSubtreeButtonCenter{};
+        ImVec2 hierarchyDeleteWindowPosition{}, hierarchyDeleteWindowSize{};
+        bool hierarchyDeleteSubtreeButtonReady = false;
+        bool hierarchyDeleteSubtreeButtonHovered = false;
+        std::string hierarchyDeleteHoveredWindow{"none"};
+        ImVec2 sceneDialogCloseButtonCenter{};
+        bool sceneDialogCloseButtonReady = false;
         ImVec2 hierarchyReparentSmokeTargetCenter{};
         ImVec2 hierarchyReparentSmokeRootCenter{};
         EntityId hierarchyReparentManyPeer = 0;
@@ -6343,8 +7051,11 @@ public:
         astro::scene::Transform hierarchyReparentManyPeerLocal{};
         EntityId multiTransformSmokeEntity = 0;
         EntityId multiTransformSmokePrimaryEntity = 0;
+        EntityId multiTransformSmokeDescendantEntity = 0;
         std::array<astro::scene::ComponentId, 2> multiTransformSmokeComponentIds{};
         std::array<astro::scene::Transform, 2> multiTransformSmokeOriginals{};
+        astro::scene::ComponentId multiTransformSmokeDescendantTransformId = 0;
+        astro::scene::Transform multiTransformSmokeDescendantTransform{};
         int multiTransformInspectorSmokePhase = 0;
         int multiTransformKeyboardAttempts = 0;
         bool multiTransformInspectorSmokeWindowFocused = false;
@@ -6353,6 +7064,14 @@ public:
         bool multiTransformStaleDraftBlocked = false;
         bool multiTransformSelectionDraftDiscarded = false;
         bool multiTransformSelectionDiscardMessageShown = false;
+        bool multiTransformSameCountSelectionDraftDiscarded = false;
+        bool multiTransformSameCountSelectionDiscardMessageShown = false;
+        bool multiTransformDeletedSelectionDraftDiscarded = false;
+        bool multiTransformDeleteDiscardMessageShown = false;
+        bool multiTransformDeletedEntityUndoRestored = false;
+        bool multiTransformDeletedDescendantRemoved = false;
+        bool multiTransformDeletedSubtreeUndoRestored = false;
+        bool multiTransformHierarchyDeleteButtonActivated = false;
         std::size_t multiTransformSmokeUndoCount = 0;
         bool multiTransformSmokeApplied = false;
         bool multiTransformSmokeUndoRedo = false;
@@ -6443,6 +7162,67 @@ public:
         bool sceneDirty = false;
         bool dialog = false, create = false, sceneDialog = false;
         std::filesystem::path activeProjectRoot, currentScenePath, smokeDirectory;
+        std::filesystem::path benchmarkCaptureDirectory;
+        if (benchmark3d)
+        {
+            if (const char* const captureDirectoryUtf8 = SDL_getenv("ASTRO_EDITOR_BENCHMARK_CAPTURE_DIR"))
+            {
+                std::error_code pathError;
+                benchmarkCaptureDirectory = std::filesystem::canonical(
+                    std::filesystem::path(std::u8string(
+                        reinterpret_cast<const char8_t*>(captureDirectoryUtf8))), pathError);
+                if (pathError || !std::filesystem::is_directory(benchmarkCaptureDirectory))
+                    throw std::runtime_error("3D benchmark capture directory must already exist");
+
+                std::array<wchar_t, 32768> executablePath{};
+                const auto executablePathLength = GetModuleFileNameW(nullptr, executablePath.data(),
+                    static_cast<DWORD>(executablePath.size()));
+                if (executablePathLength == 0 || executablePathLength >= executablePath.size())
+                    throw std::runtime_error("Could not locate the benchmark executable for capture path validation");
+                auto buildRoot = std::filesystem::path(executablePath.data()).parent_path();
+                while (!buildRoot.empty() && buildRoot.filename() != L"build")
+                {
+                    const auto parent = buildRoot.parent_path();
+                    if (parent == buildRoot) { buildRoot.clear(); break; }
+                    buildRoot = parent;
+                }
+                bool insideBuild = false;
+                bool insideAi = false;
+                if (!buildRoot.empty())
+                {
+                    buildRoot = std::filesystem::canonical(buildRoot, pathError);
+                    if (pathError) throw std::runtime_error("Could not resolve the benchmark build root");
+                    pathError.clear();
+                    const auto aiRoot = std::filesystem::weakly_canonical(buildRoot.parent_path() / L"AI", pathError);
+                    if (pathError) throw std::runtime_error("Could not resolve the repository AI evidence directory");
+                    const auto relativeBuildCapture = benchmarkCaptureDirectory.lexically_relative(buildRoot);
+                    const auto relativeAiCapture = benchmarkCaptureDirectory.lexically_relative(aiRoot);
+                    insideBuild = !relativeBuildCapture.empty() && *relativeBuildCapture.begin() != L"..";
+                    insideAi = !relativeAiCapture.empty() && *relativeAiCapture.begin() != L"..";
+                }
+                bool insideWorkerOutput = false;
+                const char* const requireSandbox = SDL_getenv("ASTRO_EDITOR_REQUIRE_APPCONTAINER");
+                if (requireSandbox && std::strcmp(requireSandbox, "1") == 0)
+                {
+                    if (const char* const workerRootUtf8 = SDL_getenv("ASTRO_WORKER_PROFILE_ROOT"))
+                    {
+                        pathError.clear();
+                        const auto workerRoot = std::filesystem::canonical(
+                            std::filesystem::path(std::u8string(
+                                reinterpret_cast<const char8_t*>(workerRootUtf8))), pathError);
+                        if (pathError || !std::filesystem::is_directory(workerRoot))
+                            throw std::runtime_error("Could not resolve the AppContainer benchmark output root");
+                        const auto relativeWorkerCapture = benchmarkCaptureDirectory.lexically_relative(workerRoot);
+                        insideWorkerOutput = !relativeWorkerCapture.empty()
+                            && *relativeWorkerCapture.begin() != L"..";
+                    }
+                }
+                if (!insideBuild && !insideAi && !insideWorkerOutput)
+                    throw std::runtime_error("3D benchmark captures are restricted to repository build/, AI/, or the explicit worker output root");
+                if (!std::filesystem::is_empty(benchmarkCaptureDirectory, pathError) || pathError)
+                    throw std::runtime_error("3D benchmark capture directory must be empty to prevent overwrites");
+            }
+        }
         std::optional<astro::assets::AssetRegistry> assetRegistry;
         astro::assets::ScriptBuildReport csharpBuildReport;
         bool csharpBuildPanelDrawn = false;
@@ -8417,7 +9197,14 @@ public:
         {
             WaitForField, ActivateField, ReleaseFieldClick, SelectText,
             EnterText, CommitText, VerifyDraft, VerifyStale,
-            VerifySelectionDiscard, VerifySelectionRestored, Done
+            VerifySelectionDiscard, VerifySelectionRestored,
+            VerifySameCountSelectionDiscard, VerifySameCountSelectionRestored,
+            QueueSceneDialogCloseMove, QueueSceneDialogCloseDown, QueueSceneDialogCloseUp,
+            VerifySceneDialogClosed,
+            QueueHierarchyBlankMove, QueueHierarchyBlankDown, QueueHierarchyBlankUp,
+            QueueDeleteButtonMove,
+            QueueDeleteButtonDown, QueueDeleteButtonUp,
+            VerifyDeleteDiscard, VerifyDeleteUndoRestored, Done
         };
         MultiTransformKeyboardPhase multiTransformKeyboardPhase = MultiTransformKeyboardPhase::WaitForField;
         constexpr std::array lightPointerActions{
@@ -8434,6 +9221,10 @@ public:
             LightPointerAction{LightPointerTarget::Directional, LightPointerWidget::Color, 2},
             LightPointerAction{LightPointerTarget::Directional, LightPointerWidget::Apply}};
         std::vector<SmokeMouseEvent> pendingSmokeMouseEvents;
+        int aiGameTesterCancelSmokePhase = 0;
+        int aiGameTesterCancelSmokeAttempts = 0;
+        ImVec2 aiGameTesterCancelButtonCenter{};
+        bool aiGameTesterCancelButtonClicked = false;
         SDL_Keycode lightInspectorKeyboardKeyToRelease = SDLK_UNKNOWN;
         SDL_Keymod lightInspectorKeyboardModifierToRelease = SDL_KMOD_NONE;
         auto queueKeyboardTap = [this, &lightInspectorKeyboardKeyToRelease,
@@ -8480,6 +9271,38 @@ public:
             const float localX = center.x - (desktopCoordinates ? viewport->Pos.x : 0.0f);
             const float localY = center.y - (desktopCoordinates ? viewport->Pos.y : 0.0f);
             pendingSmokeMouseEvents.push_back({SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, localX, localY});
+        };
+        auto queueHierarchyDeleteButtonEvent = [this, &pendingSmokeMouseEvents](
+            const SDL_EventType type, const ImVec2 position) {
+            const auto* viewport = ImGui::GetMainViewport();
+            if (!viewport)
+                throw std::runtime_error("Hierarchy Delete subtree smoke could not resolve the main viewport");
+            const bool desktopCoordinates = (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) != 0;
+            const float localX = position.x - (desktopCoordinates ? viewport->Pos.x : 0.0f);
+            const float localY = position.y - (desktopCoordinates ? viewport->Pos.y : 0.0f);
+            SDL_Event event{};
+            if (type == SDL_EVENT_MOUSE_MOTION)
+            {
+                event.type = type;
+                event.motion.windowID = SDL_GetWindowID(window);
+                event.motion.x = localX;
+                event.motion.y = localY;
+            }
+            else if (type == SDL_EVENT_MOUSE_BUTTON_DOWN || type == SDL_EVENT_MOUSE_BUTTON_UP)
+            {
+                event.type = type;
+                event.button.windowID = SDL_GetWindowID(window);
+                event.button.button = SDL_BUTTON_LEFT;
+                event.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+                event.button.clicks = 1;
+                event.button.x = localX;
+                event.button.y = localY;
+            }
+            else throw std::runtime_error("Hierarchy Delete subtree smoke requested an invalid pointer event");
+            if (!SDL_PushEvent(&event))
+                throw std::runtime_error(std::string("Could not enqueue Hierarchy Delete subtree pointer event: ")
+                    + SDL_GetError());
+            pendingSmokeMouseEvents.push_back({type, SDL_BUTTON_LEFT, localX, localY});
         };
         auto queueKeyboardFieldRelease = [&pendingSmokeMouseEvents](const ImVec2 center) {
             const auto* viewport = ImGui::GetMainViewport();
@@ -8534,9 +9357,24 @@ public:
             if (!evaluated || !finalTrace || !finalTrace->output
                 || !std::holds_alternative<bool>(*finalTrace->output) || !std::get<bool>(*finalTrace->output))
                 throw std::runtime_error("Visual Logic editor smoke evaluation failed");
-            const auto smokeProjectName = "AstroEditor-" + std::to_string(SDL_GetTicksNS());
+            // SDL's tick counter is relative to SDL initialization and may repeat across process runs.
+            const char* const requireSandbox = benchmark3d ? SDL_getenv("ASTRO_EDITOR_REQUIRE_APPCONTAINER") : nullptr;
+            const bool sandboxBenchmark = requireSandbox && std::strcmp(requireSandbox, "1") == 0;
+            const auto smokeProjectName = sandboxBenchmark ? std::string("AstroBench")
+                : "AstroEditor-" + std::to_string(SDL_GetTicksNS()) + "-"
+                    + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+            auto smokeProjectParent = std::filesystem::temp_directory_path();
+            if (benchmark3d)
+            {
+                if (const char* const sandboxProjectRoot = SDL_getenv("ASTRO_EDITOR_BENCHMARK_PROJECT_ROOT");
+                    sandboxProjectRoot && *sandboxProjectRoot)
+                    smokeProjectParent = std::filesystem::path(std::u8string(
+                        reinterpret_cast<const char8_t*>(sandboxProjectRoot)));
+                else if (sandboxBenchmark)
+                    throw std::runtime_error("Sandboxed Editor benchmark requires an isolated writable project root");
+            }
             const auto smokeProjectDirectory = astro::editor::resolveNewProjectDirectory(
-                std::filesystem::temp_directory_path(), smokeProjectName);
+                smokeProjectParent, smokeProjectName);
             if (!smokeProjectDirectory)
                 throw std::runtime_error("Editor smoke could not resolve a new project directory");
             smokeDirectory = smokeProjectDirectory.value();
@@ -8599,7 +9437,357 @@ public:
 #endif
             activeProject.clear();
             openProject(smokeDirectory / "project.astro");
-            if (smoke)
+#if defined(ASTRO_EDITOR_HAS_AI_GAME_TESTER)
+            if (aiGameTesterSmoke)
+            {
+                auto generated = astro::runtime::PuzzleGame::create(8, 8, 9123, 5, 10);
+                if (!generated) throw std::runtime_error("AI Game Tester smoke could not create its isolated board");
+                astro::runtime::PuzzleLevelDefinition level{
+                    "editor-smoke-level", "AI tester smoke", 8, 8, 5, 9123, 10, generated.value().tiles()};
+                const auto savedLevel = astro::runtime::PuzzleLevelFile::write(activeProjectRoot, level);
+                if (!savedLevel) throw std::runtime_error("AI Game Tester smoke could not write its temporary level: "
+                    + savedLevel.error().message);
+                astro::ai::PuzzleGameTestScenario scenario;
+                scenario.id = "editor-smoke";
+                scenario.level = std::move(level);
+                const auto serialized = astro::ai::serializePuzzleTestScenario(scenario);
+                if (!serialized) throw std::runtime_error("AI Game Tester smoke could not serialize its scenario: "
+                    + serialized.error().message);
+                const auto testDirectory = activeProjectRoot / "Tests" / "AI";
+                std::error_code testDirectoryError;
+                std::filesystem::create_directories(testDirectory, testDirectoryError);
+                if (testDirectoryError) throw std::runtime_error("AI Game Tester smoke could not create its temporary Tests/AI directory");
+                std::ofstream testFile(testDirectory / "editor-smoke.astro-puzzle-test", std::ios::binary);
+                testFile.write(serialized.value().data(), static_cast<std::streamsize>(serialized.value().size()));
+                if (!testFile) throw std::runtime_error("AI Game Tester smoke could not write its temporary scenario file");
+                testFile.close();
+                if (aiGameTesterCaseVisualPhysicsSmoke)
+                {
+                    astro::scene::Scene physicsVisualScene{0xA1710u, "Physics visual test fixture"};
+                    const auto actor = physicsVisualScene.createEntity("Physics visual test body");
+                    if (!actor) throw std::runtime_error("Physics visual smoke could not create its isolated body");
+                    auto actorTransform = physicsVisualScene.transform(actor.value())->value;
+                    actorTransform.position.y = 1.0;
+                    if (!physicsVisualScene.setTransform(actor.value(), actorTransform))
+                        throw std::runtime_error("Physics visual smoke could not configure its isolated body");
+                    astro::ai::PhysicsGameTestScenario physics;
+                    physics.id = "physics-smoke";
+                    physics.gravity = {0.0, -10.0};
+                    physics.fixedSteps = 3;
+                    physics.fixedDeltaSeconds = 0.1;
+                    physics.bodies = {{actor.value(),
+                        {astro::runtime::BodyType2D::Dynamic, {}, 1.0}, {{0.75, 0.5}, false, true}}};
+                    const auto physicsText = astro::ai::serializePhysicsGameTestScenario(physics, physicsVisualScene);
+                    if (!physicsText)
+                        throw std::runtime_error("Physics visual smoke could not serialize its test bodies: "
+                            + physicsText.error().message);
+                    std::ofstream physicsFile(testDirectory / "physics-smoke.astro-physics-test", std::ios::binary);
+                    physicsFile.write(physicsText.value().data(), static_cast<std::streamsize>(physicsText.value().size()));
+                    if (!physicsFile) throw std::runtime_error("Physics visual smoke could not write its scenario file");
+                    physicsFile.close();
+                    aiGameSuiteSceneOverride = std::move(physicsVisualScene);
+                }
+#if defined(ASTRO_EDITOR_CSHARP_VISUAL_SMOKE)
+                if (aiGameTesterCaseVisualCSharpSmoke)
+                {
+                    const std::filesystem::path sourcePath{ASTRO_EDITOR_CSHARP_VISUAL_SOURCE};
+                    const std::filesystem::path assemblyPath{ASTRO_EDITOR_CSHARP_VISUAL_ASSEMBLY};
+                    const std::filesystem::path runtimeConfigPath{ASTRO_EDITOR_CSHARP_VISUAL_RUNTIMECONFIG};
+                    const std::filesystem::path sidecarPath{ASTRO_EDITOR_CSHARP_VISUAL_SIDECAR};
+                    const auto projectSource = activeProjectRoot / L"Scripts" / L"SceneMotion.cs";
+                    const auto projectAssembly = activeProjectRoot / L"Library" / L"Scripts" / L"AstroEngine.CSharpSample.dll";
+                    const auto projectRuntimeConfig = activeProjectRoot / L"Library" / L"Scripts" / L"AstroEngine.CSharpSample.runtimeconfig.json";
+                    const auto projectSidecar = activeProjectRoot / L"Library" / L"Scripts" / L"AstroEngine.CSharpSample.Dependency.dll";
+                    const auto projectReference = activeProjectRoot / L"Scripts" / L"References" / L"AstroEngine.CSharpSample.Dependency.dll";
+                    std::error_code copyError;
+                    std::filesystem::create_directories(projectSource.parent_path(), copyError);
+                    if (!copyError) std::filesystem::copy_file(sourcePath, projectSource,
+                        std::filesystem::copy_options::none, copyError);
+                    if (!copyError) std::filesystem::create_directories(projectAssembly.parent_path(), copyError);
+                    if (!copyError) std::filesystem::copy_file(assemblyPath, projectAssembly,
+                        std::filesystem::copy_options::none, copyError);
+                    if (!copyError) std::filesystem::copy_file(runtimeConfigPath, projectRuntimeConfig,
+                        std::filesystem::copy_options::none, copyError);
+                    if (!copyError) std::filesystem::copy_file(sidecarPath, projectSidecar,
+                        std::filesystem::copy_options::none, copyError);
+                    if (!copyError) std::filesystem::create_directories(projectReference.parent_path(), copyError);
+                    if (!copyError) std::filesystem::copy_file(sidecarPath, projectReference,
+                        std::filesystem::copy_options::none, copyError);
+                    if (copyError) throw std::runtime_error("C# visual smoke could not stage its real managed sample: " + copyError.message());
+
+                    auto registryResult = astro::assets::AssetRegistry::open(activeProjectRoot);
+                    if (!registryResult) throw std::runtime_error("C# visual smoke could not open its temporary asset registry: "
+                        + registryResult.error().message);
+                    assetRegistry = std::move(registryResult).value();
+                    astro::editor::CSharpBuildManifest manifest;
+                    manifest.sdkVersion = detectConfiguredCSharpSdk();
+                    manifest.assemblyName = "AstroEngine.CSharpSample";
+                    manifest.scriptBindings.push_back({"Scripts/SceneMotion.cs", "AstroEngine.CSharpSample.SceneMotion"});
+                    const auto readBytes = [](const std::filesystem::path& path) {
+                        std::ifstream input(path, std::ios::binary);
+                        return std::vector<std::uint8_t>{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+                    };
+                    const auto sidecarBytes = readBytes(projectSidecar);
+                    if (sidecarBytes.empty()) throw std::runtime_error("C# visual smoke could not read its staged managed sidecar");
+                    const auto sidecarHash = astro::assets::sha256Hex(sidecarBytes);
+                    manifest.managedReferences.push_back({"Scripts/References/AstroEngine.CSharpSample.Dependency.dll", sidecarHash});
+                    const auto manifestSaved = astro::editor::CSharpBuildManifestFile::write(activeProjectRoot, manifest);
+                    if (manifest.sdkVersion.empty() || !manifestSaved)
+                        throw std::runtime_error("C# visual smoke could not write its temporary manifest");
+                    loadCSharpManifest(activeProjectRoot);
+                    const auto sourceBytes = readBytes(projectSource);
+                    const auto assemblyBytes = readBytes(projectAssembly);
+                    const auto runtimeConfigBytes = readBytes(projectRuntimeConfig);
+                    if (sourceBytes.empty() || assemblyBytes.empty() || runtimeConfigBytes.empty() || sidecarBytes.empty())
+                        throw std::runtime_error("C# visual smoke could not read staged build inputs");
+                    const auto manifestText = astro::editor::CSharpBuildManifestFile::serialize(manifest);
+                    const auto manifestHash = astro::assets::sha256Hex(std::span<const std::uint8_t>(
+                        reinterpret_cast<const std::uint8_t*>(manifestText.data()), manifestText.size()));
+                    std::ostringstream buildState;
+                    buildState << "ASTRO_CSHARP_PROJECT_BUILD 2\nFINGERPRINT " << std::string(64, 'c')
+                        << "\nMANIFEST_SHA256 " << manifestHash << "\nSDK_VERSION \"" << manifest.sdkVersion
+                        << "\"\nTARGET_FRAMEWORK \"net10.0\"\nASSEMBLY_NAME \"AstroEngine.CSharpSample\""
+                        << "\nASSEMBLY_PATH \"Library/Scripts/AstroEngine.CSharpSample.dll\"\nASSEMBLY_SHA256 "
+                        << astro::assets::sha256Hex(assemblyBytes)
+                        << "\nRUNTIME_CONFIG_PATH \"Library/Scripts/AstroEngine.CSharpSample.runtimeconfig.json\"\nRUNTIME_CONFIG_SHA256 "
+                        << astro::assets::sha256Hex(runtimeConfigBytes)
+                        << "\nMANAGED_DEPENDENCY_COUNT 1\nMANAGED_DEPENDENCY \"Library/Scripts/AstroEngine.CSharpSample.Dependency.dll\" "
+                        << sidecarHash
+                        << "\nSOURCE_COUNT 1\nSOURCE \"Scripts/SceneMotion.cs\" " << astro::assets::sha256Hex(sourceBytes)
+                        << "\nBINDING_COUNT 1\nBINDING \"Scripts/SceneMotion.cs\" \"AstroEngine.CSharpSample.SceneMotion\"\nEND\n";
+                    const auto statePath = activeProjectRoot / L"Library" / L"Scripts" / L"asset-bindings.state";
+                    const auto stateText = buildState.str();
+                    { std::ofstream state(statePath, std::ios::binary); state.write(stateText.data(), static_cast<std::streamsize>(stateText.size())); }
+                    const auto stateBytes = readBytes(statePath);
+                    const auto stateHash = astro::assets::sha256Hex(stateBytes);
+                    const std::string buildStateJson = "{\"schemaVersion\":2,\"assetStatePath\":\"Library/Scripts/asset-bindings.state\",\"assetStateSha256\":\""
+                        + stateHash + "\"}\n";
+                    { std::ofstream state(activeProjectRoot / L"Library" / L"Scripts" / L"build-state.json", std::ios::binary);
+                        state.write(buildStateJson.data(), static_cast<std::streamsize>(buildStateJson.size())); }
+                    if (assetRegistry->inspectScriptBuild().freshness != astro::assets::ScriptBuildFreshness::Current)
+                        throw std::runtime_error("C# visual smoke sample build hashes are not current");
+                    const auto registered = assetRegistry->registerScriptsFromBuild();
+                    if (!registered || registered.value().size() != 1)
+                        throw std::runtime_error("C# visual smoke could not register the sample script");
+                    astro::scene::Scene csharpVisualScene{0xC5A2u, "C# Transform visual test fixture"};
+                    const auto actor = csharpVisualScene.createEntity("C# scripted actor");
+                    if (!actor) throw std::runtime_error("C# visual smoke could not create the scripted entity");
+                    auto transform = csharpVisualScene.transform(actor.value())->value;
+                    transform.position = {4.0, 0.0, 0.0};
+                    if (!csharpVisualScene.setTransform(actor.value(), transform)
+                        || !csharpVisualScene.addScriptBehavior(actor.value(), registered.value().front().id,
+                            registered.value().front().managedTypeName))
+                        throw std::runtime_error("C# visual smoke could not configure the scripted entity");
+                    const std::string scenarioText = "ASTRO_CSHARP_GAME_TEST 1\nID csharp-visual-smoke\nSCRIPT "
+                        + std::to_string(registered.value().front().id.value) + "\nENTITY "
+                        + std::to_string(actor.value()) + "\nSTEPS 3\nEXPECT_POSITION 4.3 2 3 0.000001\nEND\n";
+                    { std::ofstream scenarioFile(testDirectory / L"csharp-visual-smoke.astro-csharp-game-test", std::ios::binary);
+                        scenarioFile.write(scenarioText.data(), static_cast<std::streamsize>(scenarioText.size())); }
+                    aiGameSuiteSceneOverride = std::move(csharpVisualScene);
+                }
+#endif
+                const std::string caseVisualScenarioId = caseVisualSmokeScenarioId;
+                astro::ai::GameTestSuiteDefinition regressionSuite{"regression", {{
+                    aiGameTesterCaseVisualSmoke ? aiGameTesterCaseVisualKind
+                        : astro::ai::GameTestSuiteCaseKind::Puzzle,
+                    aiGameTesterCaseVisualSmoke ? caseVisualScenarioId : "editor-smoke"}}};
+                const auto regressionSuiteText = astro::ai::serializeGameTestSuite(regressionSuite);
+                if (!regressionSuiteText) throw std::runtime_error("AI Game Tester smoke could not serialize its suite: "
+                    + regressionSuiteText.error().message);
+                std::ofstream regressionSuiteFile(testDirectory / "regression.astro-game-test-suite", std::ios::binary);
+                regressionSuiteFile.write(regressionSuiteText.value().data(),
+                    static_cast<std::streamsize>(regressionSuiteText.value().size()));
+                if (!regressionSuiteFile) throw std::runtime_error("AI Game Tester smoke could not write its regression suite");
+                regressionSuiteFile.close();
+                std::copy_n("regression", sizeof("regression"), aiGameTestSuiteId.data());
+#if defined(ASTRO_EDITOR_HAS_AI_RUNTIME_TESTER)
+                astro::ai::RuntimeInputTestFile inputFile;
+                inputFile.scenario.id = "movement-smoke";
+                inputFile.scenario.timing = {0.1, 0.1, 1};
+                inputFile.scenario.expectedFixedStepCount = 2;
+                inputFile.scenario.expectedSimulationTimeSeconds = 0.2;
+                const astro::runtime::InputControl forwardKey{astro::runtime::InputDevice::KeyboardKey, 26};
+                inputFile.bindings.push_back({"move.forward", {forwardKey, 1.0f, 0.0f}});
+                inputFile.scenario.frames = {
+                    {{{forwardKey, astro::ai::RuntimeInputSampleKind::Digital, 1.0f}},
+                        {{"move.forward", {1.0f, true, true, false}}}},
+                    {{{forwardKey, astro::ai::RuntimeInputSampleKind::Digital, 0.0f}},
+                        {{"move.forward", {0.0f, false, false, true}}}}};
+                const auto inputText = astro::ai::serializeRuntimeInputTestFile(inputFile);
+                if (!inputText) throw std::runtime_error("AI Runtime input smoke could not serialize its scenario: "
+                    + inputText.error().message);
+                std::ofstream inputScenarioFile(testDirectory / "movement-smoke.astro-runtime-input-test",
+                    std::ios::binary);
+                inputScenarioFile.write(inputText.value().data(), static_cast<std::streamsize>(inputText.value().size()));
+                if (!inputScenarioFile) throw std::runtime_error("AI Runtime input smoke could not write its scenario");
+                inputScenarioFile.close();
+                astro::scene::Scene runtimeInputScene{0xA1723u, "AI runtime input smoke scene"};
+                const auto runtimeInputReport = astro::ai::runRuntimeInputTestFromProject(
+                    activeProjectRoot, "movement-smoke", runtimeInputScene);
+                if (!runtimeInputReport || !runtimeInputReport.value().passed)
+                    throw std::runtime_error("AI Runtime input smoke failed: "
+                        + (runtimeInputReport ? std::string{"action assertion failed"}
+                            : runtimeInputReport.error().message));
+                aiRuntimeInputTestReport = runtimeInputReport.value();
+                aiRuntimeInputTestReportProjectRoot = activeProjectRoot;
+                aiRuntimeInputTestMessage = tr("Input map test passed");
+                std::copy_n("movement-smoke", sizeof("movement-smoke"), aiRuntimeInputScenarioId.data());
+#endif
+                showAIGameTester = true;
+                std::copy_n("editor-smoke", sizeof("editor-smoke"), aiPuzzleTestScenarioId.data());
+                const auto smokeRoot = activeProjectRoot;
+                if (!startAiGameTestJob(aiGameTesterJob, "puzzle", smokeRoot,
+                    [smokeRoot, cancellationSmoke = aiGameTesterCancellationSmoke](const std::stop_token token) {
+                        if (cancellationSmoke)
+                        {
+                            std::mutex gateMutex;
+                            std::condition_variable_any gate;
+                            std::unique_lock lock(gateMutex);
+                            gate.wait(lock, token, [] { return false; });
+                            return astro::core::Result<astro::ai::PuzzleGameTestReport>::failure(
+                                {astro::core::ErrorCode::Cancelled, "Puzzle test run was cancelled"});
+                        }
+                        return astro::ai::runPuzzleTestScenarioFromProject(smokeRoot, "editor-smoke", token);
+                    }))
+                    throw std::runtime_error("AI Game Tester smoke could not start its asynchronous Puzzle run: "
+                        + aiGameTesterJob.message);
+                std::cout << "[editor] aiGameTester=started asynchronously\n";
+
+                // Build a real one-level campaign fixture in the isolated smoke project. The
+                // fixture is authored through the same file APIs available to project users.
+                auto campaignGame = astro::runtime::PuzzleGame::create(scenario.level);
+                if (!campaignGame) throw std::runtime_error("AI campaign tester smoke could not create its Puzzle game");
+                std::optional<astro::ai::PuzzleTestAction> acceptedAction;
+                for (std::size_t row = 0; row < campaignGame.value().height() && !acceptedAction; ++row)
+                    for (std::size_t column = 0; column < campaignGame.value().width() && !acceptedAction; ++column)
+                        for (const astro::runtime::GridPosition offset : {
+                            astro::runtime::GridPosition{1, 0}, astro::runtime::GridPosition{0, 1}})
+                        {
+                            const astro::runtime::GridPosition next{column + offset.column, row + offset.row};
+                            if (next.column >= campaignGame.value().width() || next.row >= campaignGame.value().height()) continue;
+                            auto candidate = campaignGame.value();
+                            const auto moved = candidate.swap({column, row}, next);
+                            if (moved && moved.value().accepted && candidate.score() >= scenario.level.targetScore)
+                            {
+                                acceptedAction = astro::ai::PuzzleTestAction{{column, row}, next, true, candidate.score()};
+                                break;
+                            }
+                        }
+                if (!acceptedAction) throw std::runtime_error("AI campaign tester smoke found no completing Puzzle move");
+                astro::runtime::PuzzleCampaignDefinition campaign{
+                    "editor-smoke-campaign", "Editor smoke campaign", scenario.level.id,
+                    {scenario.level.id}, {{scenario.level.id,
+                        astro::runtime::PuzzleCampaignRuleKind::Default, 0, std::nullopt}}};
+                const auto campaignFile = astro::runtime::PuzzleCampaignFile::write(activeProjectRoot, campaign);
+                if (!campaignFile) throw std::runtime_error("AI campaign tester smoke could not write its campaign: "
+                    + campaignFile.error().message);
+                astro::ai::PuzzleCampaignTestVisit campaignVisit;
+                campaignVisit.levelId = scenario.level.id;
+                campaignVisit.actions.push_back(*acceptedAction);
+                campaignVisit.expectedFinalScore = acceptedAction->expectedScore;
+                astro::ai::PuzzleCampaignGameTestScenario campaignScenario{
+                    "editor-smoke-campaign", campaign.id, {std::move(campaignVisit)}};
+                const auto campaignScenarioText = astro::ai::serializePuzzleCampaignTestScenario(campaignScenario);
+                if (!campaignScenarioText) throw std::runtime_error("AI campaign tester smoke could not serialize its scenario: "
+                    + campaignScenarioText.error().message);
+                std::ofstream campaignScenarioFile(testDirectory / "smoke-campaign.astro-puzzle-campaign-test",
+                    std::ios::binary);
+                campaignScenarioFile.write(campaignScenarioText.value().data(),
+                    static_cast<std::streamsize>(campaignScenarioText.value().size()));
+                if (!campaignScenarioFile) throw std::runtime_error("AI campaign tester smoke could not write its scenario");
+                campaignScenarioFile.close();
+                const auto campaignReport = astro::ai::runPuzzleCampaignTestScenarioFromProject(
+                    activeProjectRoot, "smoke-campaign");
+                if (!campaignReport || !campaignReport.value().passed
+                    || !campaignReport.value().deterministicReplayMatches || !campaignReport.value().campaignEnded)
+                    throw std::runtime_error("AI campaign tester smoke did not reach deterministic END: "
+                        + (campaignReport ? std::string{"campaign scenario failed"} : campaignReport.error().message));
+                aiPuzzleCampaignTestReport = campaignReport.value();
+                aiPuzzleCampaignTestReportProjectRoot = activeProjectRoot;
+                aiPuzzleCampaignTestMessage = tr("Campaign test passed");
+                std::cout << "[editor] aiCampaignGameTester=passed visits="
+                    << campaignReport.value().visits.size() << " ended="
+                    << campaignReport.value().campaignEnded << " replay="
+                    << campaignReport.value().deterministicReplayMatches << '\n';
+
+
+                astro::scene::Scene physicsAuthoringScene{0xA1709u, "AI physics smoke scene"};
+                const auto floor = physicsAuthoringScene.createEntity("AI physics smoke floor");
+                const auto actor = physicsAuthoringScene.createEntity("AI physics smoke actor");
+                if (!floor || !actor) throw std::runtime_error("AI Physics Tester smoke could not create temporary scene entities");
+                auto actorTransform = physicsAuthoringScene.transform(actor.value())->value;
+                actorTransform.position.y = 1.1;
+                if (!physicsAuthoringScene.setTransform(actor.value(), actorTransform))
+                    throw std::runtime_error("AI Physics Tester smoke could not position its temporary actor");
+                astro::ai::PhysicsGameTestScenario physicsScenario;
+                physicsScenario.id = "editor-physics-smoke";
+                physicsScenario.gravity = {0.0, -10.0};
+                physicsScenario.fixedSteps = 3;
+                physicsScenario.fixedDeltaSeconds = 0.1;
+                physicsScenario.bodies = {
+                    {floor.value(), {astro::runtime::BodyType2D::Static, {}, 0.0}, {{2.0, 0.5}, false, true}},
+                    {actor.value(), {astro::runtime::BodyType2D::Dynamic, {}, 1.0}, {{0.5, 0.5}, false, true}}};
+                physicsScenario.expectedEvents = {
+                    {1, astro::runtime::CollisionEventKind::Enter, floor.value(), actor.value(), false},
+                    {2, astro::runtime::CollisionEventKind::Stay, floor.value(), actor.value(), false}};
+                physicsScenario.expectedPositions = {{actor.value(), 0.0, 1.0, 0.001}};
+                const auto physicsScenarioText = astro::ai::serializePhysicsGameTestScenario(
+                    physicsScenario, physicsAuthoringScene);
+                if (!physicsScenarioText)
+                    throw std::runtime_error("AI Physics Tester smoke could not serialize its scenario: "
+                        + physicsScenarioText.error().message);
+                std::ofstream physicsScenarioFile(testDirectory / "smoke-physics.astro-physics-test", std::ios::binary);
+                physicsScenarioFile.write(physicsScenarioText.value().data(),
+                    static_cast<std::streamsize>(physicsScenarioText.value().size()));
+                if (!physicsScenarioFile) throw std::runtime_error("AI Physics Tester smoke could not write its scenario");
+                physicsScenarioFile.close();
+                const auto physicsReport = astro::ai::runPhysicsGameTestScenarioFromProject(
+                    activeProjectRoot, "smoke-physics", physicsAuthoringScene);
+                if (!physicsReport || !physicsReport.value().passed
+                    || !physicsReport.value().deterministicReplayMatches)
+                    throw std::runtime_error("AI Physics Tester smoke did not load and reproduce expected collisions: "
+                        + (physicsReport ? std::string{"physics scenario failed"} : physicsReport.error().message));
+                aiPhysicsTestReport = physicsReport.value();
+                aiPhysicsTestReportProjectRoot = activeProjectRoot;
+                aiPhysicsTestMessage = tr("Physics test passed");
+                std::copy_n("smoke-physics", sizeof("smoke-physics"), aiPhysicsScenarioId.data());
+                aiPhysicsStaticEntityIndex = 0;
+                aiPhysicsDynamicEntityIndex = scene.entities().size() > 1 ? 1 : 0;
+                aiPhysicsGravityY = -10.0f;
+                aiPhysicsFixedSteps = 3;
+                aiPhysicsDeltaSeconds = 0.1f;
+                aiPhysicsStaticHalfExtentX = 2.0f;
+                aiPhysicsStaticHalfExtentY = 0.5f;
+                aiPhysicsDynamicHalfExtentX = 0.5f;
+                aiPhysicsDynamicHalfExtentY = 0.5f;
+                aiPhysicsExpectedEventCount = 2;
+                aiPhysicsExpectedEventKinds[0] = 0;
+                aiPhysicsExpectedEventKinds[1] = 1;
+                aiPhysicsExpectedEventSteps[0] = 1;
+                aiPhysicsExpectedEventSteps[1] = 2;
+                aiPhysicsAssertDynamicPosition = true;
+                aiPhysicsExpectedY = 1.0f;
+                showAIGameTester = true;
+                std::cout << "[editor] aiPhysicsGameTester=passed events="
+                    << physicsReport.value().events.size() << " replay="
+                    << physicsReport.value().deterministicReplayMatches << '\n';
+#if defined(ASTRO_EDITOR_HAS_AI_SAVE_TESTER)
+                auto saveGame = astro::runtime::PuzzleGame::create(scenario.level);
+                if (!saveGame) throw std::runtime_error("AI save tester smoke could not create its source game");
+                auto saveReport = astro::ai::runPuzzleSaveLoadTest("editor-save-smoke", saveGame.value());
+                if (!saveReport || !saveReport.value().passed)
+                    throw std::runtime_error("AI save tester smoke failed: "
+                        + (saveReport ? std::string{"save/load report did not pass"} : saveReport.error().message));
+                aiPuzzleSaveTestReport = saveReport.value();
+                aiPuzzleSaveTestReportProjectRoot = activeProjectRoot;
+                aiPuzzleSaveTestMessage = tr("Save/load test passed");
+                std::cout << "[editor] aiSaveTester=passed mutation="
+                    << saveReport.value().mutationWasDistinct << " fingerprintMatch="
+                    << (saveReport.value().savedStateFingerprint == saveReport.value().loadedStateFingerprint) << '\n';
+#endif
+            }
+#endif
+            if (smoke && !aiGameTesterCaseVisualCSharpSmoke)
             {
                 const std::filesystem::path smokeScriptRelative = "Code workspace smoke.cs";
                 const auto created = csharpCodeWorkspace.create(activeProjectRoot, smokeScriptRelative);
@@ -8612,17 +9800,27 @@ public:
                     || reopenedScript.text().find("Русский текст Ω") == std::string::npos)
                     throw std::runtime_error("C# code workspace smoke failed UTF-8 reopen");
                 csharpCodeWorkspace = std::move(reopenedScript);
-                astro::editor::CSharpBuildManifest manifestSmoke;
-                manifestSmoke.sdkVersion = detectConfiguredCSharpSdk();
-                manifestSmoke.scriptBindings.push_back({"Scripts/Code workspace smoke.cs", "Smoke.Script"});
-                const auto manifestSaved = astro::editor::CSharpBuildManifestFile::write(activeProjectRoot, manifestSmoke);
-                if (manifestSmoke.sdkVersion.empty() || !manifestSaved)
-                    throw std::runtime_error("C# manifest smoke could not create a valid project configuration");
-                loadCSharpManifest(activeProjectRoot);
-                if (csharpManifestInvalid || !csharpManifestExists || csharpManifestDraft != manifestSmoke)
-                    throw std::runtime_error("C# manifest smoke failed to reload the configured SDK and binding");
-                const auto encodedScriptPath = pathUtf8(smokeScriptRelative);
-                std::snprintf(csharpCodePathInput.data(), csharpCodePathInput.size(), "%s", encodedScriptPath.c_str());
+                {
+                    astro::editor::CSharpBuildManifest manifestSmoke;
+                    manifestSmoke.sdkVersion = detectConfiguredCSharpSdk();
+                    manifestSmoke.scriptBindings.push_back({"Scripts/Code workspace smoke.cs", "Smoke.Script"});
+                    const auto manifestSaved = astro::editor::CSharpBuildManifestFile::write(activeProjectRoot, manifestSmoke);
+                    if (manifestSmoke.sdkVersion.empty() || !manifestSaved)
+                        throw std::runtime_error("C# manifest smoke could not create a valid project configuration");
+                    loadCSharpManifest(activeProjectRoot);
+                    if (csharpManifestInvalid || !csharpManifestExists || csharpManifestDraft != manifestSmoke)
+                        throw std::runtime_error("C# manifest smoke failed to reload the configured SDK and binding");
+                    const auto encodedScriptPath = pathUtf8(smokeScriptRelative);
+                    std::snprintf(csharpCodePathInput.data(), csharpCodePathInput.size(), "%s", encodedScriptPath.c_str());
+                }
+#if defined(ASTRO_EDITOR_METADATA_VALIDATOR_DLL) && defined(ASTRO_EDITOR_DOTNET_ROOT)
+                csharpMetadataValidationOutput = makeSyntheticMetadataReportUiFixture();
+                csharpMetadataValidationTypeCount = 256;
+                csharpMetadataValidationBatchCount = 4;
+#endif
+            }
+            else if (aiGameTesterCaseVisualCSharpSmoke)
+            {
 #if defined(ASTRO_EDITOR_METADATA_VALIDATOR_DLL) && defined(ASTRO_EDITOR_DOTNET_ROOT)
                 csharpMetadataValidationOutput = makeSyntheticMetadataReportUiFixture();
                 csharpMetadataValidationTypeCount = 256;
@@ -8721,6 +9919,93 @@ public:
                 : astro::core::Result<EntityId>::failure({astro::core::ErrorCode::InternalError, "Root creation failed"});
             if (!root || !child || !blueEntity || scene.entities().size() != 3 || scene.find(child.value())->parent != root.value())
                 throw std::runtime_error("Scene model smoke failed");
+            if (codexPlanFileSmoke)
+            {
+                const auto planPrimitiveEntity = scene.createEntity("Plan Primitive");
+                if (!planPrimitiveEntity)
+                    throw std::runtime_error("Codex plan smoke could not create its isolated primitive target");
+                codexPlanFilePrimitiveEntity = planPrimitiveEntity.value();
+                const auto primitivePrepared = scene.setPrimitiveRenderer(codexPlanFilePrimitiveEntity,
+                    astro::scene::Primitive3D::Cube, true);
+                if (!primitivePrepared)
+                    throw std::runtime_error("Codex plan smoke could not prepare its existing primitive");
+                std::error_code planDirectoryError;
+                const auto planDirectory = activeProjectRoot / L"AI" / L"Plans";
+                std::filesystem::create_directories(planDirectory, planDirectoryError);
+                if (planDirectoryError)
+                    throw std::runtime_error("Codex plan smoke could not create its isolated AI/Plans fixture");
+                astro::ai::CodexChangePlan plan;
+                plan.summary = "Change primitive shape and visibility";
+                plan.steps.push_back({"change-primitive", "entity.set_primitive_renderer", 1,
+                    "Change primitive shape/visibility", astro::scene::SetPrimitiveRendererPayload{
+                        codexPlanFilePrimitiveEntity, astro::scene::Primitive3D::Sphere, false}});
+                const auto serialized = astro::ai::serializeCodexChangePlan(plan);
+                if (!serialized)
+                    throw std::runtime_error("Codex plan smoke fixture serialization failed: "
+                        + serialized.error().message);
+                std::ofstream output(planDirectory / L"plan.astro-codex-plan", std::ios::binary);
+                output.write(serialized.value().data(), static_cast<std::streamsize>(serialized.value().size()));
+                if (!output)
+                    throw std::runtime_error("Codex plan smoke could not write its isolated plan fixture");
+            }
+            if (codexCSharpChangeSmoke)
+            {
+                const auto proposalDirectory = activeProjectRoot / L"AI" / L"Plans";
+                const auto scriptDirectory = activeProjectRoot / L"Scripts";
+                std::error_code proposalError;
+                std::filesystem::create_directories(proposalDirectory, proposalError);
+                std::filesystem::create_directories(scriptDirectory, proposalError);
+                if (proposalError)
+                    throw std::runtime_error("C# proposal smoke could not create isolated project directories");
+                const std::string original = "// before\npublic sealed class ProposalSmoke {}\n";
+                const std::string replacement = "// reviewed\npublic sealed class ProposalSmoke { public int Value => 7; }\n";
+                const auto scriptPath = scriptDirectory / L"ProposalSmoke.cs";
+                { std::ofstream source(scriptPath, std::ios::binary); source.write(original.data(), original.size()); }
+                const auto* sourceBytes = reinterpret_cast<const std::uint8_t*>(original.data());
+                astro::ai::CodexCodeChangeProposal proposal{"smoke-csharp",
+                    std::filesystem::path{"ProposalSmoke.cs"},
+                    astro::assets::sha256Hex(std::span<const std::uint8_t>{sourceBytes, original.size()}),
+                    replacement};
+                const auto serialized = astro::ai::serializeCodexCodeChangeFile(proposal);
+                if (!serialized) throw std::runtime_error("C# proposal smoke fixture serialization failed: "
+                    + serialized.error().message);
+                std::ofstream output(proposalDirectory / L"smoke-csharp.astro-csharp-change", std::ios::binary);
+                output.write(serialized.value().data(), static_cast<std::streamsize>(serialized.value().size()));
+                if (!output) throw std::runtime_error("C# proposal smoke could not write its isolated fixture");
+                std::copy_n("smoke-csharp", sizeof("smoke-csharp"), codexCSharpChangeId.data());
+            }
+            if (codexNativeOptimizationProposalSmoke)
+            {
+                const auto proposalDirectory = activeProjectRoot / L"AI" / L"Plans";
+                const auto sourceDirectory = activeProjectRoot / L"editor";
+                std::error_code proposalError;
+                std::filesystem::create_directories(proposalDirectory, proposalError);
+                std::filesystem::create_directories(sourceDirectory, proposalError);
+                if (proposalError)
+                    throw std::runtime_error("Native proposal smoke could not create isolated project directories");
+                const std::string original = "// base Ω\nvoid prepareSceneViews() { int drawCount = 1000; }\n";
+                const std::string oldFragment = "int drawCount = 1000;";
+                const std::string newFragment = "int drawCount = 1000; // preview Ω";
+                const auto sourcePath = sourceDirectory / L"main.cpp";
+                { std::ofstream source(sourcePath, std::ios::binary); source.write(original.data(), original.size()); }
+                const auto* sourceBytes = reinterpret_cast<const std::uint8_t*>(original.data());
+                astro::ai::NativeOptimizationProposal proposal;
+                proposal.id = "native-change-1";
+                proposal.summary = "Preview dense-scene preparation";
+                proposal.relativeSource = std::filesystem::path{"editor"} / "main.cpp";
+                proposal.expectedSourceSha256 = astro::assets::sha256Hex(
+                    std::span<const std::uint8_t>{sourceBytes, original.size()});
+                proposal.patchOldText = oldFragment;
+                proposal.patchNewText = newFragment;
+                proposal.formatVersion = 2;
+                const auto serialized = astro::ai::serializeNativeOptimizationProposal(proposal);
+                if (!serialized) throw std::runtime_error("Native proposal smoke fixture serialization failed: "
+                    + serialized.error().message);
+                std::ofstream output(proposalDirectory / L"native-change-1.astro-native-optimization-change", std::ios::binary);
+                output.write(serialized.value().data(), static_cast<std::streamsize>(serialized.value().size()));
+                if (!output) throw std::runtime_error("Native proposal smoke could not write its isolated fixture");
+                std::copy_n("native-change-1", sizeof("native-change-1"), codexNativeOptimizationProposalId.data());
+            }
 #if defined(ASTRO_EDITOR_HAS_RENDER3D_SCENE_VIEW)
             if (smoke)
             {
@@ -8815,7 +10100,10 @@ public:
                         + registeredMaterial.error().message);
                 std::filesystem::create_directories(activeProjectRoot / L"Assets" / L"Textures");
                 const auto smokeTexturePath = activeProjectRoot / L"Assets" / L"Textures" / L"base-color.png";
-                const auto smokeTextureBytes = makeSmokePng({220, 96, 48, 255}, 2, 2);
+                const auto smokeTextureBytes = runtimeBgfxGameViewLitMaskTexturedSmoke
+                    ? makeSmokePng({220, 96, 48, 255}, 64, 64, true, true)
+                    : makeSmokePng(maskLitTexturedSmoke ? std::array<std::uint8_t, 4>{255, 255, 255, 255}
+                        : std::array<std::uint8_t, 4>{220, 96, 48, 255}, 2, 2);
                 { std::ofstream textureOutput(smokeTexturePath, std::ios::binary | std::ios::trunc);
                   textureOutput.write(reinterpret_cast<const char*>(smokeTextureBytes.data()),
                       static_cast<std::streamsize>(smokeTextureBytes.size()));
@@ -8829,6 +10117,11 @@ public:
                     astro::assets::MaterialAssetData adapterTextureMaterial;
                     adapterTextureMaterial.baseColorTexture = astro::assets::MaterialTextureBinding{
                         importedTexture.value().id, 0};
+                    if (runtimeBgfxGameViewLitMaskTexturedSmoke)
+                    {
+                        adapterTextureMaterial.alphaMode = astro::assets::MaterialAlphaMode::Mask;
+                        adapterTextureMaterial.alphaCutoff = 0.5f;
+                    }
                     adapterTextureMaterial.baseColorWrapU = astro::assets::MaterialTextureWrapMode::ClampToEdge;
                     adapterTextureMaterial.baseColorWrapV = astro::assets::MaterialTextureWrapMode::ClampToEdge;
                     const auto adapterMaterialText = astro::assets::serializeMaterialAsset(adapterTextureMaterial);
@@ -8933,7 +10226,7 @@ public:
                 maskCoverageMaterialData.baseColorFactor[3] = maskMipSmoke ? 1.0f
                     : alphaMaskBoundaryCase < 0 ? 0.25f
                     : alphaMaskBoundaryCase == 0 ? 0.49f
-                    : alphaMaskBoundaryCase == 1 ? 0.5f : 0.51f;
+                    : (alphaMaskBoundaryCase == 1 || maskLitShaderSmoke || maskUnlitColorSmoke) ? 0.5f : 0.51f;
                 maskCoverageMaterialData.alphaMode = astro::assets::MaterialAlphaMode::Mask;
                 maskCoverageMaterialData.alphaCutoff = maskMipSmoke ? maskMipAlphaCutoff : 0.5f;
                 if (maskMipSmoke)
@@ -8944,6 +10237,14 @@ public:
                     maskCoverageMaterialData.baseColorMinFilter = astro::assets::MaterialTextureMinFilter::LinearMipmapLinear;
                     maskCoverageMaterialData.baseColorUvTransform = {0.0f, 0.0f, 0.0f,
                         static_cast<float>(maskMipUvScale), 1.0f};
+                }
+                else if (maskLitTexturedSmoke)
+                {
+                    maskCoverageMaterialData.baseColorTexture = astro::assets::MaterialTextureBinding{
+                        importedTexture.value().id, 0};
+                    maskCoverageMaterialData.baseColorWrapU = astro::assets::MaterialTextureWrapMode::ClampToEdge;
+                    maskCoverageMaterialData.baseColorWrapV = astro::assets::MaterialTextureWrapMode::ClampToEdge;
+                    maskCoverageMaterialData.baseColorMinFilter = astro::assets::MaterialTextureMinFilter::Linear;
                 }
                 const auto maskCoverageMaterialText = astro::assets::serializeMaterialAsset(maskCoverageMaterialData);
                 if (!maskCoverageMaterialText)
@@ -8985,14 +10286,40 @@ public:
                 if (!scene.setTransform(sourceMaterialEntity.value(), sourceMaterialTransform))
                     throw std::runtime_error("Editor Scene View smoke could not position the source-material mesh");
                 const auto maskCoverageEntity = scene.createEntity("Alpha mask coverage test", root.value());
-                if (!maskCoverageEntity
-                    || !scene.setMeshRenderer(maskCoverageEntity.value(), imported.value().modelAssetId)
-                    || !scene.setMeshMaterialOverride(maskCoverageEntity.value(), registeredMaskCoverageMaterial.value().id))
+                const bool maskCoverageConfigured = maskCoverageEntity && (maskVertexColorSmoke || maskLitTexturedSmoke
+                    ? scene.setPrimitiveRenderer(maskCoverageEntity.value(), astro::scene::Primitive3D::Cube)
+                        && scene.setPrimitiveMaterialOverride(maskCoverageEntity.value(),
+                            registeredMaskCoverageMaterial.value().id)
+                    : scene.setMeshRenderer(maskCoverageEntity.value(), imported.value().modelAssetId)
+                        && scene.setMeshMaterialOverride(maskCoverageEntity.value(),
+                            registeredMaskCoverageMaterial.value().id));
+                if (!maskCoverageConfigured)
                     throw std::runtime_error("Editor Scene View smoke could not configure its mask-coverage mesh");
+                if (maskLitColorSmoke || maskLitTexturedSmoke)
+                {
+                    const auto light = scene.createEntity("Lit MASK shader smoke light", root.value());
+                    astro::scene::Transform lightTransform;
+                    lightTransform.position.z = 2.0;
+                    if (!light || !scene.setTransform(light.value(), lightTransform)
+                        || !scene.setDirectionalLight3D(light.value(), {1.0f, 1.0f, 1.0f}, 2.0f, true)
+                        || !scene.setPointLight3D(light.value(), {1.0f, 1.0f, 1.0f}, 8.0f, 12.0f, true))
+                        throw std::runtime_error("Editor lit MASK smoke could not configure a directional light");
+                }
                 astro::scene::Transform maskCoverageTransform;
+                if (maskLitColorSmoke || maskLitTexturedSmoke || maskUnlitColorSmoke)
+                {
+                    maskCoverageTransform.position.x = -1.5;
+                    maskCoverageTransform.position.y = 1.0;
+                }
                 maskCoverageTransform.position.z = 0.75;
                 if (!scene.setTransform(maskCoverageEntity.value(), maskCoverageTransform))
                     throw std::runtime_error("Editor Scene View smoke could not position its mask-coverage mesh");
+                if (maskLitColorSmoke)
+                    sceneTarget.enableMaskLitColorSmoke();
+                if (maskUnlitColorSmoke)
+                    sceneTarget.enableMaskUnlitColorSmoke(maskCoverageEntity.value());
+                if (maskLitColorSmoke || maskLitTexturedSmoke)
+                    sceneTarget.requestFrameAll();
                 const astro::scene::SetMeshMaterialOverridePayload applySmokeOverride{
                     sourceMaterialEntity.value(), registeredTexturedMaterial.value().id};
                 const astro::scene::SetMeshMaterialOverridePayload clearSmokeOverride{
@@ -9050,6 +10377,10 @@ public:
                 const auto second = scene.createEntity("Group Transform smoke Ω", root.value());
                 if (!second) throw std::runtime_error("Multi-Transform Inspector could not create its second entity");
                 multiTransformSmokeEntity = second.value();
+                const auto descendant = scene.createEntity("Group Transform descendant smoke Ω", multiTransformSmokeEntity);
+                if (!descendant)
+                    throw std::runtime_error("Multi-Transform Inspector could not create the subtree deletion fixture");
+                multiTransformSmokeDescendantEntity = descendant.value();
                 astro::scene::Transform firstTransform;
                 firstTransform.position = {1.0, 2.0, 3.0};
                 firstTransform.rotationDegrees = {4.0, 5.0, 6.0};
@@ -9061,12 +10392,23 @@ public:
                 if (!scene.setTransform(child.value(), firstTransform)
                     || !scene.setTransform(multiTransformSmokeEntity, secondTransform))
                     throw std::runtime_error("Multi-Transform Inspector could not configure distinct local values");
+                astro::scene::Transform descendantTransform;
+                descendantTransform.position = {0.25, 1.5, -2.0};
+                descendantTransform.rotationDegrees = {2.0, 3.0, 4.0};
+                descendantTransform.scale = {0.75, 1.25, 1.5};
+                if (!scene.setTransform(multiTransformSmokeDescendantEntity, descendantTransform))
+                    throw std::runtime_error("Multi-Transform Inspector could not configure the subtree descendant Transform");
                 const auto* firstComponent = scene.transform(child.value());
                 const auto* secondComponent = scene.transform(multiTransformSmokeEntity);
-                if (!firstComponent || !secondComponent)
+                const auto* descendantComponent = scene.transform(multiTransformSmokeDescendantEntity);
+                const auto* descendantEntity = scene.find(multiTransformSmokeDescendantEntity);
+                if (!firstComponent || !secondComponent || !descendantComponent || !descendantEntity
+                    || descendantEntity->parent != multiTransformSmokeEntity)
                     throw std::runtime_error("Multi-Transform Inspector fixture lacks a Transform");
                 multiTransformSmokeComponentIds = {firstComponent->id, secondComponent->id};
                 multiTransformSmokeOriginals = {firstComponent->value, secondComponent->value};
+                multiTransformSmokeDescendantTransformId = descendantComponent->id;
+                multiTransformSmokeDescendantTransform = descendantComponent->value;
                 hierarchySelection = {child.value(), multiTransformSmokeEntity};
             multiTransformSmokePrimaryEntity = child.value();
             }
@@ -9074,6 +10416,14 @@ public:
             if (!primitiveInspectorEntity)
                 throw std::runtime_error("PrimitiveRenderer Inspector smoke could not create its fixture entity");
             primitiveInspectorSmokeEntity = primitiveInspectorEntity.value();
+            if (multiTransformInspectorSmoke)
+            {
+                astro::scene::Transform alternateSelectionTransform;
+                alternateSelectionTransform.position = {-3.0, 4.0, 5.0};
+                alternateSelectionTransform.rotationDegrees = {12.0, 13.0, 14.0};
+                if (!scene.setTransform(primitiveInspectorSmokeEntity, alternateSelectionTransform))
+                    throw std::runtime_error("Multi-Transform smoke could not configure its same-count alternate selection fixture");
+            }
             if (codexCameraAdditionSmoke) selectedEntity = primitiveInspectorSmokeEntity;
             if (hierarchyReparentSmoke || hierarchyReparentManySmoke)
             {
@@ -9434,16 +10784,46 @@ public:
                 if (runtimeBgfxGameViewSmoke || runtimeBgfxGameViewTextureSmoke || runtimeBgfxDirectionalLightSmoke)
                 {
 #if defined(ASTRO_EDITOR_HAS_RUNTIME_BGFX_3D)
-                    runtimeBgfxGameViewAuthoringScene.emplace(7992, runtimeBgfxGameViewTextureSmoke
-                        ? "Runtime BGFX Game View texture smoke" : runtimeBgfxDirectionalLightSmoke
+                    std::optional<astro::assets::AssetId> runtimeBgfxVertexColorMaskMaterial;
+                    if (runtimeBgfxGameViewMaskVertexColorSmoke)
+                    {
+                        astro::assets::MaterialAssetData material;
+                        material.baseColorFactor = {0.0f, 0.35f, 1.0f, 0.5f};
+                        material.alphaMode = astro::assets::MaterialAlphaMode::Mask;
+                        material.alphaCutoff = 0.5f;
+                        const auto serialized = astro::assets::serializeMaterialAsset(material);
+                        const auto materialPath = activeProjectRoot / L"Assets" / L"Materials"
+                            / L"runtime-bgfx-vertex-color-mask.astro-material";
+                        if (!serialized)
+                            throw std::runtime_error("Runtime vertex-color MASK smoke could not serialize its material");
+                        std::filesystem::create_directories(materialPath.parent_path());
+                        { std::ofstream output(materialPath, std::ios::binary | std::ios::trunc);
+                          output.write(serialized.value().data(),
+                              static_cast<std::streamsize>(serialized.value().size()));
+                          if (!output)
+                              throw std::runtime_error("Runtime vertex-color MASK smoke could not write its temporary material"); }
+                        const auto registered = assetRegistry->registerMaterial(
+                            std::filesystem::path("Materials/runtime-bgfx-vertex-color-mask.astro-material"));
+                        if (!registered)
+                            throw std::runtime_error("Runtime vertex-color MASK smoke could not register its material: "
+                                + registered.error().message);
+                        runtimeBgfxVertexColorMaskMaterial = registered.value().id;
+                    }
+                    const bool runtimeBgfxGameViewDirectionalLighting = runtimeBgfxDirectionalLightSmoke
+                        || runtimeBgfxGameViewLitMaskSmoke;
+                    runtimeBgfxGameViewAuthoringScene.emplace(7992, runtimeBgfxGameViewLitMaskSmoke
+                        ? "Runtime BGFX Game View lit MASK smoke" : runtimeBgfxGameViewTextureSmoke
+                        ? "Runtime BGFX Game View texture smoke" : runtimeBgfxGameViewMaskVertexColorSmoke
+                            ? "Runtime BGFX Game View vertex-color MASK smoke" : runtimeBgfxDirectionalLightSmoke
                             ? "Runtime BGFX directional light smoke" : "Runtime BGFX Game View smoke");
                     const auto camera = runtimeBgfxGameViewAuthoringScene->createEntity("Play Camera");
                     const auto cube = runtimeBgfxGameViewAuthoringScene->createEntity(
                         runtimeBgfxGameViewTextureSmoke ? "Textured Play Mesh" : "Play Cube");
                     const auto sourceTextured = runtimeBgfxGameViewTextureSmoke
+                            && !runtimeBgfxGameViewLitMaskTexturedSmoke
                         ? runtimeBgfxGameViewAuthoringScene->createEntity("glTF Source Texture")
                         : astro::core::Result<EntityId>::success(0);
-                    const auto directionalLight = runtimeBgfxDirectionalLightSmoke
+                    const auto directionalLight = runtimeBgfxGameViewDirectionalLighting
                         ? runtimeBgfxGameViewAuthoringScene->createEntity(runtimeBgfxPointLightSmoke
                             ? "Blue point light" : "Red directional light")
                         : astro::core::Result<EntityId>::success(0);
@@ -9461,17 +10841,20 @@ public:
                             && !runtimeBgfxGameViewAuthoringScene->setTransform(cube.value(), projectTextureTransform))
                         || !runtimeBgfxGameViewAuthoringScene->setCamera3D(camera.value(), 60.0, 0.1, 100.0)
                         || !runtimeBgfxGameViewAuthoringScene->setCamera3DActive(camera.value(), true)
-                        || (runtimeBgfxDirectionalLightSmoke
+                        || (runtimeBgfxGameViewDirectionalLighting
                             && !runtimeBgfxPointLightSmoke
                             && !runtimeBgfxGameViewAuthoringScene->setDirectionalLight3D(
-                                directionalLight.value(), {1.0f, 0.0f, 0.0f}, 0.65f,
+                                directionalLight.value(), runtimeBgfxGameViewLitMaskSmoke
+                                    ? std::array<float, 3>{1.0f, 1.0f, 1.0f}
+                                    : std::array<float, 3>{1.0f, 0.0f, 0.0f},
+                                runtimeBgfxGameViewLitMaskSmoke ? 1.0f : 0.65f,
                                 !directionalLightNoLightSmoke))
                         || (runtimeBgfxPointLightSmoke
                             && (!runtimeBgfxGameViewAuthoringScene->setTransform(directionalLight.value(),
                                     astro::scene::Transform{{0.0, 0.0, 3.0}, {}, {1.0, 1.0, 1.0}})
                                 || !runtimeBgfxGameViewAuthoringScene->setPointLight3D(
                                     directionalLight.value(), {0.0f, 0.0f, 1.0f}, 8.0f, 12.0f)))
-                        || (runtimeBgfxGameViewTextureSmoke
+                        || (runtimeBgfxGameViewTextureSmoke && !runtimeBgfxGameViewLitMaskTexturedSmoke
                             ? (!runtimeBgfxSmokeModelAsset || !runtimeBgfxSmokeTextureAsset
                                 || !runtimeBgfxGameViewAuthoringScene->setMeshRenderer(cube.value(),
                                     *runtimeBgfxSmokeModelAsset, 0, 1)
@@ -9479,7 +10862,16 @@ public:
                                     *runtimeBgfxSmokeTextureAsset))
                             : !runtimeBgfxGameViewAuthoringScene->setPrimitiveRenderer(cube.value(),
                                 astro::scene::Primitive3D::Cube))
+                        || (runtimeBgfxGameViewMaskVertexColorSmoke
+                            && (!runtimeBgfxVertexColorMaskMaterial
+                                || !runtimeBgfxGameViewAuthoringScene->setPrimitiveMaterialOverride(cube.value(),
+                                    *runtimeBgfxVertexColorMaskMaterial)))
+                        || (runtimeBgfxGameViewLitMaskTexturedSmoke
+                            && (!runtimeBgfxSmokeTextureAsset
+                                || !runtimeBgfxGameViewAuthoringScene->setPrimitiveMaterialOverride(cube.value(),
+                                    *runtimeBgfxSmokeTextureAsset)))
                         || (runtimeBgfxGameViewTextureSmoke
+                            && !runtimeBgfxGameViewLitMaskTexturedSmoke
                             && (!runtimeBgfxSmokeModelAsset
                                 || !runtimeBgfxGameViewAuthoringScene->setMeshRenderer(sourceTextured.value(),
                                     *runtimeBgfxSmokeModelAsset, 0, 1)
@@ -9532,7 +10924,7 @@ public:
                         || !gameTarget.render(benchmarkScene, &*assetRegistry, spriteTextures, viewportWidth,
                             viewportHeight, program, sampler, outputMode, layout, gameTexture, gameError, &gameTiming))
                         throw std::runtime_error("Renderer benchmark failed: " + (sceneError.empty() ? gameError : sceneError));
-                    bgfx::frame();
+                    lastBgfxFrameNumber_ = bgfx::frame();
                     if (frame < warmup) continue;
                     scenePrepare.push_back(sceneTiming.prepareMs);
                     sceneSoftware.push_back(sceneTiming.submitMs);
@@ -9668,7 +11060,7 @@ public:
                             viewportHeight, program, sampler, outputMode, layout, gameTexture, gameError, &gameTiming))
                         throw std::runtime_error("Representative benchmark failed: "
                             + (sceneError.empty() ? gameError : sceneError));
-                    bgfx::frame();
+                    lastBgfxFrameNumber_ = bgfx::frame();
                     if (frame < warmup) continue;
                     sceneSamples.push_back(sceneTiming);
                     gameSamples.push_back(gameTiming);
@@ -9744,8 +11136,12 @@ public:
 #if defined(ASTRO_EDITOR_HAS_RENDER3D_SCENE_VIEW)
             const auto modelDirectory = activeProjectRoot / L"Assets" / L"Models";
             std::filesystem::create_directories(modelDirectory);
-            const auto fixture = std::filesystem::path(ASTRO_EDITOR_RENDER3D_FIXTURE_DIR)
-                / L"Assets" / L"Models" / L"triangle.gltf";
+            auto fixtureRoot = std::filesystem::path(ASTRO_EDITOR_RENDER3D_FIXTURE_DIR);
+            if (const char* const fixtureRootUtf8 = SDL_getenv("ASTRO_EDITOR_BENCHMARK_FIXTURE_DIR");
+                fixtureRootUtf8 && *fixtureRootUtf8)
+                fixtureRoot = std::filesystem::path(std::u8string(
+                    reinterpret_cast<const char8_t*>(fixtureRootUtf8)));
+            const auto fixture = fixtureRoot / L"Assets" / L"Models" / L"triangle.gltf";
             std::filesystem::copy_file(fixture, modelDirectory / L"triangle.gltf");
             const auto modelImportStart = std::chrono::steady_clock::now();
             auto imported = astro::render3d::GltfImporter::importAndRegister(*assetRegistry,
@@ -9801,8 +11197,603 @@ public:
         std::vector<double> fullFrameWallMs, editorCpuMs, viewCpuMs, bgfxFrameCallMs, bgfxCpuFrameMs;
         std::vector<double> bgfxLatencyMs, presentLatencyMs, fullFrameGpuMs, frameDrawCalls;
         std::vector<double> scene3dPrepareMs, scene3dSubmitMs;
+        std::vector<double> scene3dCollectMs, scene3dCameraSetupMs, scene3dSortKeysMs, scene3dSortMs;
+        std::vector<double> scene3dCacheLookupMs, scene3dAssetResolveMs, scene3dGeometryConvertMs;
+        std::vector<double> scene3dBoundsMs, scene3dMaterialPrepareMs, scene3dGpuUploadMs;
+        std::vector<double> scene3dMeshCacheHits, scene3dMeshCacheMisses, scene3dMeshCacheRefreshes;
+        std::vector<double> scene3dPrimitiveCacheHits, scene3dPrimitiveCacheMisses, scene3dPrimitiveCacheRefreshes;
+        std::vector<double> scene3dModelContextHits, scene3dModelContextMisses;
+        std::vector<SceneViewTarget::Timings> scene3dFirstFrameTimings;
         std::uint32_t lastFullFrameGpuNumber = std::numeric_limits<std::uint32_t>::max();
         constexpr int benchmarkWarmupFrames = 24, benchmarkMeasuredFrames = 48;
+#if defined(ASTRO_EDITOR_HAS_AI_GAME_TESTER)
+        auto collectAiGameTesterJob = [&]()
+        {
+            if (!aiGameTesterJob.running || !aiGameTesterJob.future.valid()
+                || aiGameTesterJob.future.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                return;
+            AiGameTestJobCompletion completion;
+            try { completion = aiGameTesterJob.future.get(); }
+            catch (const std::exception& exception)
+            {
+                aiGameTesterJob.running = false;
+                aiGameTesterJob.message = exception.what();
+                return;
+            }
+            aiGameTesterJob.running = false;
+            aiGameTesterJob.projectRoot = completion.projectRoot;
+            aiLatestEvidencePath.clear();
+            aiLatestEvidenceMessage.clear();
+            if (!completion.error.empty())
+            {
+                aiLatestEvidenceReport = std::monostate{};
+                aiLatestEvidenceProjectRoot = completion.projectRoot;
+                const auto message = completion.cancelled ? tr("Test cancelled") : completion.error;
+                aiGameTesterJob.message = message;
+                if (completion.kind == "puzzle") aiPuzzleTestMessage = message;
+                else if (completion.kind == "campaign") aiPuzzleCampaignTestMessage = message;
+                else if (completion.kind == "physics") aiPhysicsTestMessage = message;
+                else if (completion.kind == "suite") aiGameTestSuiteMessage = message;
+#if defined(ASTRO_EDITOR_HAS_AI_RUNTIME_TESTER)
+                else if (completion.kind == "runtime_input") aiRuntimeInputTestMessage = message;
+#endif
+#if defined(ASTRO_EDITOR_HAS_AI_SAVE_TESTER)
+                else if (completion.kind == "save") aiPuzzleSaveTestMessage = message;
+#endif
+                return;
+            }
+            aiLatestEvidenceReport = completion.report;
+            aiLatestEvidenceProjectRoot = completion.projectRoot;
+            if (const auto* puzzleReport = std::get_if<astro::ai::PuzzleGameTestReport>(&completion.report))
+            {
+                aiPuzzleTestReport = *puzzleReport;
+                aiPuzzleTestReportProjectRoot = completion.projectRoot;
+                aiPuzzleTestMessage = tr(puzzleReport->passed ? "Scenario passed" : "Scenario failed");
+                aiGameTesterJob.message = aiPuzzleTestMessage;
+            }
+            else if (const auto* campaignReport = std::get_if<astro::ai::PuzzleCampaignGameTestReport>(&completion.report))
+            {
+                aiPuzzleCampaignTestReport = *campaignReport;
+                aiPuzzleCampaignTestReportProjectRoot = completion.projectRoot;
+                aiPuzzleCampaignTestMessage = tr(campaignReport->passed
+                    ? "Campaign test passed" : "Campaign test failed");
+                aiGameTesterJob.message = aiPuzzleCampaignTestMessage;
+            }
+            else if (const auto* physicsReport = std::get_if<astro::ai::PhysicsGameTestReport>(&completion.report))
+            {
+                aiPhysicsTestReport = *physicsReport;
+                aiPhysicsTestReportProjectRoot = completion.projectRoot;
+                aiPhysicsTestMessage = tr(physicsReport->passed ? "Physics test passed" : "Physics test failed");
+                aiGameTesterJob.message = aiPhysicsTestMessage;
+            }
+            else if (const auto* suiteReport = std::get_if<astro::ai::GameTestSuiteReport>(&completion.report))
+            {
+                aiGameTestSuiteReport = *suiteReport;
+                aiGameTestSuiteReportProjectRoot = completion.projectRoot;
+                aiGameSuitePuzzlePreview.reset();
+                aiGameSuitePuzzlePreviewCase.reset();
+                aiGameSuiteVisualCompareCase.reset();
+                aiGameTesterAutoPuzzleCaseVisualSmokePassed = false;
+                aiGameTesterAutoPuzzleCaseBaselinePreserved = false;
+                aiGameTesterCaseVisualEvidenceSaveRequested = false;
+                aiGameTesterAutoPuzzleCaseEvidenceSaved = false;
+                aiGameTesterCaseVisualSmokePhase = 0;
+                aiGameTesterCaseVisualSmokeBaseline.clear();
+                aiGameTestSuiteMessage = suiteReport->passed
+                    ? tr("Regression suite passed") : tr("Regression suite failed");
+                aiGameTesterJob.message = aiGameTestSuiteMessage;
+                if (aiGameTesterAnyCaseVisualSmoke)
+                    std::cout << "[editor] caseVisualSuite=" << (suiteReport->passed ? "passed" : "failed")
+                        << " cases=" << suiteReport->cases.size()
+                        << (suiteReport->cases.empty() ? std::string{} : " scenario=" + suiteReport->cases.front().scenarioId
+                            + " casePassed=" + std::to_string(suiteReport->cases.front().passed)
+                            + " hasCSharpVisual=" + std::to_string(suiteReport->cases.front().csharpVisualState.has_value())
+                            + " diagnostic=" + suiteReport->cases.front().diagnostic)
+                        << '\n';
+                aiGameTesterAutoVisualSuiteCaptureQueued = aiGameTesterAutoVisualSuite;
+            }
+#if defined(ASTRO_EDITOR_HAS_AI_RUNTIME_TESTER)
+            else if (const auto* runtimeInputReport = std::get_if<astro::ai::RuntimeInputTestReport>(&completion.report))
+            {
+                aiRuntimeInputTestReport = *runtimeInputReport;
+                aiRuntimeInputTestReportProjectRoot = completion.projectRoot;
+                aiRuntimeInputTestMessage = tr(runtimeInputReport->passed
+                    ? "Input map test passed" : "Input map test failed");
+                aiGameTesterJob.message = aiRuntimeInputTestMessage;
+            }
+#endif
+#if defined(ASTRO_EDITOR_HAS_AI_SAVE_TESTER)
+            else if (const auto* saveReport = std::get_if<astro::ai::PuzzleSaveLoadTestReport>(&completion.report))
+            {
+                aiPuzzleSaveTestReport = *saveReport;
+                aiPuzzleSaveTestReportProjectRoot = completion.projectRoot;
+                aiPuzzleSaveTestMessage = tr(saveReport->passed ? "Save/load test passed" : "Save/load test failed");
+                aiGameTesterJob.message = aiPuzzleSaveTestMessage;
+            }
+#endif
+        };
+        auto requestAiGameTesterScreenshot = [&]()
+        {
+            if (aiGameTesterScreenshotPending || aiGameTesterJob.running
+                || std::holds_alternative<std::monostate>(aiLatestEvidenceReport)
+                || aiLatestEvidenceProjectRoot != activeProjectRoot || activeProjectRoot.empty())
+            {
+                aiGameTesterScreenshotMessage = tr("Finish a test for the open project before capturing evidence.");
+                return;
+            }
+            try
+            {
+                const auto tempRoot = std::filesystem::temp_directory_path();
+                for (int attempt = 0; attempt < 16; ++attempt)
+                {
+                    ++aiGameTesterScreenshotSequence;
+                    const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
+                    const auto basePath = tempRoot / ("AstroEngine-AI-test-capture-"
+                        + std::to_string(ticks) + "-" + std::to_string(aiGameTesterScreenshotSequence));
+                    auto outputPath = basePath;
+                    outputPath += ".tga";
+                    std::error_code fileError;
+                    if (std::filesystem::exists(outputPath, fileError)) continue;
+                    if (fileError) throw std::filesystem::filesystem_error(
+                        "Could not inspect a unique AI screenshot path", outputPath, fileError);
+                    const auto utf8 = basePath.u8string();
+                    bgfx::requestScreenShot(BGFX_INVALID_HANDLE,
+                        reinterpret_cast<const char*>(utf8.c_str()));
+                    aiGameTesterScreenshotPendingPath = std::move(outputPath);
+                    aiGameTesterScreenshotPending = true;
+                    aiGameTesterScreenshotWaitFrames = 0;
+                    aiGameTesterScreenshotStableFrames = 0;
+                    aiGameTesterScreenshotLastSize = 0;
+                    aiGameTesterScreenshotTga.clear();
+                    aiGameTesterScreenshotKind = astro::ai::GameTestScreenshotKind::EditorWindow;
+                    aiGameTesterScreenshotMessage = tr("Capturing the full editor window; visible panels are included.");
+                    aiGameTesterScreenshotActionTriggered = true;
+                    return;
+                }
+                aiGameTesterScreenshotMessage = tr("Could not reserve a unique temporary screenshot path.");
+            }
+            catch (const std::exception& exception)
+            {
+                aiGameTesterScreenshotMessage = exception.what();
+            }
+        };
+        auto requestAiGameViewScreenshot = [&]()
+        {
+            if (aiGameTesterScreenshotPending || aiGameTesterJob.running
+                || std::holds_alternative<std::monostate>(aiLatestEvidenceReport)
+                || aiLatestEvidenceProjectRoot != activeProjectRoot || activeProjectRoot.empty())
+            {
+                aiGameTesterScreenshotMessage = tr("Finish a test for the open project before capturing evidence.");
+                return;
+            }
+            const auto source = gameTarget.framebufferTexture();
+            const int width = gameTarget.framebufferWidth();
+            const int height = gameTarget.framebufferHeight();
+            const auto pixelBytes = static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * 4;
+            if (!bgfx::isValid(source) || width <= 0 || height <= 0
+                || pixelBytes > astro::ai::maxGameTestScreenshotBytes - 18)
+            {
+                aiGameTesterScreenshotMessage = tr("Game View framebuffer is not ready for capture.");
+                return;
+            }
+            if (bgfx::isValid(gameViewReadback)) bgfx::destroy(gameViewReadback);
+            gameViewReadback = bgfx::createTexture2D(static_cast<std::uint16_t>(width),
+                static_cast<std::uint16_t>(height), false, 1, bgfx::TextureFormat::BGRA8,
+                BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+            if (!bgfx::isValid(gameViewReadback))
+            {
+                aiGameTesterScreenshotMessage = tr("Could not allocate Game View capture readback.");
+                return;
+            }
+            bgfx::setViewName(8, "AI Game Tester Game View capture");
+            bgfx::blit(8, { .handle = gameViewReadback }, { .handle = source });
+            aiGameViewReadbackWidth = width;
+            aiGameViewReadbackHeight = height;
+            aiGameViewReadbackPixels.resize(static_cast<std::size_t>(pixelBytes));
+            aiGameViewReadbackReadyFrame = bgfx::read({ .handle = gameViewReadback },
+                aiGameViewReadbackPixels.data());
+            aiGameViewReadbackPending = true;
+            aiGameTesterScreenshotPending = true;
+            aiGameTesterScreenshotTga.clear();
+            aiGameTesterScreenshotKind = astro::ai::GameTestScreenshotKind::GameView;
+            aiGameTesterScreenshotActionTriggered = true;
+            aiGameTesterScreenshotWaitFrames = 0;
+            aiGameTesterScreenshotMessage = tr("Capturing the Game View framebuffer.");
+        };
+        auto compareLatestGameViewToBaseline = [&](const std::string_view baselineId)
+            -> astro::core::Result<astro::ai::VisualBaselineComparison> {
+            if (aiGameTesterScreenshotKind != astro::ai::GameTestScreenshotKind::GameView
+                || aiGameTesterScreenshotTga.empty())
+                return astro::core::Result<astro::ai::VisualBaselineComparison>::failure({
+                    astro::core::ErrorCode::InvalidState, "Capture a Game View screenshot before visual comparison"});
+            const auto baseline = astro::ai::readGameViewVisualBaseline(activeProjectRoot, baselineId);
+            if (!baseline)
+                return astro::core::Result<astro::ai::VisualBaselineComparison>::failure(baseline.error());
+            auto comparison = astro::ai::compareGameViewScreenshotTga(
+                aiGameTesterScreenshotTga, baseline.value(), aiVisualBaselineTolerance,
+                std::span<const astro::ai::VisualBaselineMaskRect>{aiVisualBaselineMasks.data(),
+                    aiVisualBaselineMaskCount});
+            if (!comparison)
+                return astro::core::Result<astro::ai::VisualBaselineComparison>::failure(comparison.error());
+            if (std::holds_alternative<std::monostate>(aiLatestEvidenceReport))
+                return astro::core::Result<astro::ai::VisualBaselineComparison>::failure({
+                    astro::core::ErrorCode::InvalidState, "No completed game-test report is available"});
+
+            const auto& result = comparison.value();
+            std::string summary = std::string{"Visual baseline "}
+                + (result.passed ? "passed" : "failed") + ": " + std::string{baselineId}
+                + ", dimensions=" + std::to_string(result.width) + "x" + std::to_string(result.height)
+                + ", differentPixels=" + std::to_string(result.differentPixels) + "/"
+                + std::to_string(result.comparedPixels) + ", excludedPixels="
+                + std::to_string(result.excludedPixels) + ", maxChannelDelta="
+                + std::to_string(result.maxChannelDifference) + ", meanAbsoluteChannelDelta="
+                + std::to_string(result.meanAbsoluteChannelDifference);
+            for (std::size_t maskIndex = 0; maskIndex < aiVisualBaselineMaskCount; ++maskIndex)
+            {
+                const auto& mask = aiVisualBaselineMasks[maskIndex];
+                summary += ", mask=" + std::to_string(mask.x) + ":" + std::to_string(mask.y)
+                    + ":" + std::to_string(mask.width) + ":" + std::to_string(mask.height);
+            }
+            std::visit([&](auto& report) {
+                using Report = std::decay_t<decltype(report)>;
+                if constexpr (!std::is_same_v<Report, std::monostate>)
+                {
+                    report.log.push_back(summary);
+                    report.passed = report.passed && result.passed;
+                }
+            }, aiLatestEvidenceReport);
+            if (const auto* suite = std::get_if<astro::ai::GameTestSuiteReport>(&aiLatestEvidenceReport))
+            {
+                aiGameTestSuiteReport = *suite;
+                aiGameTestSuiteMessage = suite->passed
+                    ? tr("Regression suite and visual check passed")
+                    : tr("Regression suite or visual check failed");
+                aiGameTesterJob.message = aiGameTestSuiteMessage;
+            }
+            aiLatestVisualBaselineComparison = result;
+            aiGameTesterScreenshotMessage = std::string{tr(result.passed
+                ? "Visual baseline passed" : "Visual baseline failed")}
+                + " (" + std::to_string(result.differentPixels) + "/"
+                + std::to_string(result.comparedPixels) + ")";
+            return comparison;
+        };
+        auto finishPuzzleCaseVisualComparison = [&](const std::size_t caseIndex,
+            const std::optional<astro::ai::VisualBaselineComparison>& comparison,
+            const std::string_view diagnostic)
+        {
+            auto* suite = aiGameTestSuiteReport ? &*aiGameTestSuiteReport : nullptr;
+            if (!suite || caseIndex >= suite->cases.size()
+                || aiGameTestSuiteReportProjectRoot != activeProjectRoot) return;
+            const auto recorded = astro::ai::recordGameTestSuiteCaseVisualResult(
+                *suite, caseIndex, comparison, diagnostic);
+            if (!recorded)
+            {
+                aiGameTesterScreenshotMessage = recorded.error().message;
+                aiGameSuiteVisualCompareCase.reset();
+                aiGameSuiteVisualCaptureStarted = false;
+                return;
+            }
+            auto& testCase = suite->cases[caseIndex];
+            aiGameTestSuiteReport = *suite;
+            aiLatestEvidenceReport = *suite;
+            aiLatestEvidenceProjectRoot = activeProjectRoot;
+            aiGameTestSuiteMessage = suite->passed
+                ? tr("Regression suite and case visual checks passed")
+                : tr("Regression suite or Puzzle case visual check failed");
+            aiGameTesterJob.message = aiGameTestSuiteMessage;
+            if (comparison) aiLatestVisualBaselineComparison = *comparison;
+            aiGameTesterScreenshotMessage = testCase.visualPassed
+                ? std::string{tr("Case visual baseline passed")}
+                : std::string{tr("Case visual baseline failed: ")} + testCase.visualDiagnostic;
+            if (aiGameTesterAnyCaseVisualSmoke && testCase.scenarioId == caseVisualSmokeScenarioId)
+            {
+                const auto baseline = astro::ai::readGameViewVisualBaseline(activeProjectRoot,
+                    testCase.scenarioId);
+                aiGameTesterAutoPuzzleCaseBaselinePreserved = baseline
+                    && baseline.value() == aiGameTesterCaseVisualSmokeBaseline;
+                aiGameTesterAutoPuzzleCaseVisualSmokePassed = testCase.visualCompared
+                    && !testCase.visualPassed && testCase.visualDifferentPixels > 55
+                    && testCase.visualComparedPixels > 0
+                    && testCase.visualMaxChannelDifference > 8
+                    && aiGameTesterAutoPuzzleCaseBaselinePreserved;
+                aiGameTesterCaseVisualSmokePhase = 3;
+                std::cout << "[editor] caseVisualSmoke="
+                    << (aiGameTesterAutoPuzzleCaseVisualSmokePassed ? "expected mismatch rejected" : "failed")
+                    << " comparedPixels=" << testCase.visualComparedPixels
+                    << " differentPixels=" << testCase.visualDifferentPixels
+                    << " baselinePreserved=" << aiGameTesterAutoPuzzleCaseBaselinePreserved << '\n';
+            }
+            aiGameSuiteVisualCompareCase.reset();
+            aiGameSuiteVisualCaptureStarted = false;
+        };
+        auto failAutomaticSuiteVisualCheck = [&](const std::string_view reason)
+        {
+            aiGameTesterAutoVisualSuiteComparePending = false;
+            const std::string diagnostic = "Automatic suite Game View comparison failed: "
+                + std::string{reason};
+            std::visit([&](auto& report) {
+                using Report = std::decay_t<decltype(report)>;
+                if constexpr (!std::is_same_v<Report, std::monostate>)
+                {
+                    report.passed = false;
+                    report.log.push_back(diagnostic);
+                }
+            }, aiLatestEvidenceReport);
+            if (auto* suite = std::get_if<astro::ai::GameTestSuiteReport>(&aiLatestEvidenceReport))
+            {
+                aiGameTestSuiteReport = *suite;
+                aiGameTestSuiteMessage = tr("Regression suite or visual check failed");
+                aiGameTesterJob.message = aiGameTestSuiteMessage;
+            }
+            aiGameTesterScreenshotMessage = diagnostic;
+        };
+        auto collectAiGameTesterScreenshot = [&]()
+        {
+            if (aiGameViewReadbackPending)
+            {
+                if (lastBgfxFrameNumber_ < aiGameViewReadbackReadyFrame)
+                {
+                    if (++aiGameTesterScreenshotWaitFrames > 120)
+                    {
+                        aiGameViewReadbackPending = false;
+                        aiGameTesterScreenshotPending = false;
+                        aiGameTesterScreenshotMessage = tr("Game View capture timed out.");
+                        if (aiGameTesterAutoVisualSuiteComparePending)
+                            failAutomaticSuiteVisualCheck("Game View readback timed out");
+                    }
+                    return;
+                }
+                auto encoded = astro::ai::encodeGameTestScreenshotTga(
+                    static_cast<std::uint16_t>(aiGameViewReadbackWidth),
+                    static_cast<std::uint16_t>(aiGameViewReadbackHeight), aiGameViewReadbackPixels,
+                    !bgfx::getCaps()->originBottomLeft);
+                aiGameViewReadbackPending = false;
+                aiGameTesterScreenshotPending = false;
+                if (!encoded)
+                {
+                    aiGameTesterScreenshotMessage = encoded.error().message;
+                    if (aiGameTesterAutoVisualSuiteComparePending)
+                        failAutomaticSuiteVisualCheck(encoded.error().message);
+                    return;
+                }
+                aiGameTesterScreenshotTga = std::move(encoded).value();
+                aiGameTesterScreenshotMessage = tr("Game View screenshot is ready to attach to the next saved report.");
+                if (aiGameTesterAutoVisualSuiteComparePending)
+                {
+                    if (aiGameTesterAutoVisualSuiteSmoke)
+                    {
+                        const auto baselineDirectory = activeProjectRoot / "Tests" / "AI" / "VisualBaselines";
+                        std::error_code directoryError;
+                        std::filesystem::create_directories(baselineDirectory, directoryError);
+                        if (directoryError)
+                        {
+                            failAutomaticSuiteVisualCheck("smoke could not create its isolated baseline directory");
+                            return;
+                        }
+                        const auto baselinePath = baselineDirectory / "game-view.tga";
+                        std::ofstream baselineOutput(baselinePath, std::ios::binary | std::ios::trunc);
+                        baselineOutput.write(reinterpret_cast<const char*>(aiGameTesterScreenshotTga.data()),
+                            static_cast<std::streamsize>(aiGameTesterScreenshotTga.size()));
+                        baselineOutput.close();
+                        if (!baselineOutput)
+                        {
+                            failAutomaticSuiteVisualCheck("smoke could not write its temporary baseline");
+                            return;
+                        }
+                    }
+                    const auto baselineId = std::string_view{aiGameTesterAutoVisualSuiteBaselineId.data()};
+                    const auto baselineResult = compareLatestGameViewToBaseline(baselineId);
+                    if (!baselineResult || !baselineResult.value().passed)
+                    {
+                        failAutomaticSuiteVisualCheck(baselineResult
+                            ? "pixel comparison exceeded the configured tolerance"
+                            : baselineResult.error().message);
+                    }
+                    else
+                    {
+                        aiGameTesterAutoVisualSuiteComparePending = false;
+                        if (aiGameTesterAutoVisualSuiteSmoke) aiGameTesterAutoVisualSuiteSmokePassed = true;
+                    }
+                }
+                if (aiGameTesterGameViewEvidenceSmoke)
+                {
+                    const auto baselineDirectory = activeProjectRoot / "Tests" / "AI" / "VisualBaselines";
+                    std::error_code directoryError;
+                    std::filesystem::create_directories(baselineDirectory, directoryError);
+                    if (directoryError)
+                        throw std::runtime_error("Game View evidence smoke could not create its isolated baseline directory");
+                    const auto baselinePath = baselineDirectory / "game-view.tga";
+                    std::ofstream baselineOutput(baselinePath, std::ios::binary | std::ios::trunc);
+                    baselineOutput.write(reinterpret_cast<const char*>(aiGameTesterScreenshotTga.data()),
+                        static_cast<std::streamsize>(aiGameTesterScreenshotTga.size()));
+                    baselineOutput.close();
+                    if (!baselineOutput)
+                        throw std::runtime_error("Game View evidence smoke could not write its temporary baseline");
+                    const auto baselineResult = compareLatestGameViewToBaseline("game-view");
+                    if (!baselineResult || !baselineResult.value().passed)
+                        throw std::runtime_error("Game View evidence smoke visual baseline comparison did not match");
+                    aiGameTesterVisualBaselineSmokePassed = true;
+                }
+                return;
+            }
+            if (!aiGameTesterScreenshotPending) return;
+            std::error_code fileError;
+            if (!std::filesystem::exists(aiGameTesterScreenshotPendingPath, fileError))
+            {
+                if (fileError || ++aiGameTesterScreenshotWaitFrames > 120)
+                {
+                    aiGameTesterScreenshotPending = false;
+                    aiGameTesterScreenshotMessage = fileError
+                        ? "Could not inspect the captured screenshot: " + fileError.message()
+                        : tr("Screenshot capture timed out.");
+                    if (aiGameSuiteVisualCompareCase)
+                        finishPuzzleCaseVisualComparison(*aiGameSuiteVisualCompareCase,
+                            std::nullopt, aiGameTesterScreenshotMessage);
+                }
+                return;
+            }
+            const auto byteCount = std::filesystem::file_size(aiGameTesterScreenshotPendingPath, fileError);
+            if (fileError || byteCount > astro::ai::maxGameTestScreenshotBytes)
+            {
+                aiGameTesterScreenshotMessage = fileError
+                    ? "Could not inspect the captured screenshot size: " + fileError.message()
+                    : tr("Captured screenshot exceeds the size limit.");
+                std::filesystem::remove(aiGameTesterScreenshotPendingPath, fileError);
+                aiGameTesterScreenshotPending = false;
+                if (aiGameSuiteVisualCompareCase)
+                    finishPuzzleCaseVisualComparison(*aiGameSuiteVisualCompareCase,
+                        std::nullopt, aiGameTesterScreenshotMessage);
+                return;
+            }
+            if (byteCount == 0 || byteCount != aiGameTesterScreenshotLastSize)
+            {
+                aiGameTesterScreenshotLastSize = byteCount;
+                aiGameTesterScreenshotStableFrames = 0;
+                if (++aiGameTesterScreenshotWaitFrames > 120)
+                {
+                    aiGameTesterScreenshotMessage = tr("Screenshot capture timed out.");
+                    std::filesystem::remove(aiGameTesterScreenshotPendingPath, fileError);
+                    aiGameTesterScreenshotPending = false;
+                    if (aiGameSuiteVisualCompareCase)
+                        finishPuzzleCaseVisualComparison(*aiGameSuiteVisualCompareCase,
+                            std::nullopt, aiGameTesterScreenshotMessage);
+                }
+                return;
+            }
+            if (++aiGameTesterScreenshotStableFrames < 2) return;
+            std::vector<std::uint8_t> capture(static_cast<std::size_t>(byteCount));
+            std::ifstream input(aiGameTesterScreenshotPendingPath, std::ios::binary);
+            input.read(reinterpret_cast<char*>(capture.data()), static_cast<std::streamsize>(capture.size()));
+            if (!input || input.gcount() != static_cast<std::streamsize>(capture.size()))
+            {
+                aiGameTesterScreenshotMessage = tr("Could not read the captured screenshot completely.");
+                capture.clear();
+            }
+            std::error_code cleanupError;
+            std::filesystem::remove(aiGameTesterScreenshotPendingPath, cleanupError);
+            aiGameTesterScreenshotPending = false;
+            aiGameTesterScreenshotTga = std::move(capture);
+            if (aiGameTesterScreenshotTga.empty())
+            {
+                if (aiGameSuiteVisualCompareCase)
+                    finishPuzzleCaseVisualComparison(*aiGameSuiteVisualCompareCase,
+                        std::nullopt, aiGameTesterScreenshotMessage);
+                return;
+            }
+            aiGameTesterScreenshotMessage = tr("Screenshot is ready to attach to the next saved report.");
+            if (aiGameSuiteVisualCompareCase)
+            {
+                const auto caseIndex = *aiGameSuiteVisualCompareCase;
+                const auto* suite = aiGameTestSuiteReport ? &*aiGameTestSuiteReport : nullptr;
+                if (!suite || caseIndex >= suite->cases.size()
+                    || aiGameTestSuiteReportProjectRoot != activeProjectRoot)
+                {
+                    finishPuzzleCaseVisualComparison(caseIndex, std::nullopt,
+                        "Puzzle test case no longer belongs to the active project report");
+                }
+                else
+                {
+                    const auto scenarioId = suite->cases[caseIndex].scenarioId;
+                    const auto cropped = astro::ai::cropScreenshotTga(aiGameTesterScreenshotTga,
+                        aiGameSuiteVisualCompareRect);
+                    if (!cropped)
+                        finishPuzzleCaseVisualComparison(caseIndex, std::nullopt, cropped.error().message);
+                    else
+                    {
+                        if (aiGameTesterAnyCaseVisualSmoke && scenarioId == caseVisualSmokeScenarioId)
+                        {
+                            std::error_code expectedRootError, openedRootError;
+                            const auto expectedRoot = std::filesystem::canonical(smokeDirectory, expectedRootError);
+                            const auto openedRoot = std::filesystem::canonical(activeProjectRoot, openedRootError);
+                            if (expectedRootError || openedRootError || expectedRoot != openedRoot)
+                            {
+                                finishPuzzleCaseVisualComparison(caseIndex, std::nullopt,
+                                    "Case-visual smoke refused to write outside its isolated test project");
+                                return;
+                            }
+                            const auto baselineDirectory = expectedRoot / "Tests" / "AI" / "VisualBaselines";
+                            std::error_code baselineError;
+                            std::filesystem::create_directories(baselineDirectory, baselineError);
+                            const auto baselinePath = baselineDirectory / (scenarioId + ".tga");
+                            const bool baselineAlreadyExists = !baselineError
+                                && std::filesystem::exists(baselinePath, baselineError);
+                            if (baselineError || baselineAlreadyExists)
+                            {
+                                finishPuzzleCaseVisualComparison(caseIndex, std::nullopt,
+                                    "Case-visual smoke baseline path is invalid or already occupied");
+                                return;
+                            }
+                            auto deliberatelyDifferentBaseline = cropped.value();
+                            constexpr std::size_t tgaHeaderBytes = 18;
+                            if (deliberatelyDifferentBaseline.size() <= tgaHeaderBytes)
+                            {
+                                finishPuzzleCaseVisualComparison(caseIndex, std::nullopt,
+                                    "Case-visual smoke capture has no bounded TGA pixel payload");
+                                return;
+                            }
+                            for (std::size_t byte = tgaHeaderBytes; byte < deliberatelyDifferentBaseline.size(); ++byte)
+                                deliberatelyDifferentBaseline[byte] ^= 0xff;
+                            std::ofstream baselineOutput(baselinePath, std::ios::binary);
+                            baselineOutput.write(reinterpret_cast<const char*>(deliberatelyDifferentBaseline.data()),
+                                static_cast<std::streamsize>(deliberatelyDifferentBaseline.size()));
+                            baselineOutput.close();
+                            if (!baselineOutput)
+                            {
+                                finishPuzzleCaseVisualComparison(caseIndex, std::nullopt,
+                                    "Case-visual smoke could not write its temporary baseline");
+                                return;
+                            }
+                            aiGameTesterCaseVisualSmokeBaseline = std::move(deliberatelyDifferentBaseline);
+                        }
+                        const auto baseline = astro::ai::readGameViewVisualBaseline(activeProjectRoot, scenarioId);
+                        if (!baseline)
+                            finishPuzzleCaseVisualComparison(caseIndex, std::nullopt, baseline.error().message);
+                        else
+                        {
+                            const auto comparison = astro::ai::compareGameViewScreenshotTga(
+                                cropped.value(), baseline.value(), aiVisualBaselineTolerance);
+                            if (!comparison)
+                                finishPuzzleCaseVisualComparison(caseIndex, std::nullopt,
+                                    comparison.error().message);
+                            else
+                            {
+                                const auto& result = comparison.value();
+                                const auto summary = "Puzzle baseline " + scenarioId
+                                    + (result.passed ? " passed" : " failed") + ": differentPixels="
+                                    + std::to_string(result.differentPixels) + "/"
+                                    + std::to_string(result.comparedPixels) + ", maxChannelDelta="
+                                    + std::to_string(result.maxChannelDifference);
+                                finishPuzzleCaseVisualComparison(caseIndex, result, summary);
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        auto saveLatestAiGameTestEvidence = [&]()
+        {
+            if (std::holds_alternative<std::monostate>(aiLatestEvidenceReport)
+                || aiLatestEvidenceProjectRoot != activeProjectRoot || activeProjectRoot.empty())
+            {
+                aiLatestEvidenceMessage = tr("No completed report belongs to the open project.");
+                return;
+            }
+            auto serialized = std::visit([](const auto& report) -> astro::core::Result<std::string> {
+                using Report = std::decay_t<decltype(report)>;
+                if constexpr (std::is_same_v<Report, std::monostate>)
+                    return astro::core::Result<std::string>::failure({
+                        astro::core::ErrorCode::InvalidState, "No completed game-test report is available"});
+                else return astro::ai::serializeGameTestEvidence(report);
+            }, aiLatestEvidenceReport);
+            if (!serialized) { aiLatestEvidenceMessage = serialized.error().message; return; }
+            auto saved = astro::ai::writeGameTestEvidence(aiLatestEvidenceProjectRoot, serialized.value(),
+                aiGameTesterScreenshotTga, aiGameTesterScreenshotKind);
+            if (!saved) { aiLatestEvidenceMessage = saved.error().message; return; }
+            aiLatestEvidencePath = saved.value();
+            aiLatestEvidenceMessage = aiGameTesterScreenshotTga.empty()
+                ? tr("Test report saved.") : tr("Test report and screenshot saved.");
+        };
+#endif
         if (benchmark && !benchmarkScenes.empty())
         {
             activeBenchmarkScene = 0;
@@ -9820,11 +11811,18 @@ public:
                 [](Scene&, double) { return astro::core::Result<void>::success(); });
             if (!started) throw std::runtime_error("Could not start full-frame benchmark runtime copy");
         }
-        while (running && (rendererBackendSmoke ? frames < 4 : smoke ? (frames < (lightInspectorPointerSmoke ? 260 : 140)
+        while (running && (rendererBackendSmoke ? frames < 4 : smoke ? (frames < (lightInspectorPointerSmoke
+                ? 260 : aiGameTesterAnyCaseVisualSmoke ? 900 : 140)
+                || (aiGameTesterAnyCaseVisualSmoke && aiGameTesterCaseVisualSmokePhase >= 2
+                    && aiGameTesterCaseVisualSmokePhase < 3 && aiGameTesterScreenshotPending)
                 || (inspectCopyDialog && puzzleCampaignArchiveConflictCopyPreview.has_value()))
             : benchmark ? activeBenchmarkScene >= 0 && activeBenchmarkScene < static_cast<int>(benchmarkScenes.size())
                 && frames < benchmarkWarmupFrames + benchmarkMeasuredFrames : true))
         {
+#if defined(ASTRO_EDITOR_HAS_AI_GAME_TESTER)
+            collectAiGameTesterJob();
+            collectAiGameTesterScreenshot();
+#endif
             if (projectPathDialogRequest)
             {
                 bool completed = false;
@@ -10442,6 +12440,9 @@ public:
                     ImGui::MenuItem(tr("C# Code"), nullptr, &showCodeWorkspace);
                     ImGui::MenuItem(tr("Diagnostics"), nullptr, &showDiagnostics);
                     ImGui::MenuItem(tr("AI Change Review"), nullptr, &showAIChangeReview);
+#if defined(ASTRO_EDITOR_HAS_AI_GAME_TESTER)
+                    ImGui::MenuItem(tr("AI Game Tester"), nullptr, &showAIGameTester);
+#endif
                     ImGui::MenuItem(tr("Game View"), nullptr, &showGameView);
 #if defined(ASTRO_EDITOR_HAS_PUZZLE_RUNTIME)
                     ImGui::MenuItem(tr("Puzzle Campaign Browser"), nullptr, &showPuzzleCampaignBrowser);
@@ -10470,7 +12471,7 @@ public:
                 ImGui::DockBuilderRemoveNode(dock);
                 ImGui::DockBuilderAddNode(dock, ImGuiDockNodeFlags_DockSpace);
                 ImGui::DockBuilderSetNodeSize(dock, ImGui::GetMainViewport()->WorkSize);
-                ImGuiID left, remainder, center, right, logicPane, scenePane;
+                ImGuiID left, remainder, center, right, logicPane, scenePane, gamePane;
                 int logicalWidth = 0, logicalHeight = 0;
                 SDL_GetWindowSize(window, &logicalWidth, &logicalHeight);
                 SDL_Rect workArea{};
@@ -10480,13 +12481,17 @@ public:
                 ImGui::DockBuilderSplitNode(dock, ImGuiDir_Left, workspaceLayout_.leftPaneFraction, &left, &remainder);
                 ImGui::DockBuilderSplitNode(remainder, ImGuiDir_Right, workspaceLayout_.rightPaneFraction, &right, &center);
                 ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, workspaceLayout_.bottomPaneFraction, &logicPane, &scenePane);
+                ImGui::DockBuilderSplitNode(logicPane, ImGuiDir_Right,
+                    workspaceLayout_.gameViewPaneFraction, &gamePane, &logicPane);
                 ImGui::DockBuilderDockWindow(tr("Hierarchy"), left);
                 ImGui::DockBuilderDockWindow(tr("Scene View"), scenePane);
+                ImGui::DockBuilderDockWindow(tr("Game View"), gamePane);
                 ImGui::DockBuilderDockWindow(tr("Visual Logic"), logicPane);
                 ImGui::DockBuilderDockWindow(tr("Project"), right);
                 ImGui::DockBuilderDockWindow(tr("C# Code"), right);
                 ImGui::DockBuilderDockWindow(tr("Diagnostics"), right);
                 ImGui::DockBuilderDockWindow(tr("Inspector"), right);
+                ImGui::DockBuilderDockWindow(tr("Settings"), right);
                 ImGui::DockBuilderDockWindow(tr("UI Editor"), right);
                 ImGui::DockBuilderDockWindow(tr("Timeline"), right);
                 ImGui::DockBuilderDockWindow(tr("Camera Presets"), right);
@@ -10571,6 +12576,7 @@ public:
                         projectAssetPreviewMiddleDragActive = false;
                         projectModelPreviewId.reset();
                         projectModelPreviewDiagnostic.clear();
+                        projectModelReimportMessage.clear();
                         projectModelPreviewMeshCount = projectModelPreviewPrimitiveCount = 0;
                         projectModelPreviewVertexCount = projectModelPreviewIndexCount = 0;
                         projectAssetPreviewScene = Scene(0xFFFF'FFF0u, "Project Model Preview");
@@ -10724,8 +12730,74 @@ public:
                             else ImGui::TextDisabled(tr("Image preview unavailable: registered cache entry is missing or cannot be decoded"));
                         }
 #if defined(ASTRO_EDITOR_HAS_RENDER3D_SCENE_VIEW)
-                        else if (const auto* model = assetRegistry->findModel(*selectedProjectAsset))
+                        else if (assetRegistry->findModel(*selectedProjectAsset))
                         {
+                            ImGui::SeparatorText(tr("Model geometry preview"));
+                            projectModelReimportButtonDrawn = true;
+                            bool reimportRequested = ImGui::SmallButton(tr("Reimport model"));
+                            if (assetBrowserModelPreviewSmoke && !projectModelReimportSmokeAttempted && frames >= 60)
+                            {
+                                projectModelReimportSmokeAttempted = true;
+                                const auto testImagePath = assetRegistry->projectRoot() / L"Assets" / L"Models"
+                                    / L"source-base-color.png";
+                                const auto changedImage = makeSmokePng({49, 180, 224, 255}, 2, 2);
+                                std::ofstream testImageOutput(testImagePath, std::ios::binary | std::ios::trunc);
+                                testImageOutput.write(reinterpret_cast<const char*>(changedImage.data()),
+                                    static_cast<std::streamsize>(changedImage.size()));
+                                if (!testImageOutput)
+                                    throw std::runtime_error("Model reimport smoke could not update its temporary image sidecar");
+                                reimportRequested = true;
+                            }
+                            if (reimportRequested)
+                            {
+                                const auto* registeredModel = assetRegistry->findModel(*selectedProjectAsset);
+                                const auto sourceRelativePath = registeredModel
+                                    ? registeredModel->sourceRelativePath : std::string{};
+                                const auto previousAssetId = registeredModel ? registeredModel->id
+                                    : astro::assets::AssetId{};
+                                const auto previousImportDigest = registeredModel
+                                    ? registeredModel->importContentHash : std::string{};
+                                if (sourceRelativePath.empty())
+                                {
+                                    projectModelPreviewDiagnostic = tr("Registered model source is unavailable");
+                                    projectModelReimportMessage.clear();
+                                    projectModelPreviewId = selectedProjectAsset;
+                                }
+                                else
+                                {
+                                    const auto reimported = astro::render3d::GltfImporter::importAndRegister(
+                                        *assetRegistry, std::filesystem::path("Assets")
+                                            / pathFromUtf8(sourceRelativePath.c_str()));
+                                    if (!reimported)
+                                    {
+                                        projectModelPreviewDiagnostic = reimported.error().message;
+                                        projectModelReimportMessage.clear();
+                                        projectModelPreviewId = selectedProjectAsset;
+                                    }
+                                    else
+                                    {
+                                        projectModelReimportSmokePassed = !assetBrowserModelPreviewSmoke
+                                            || (reimported.value().modelAssetId == previousAssetId
+                                                && reimported.value().contentHash != previousImportDigest);
+                                        projectModelReimportMessage = tr("Model reimported; Scene View cache will refresh.");
+                                        projectModelPreviewDiagnostic.clear();
+                                        projectModelPreviewMeshCount = projectModelPreviewPrimitiveCount = 0;
+                                        projectModelPreviewVertexCount = projectModelPreviewIndexCount = 0;
+                                        projectModelPreviewId.reset();
+                                        projectAssetPreviewScene = Scene(0xFFFF'FFF0u, "Project Model Preview");
+                                        assetModelPreviewTarget.invalidate3dCache();
+                                    }
+                                }
+                            }
+                            if (!projectModelReimportMessage.empty())
+                                ImGui::TextWrapped(tr("%s"), projectModelReimportMessage.c_str());
+
+                            const auto* model = assetRegistry->findModel(*selectedProjectAsset);
+                            if (!model)
+                            {
+                                projectModelPreviewDiagnostic = tr("Registered model source is unavailable");
+                                projectModelPreviewId = selectedProjectAsset;
+                            }
                             if (projectModelPreviewId != selectedProjectAsset)
                             {
                                 projectModelPreviewId = selectedProjectAsset;
@@ -10806,7 +12878,6 @@ public:
                                     }
                                 }
                             }
-                            ImGui::SeparatorText(tr("Model geometry preview"));
                             if (!projectModelPreviewDiagnostic.empty())
                                 ImGui::TextWrapped(tr("Model preview unavailable: %s"), projectModelPreviewDiagnostic.c_str());
                             else
@@ -11642,6 +13713,7 @@ public:
                 }
                 ImGui::End();
             }
+            hierarchyDeleteSubtreeButtonReady = false;
             if (ImGui::Begin(tr("Hierarchy")))
             {
                 docked = ImGui::IsWindowDocked();
@@ -11683,7 +13755,7 @@ public:
                     ImGui::EndMenu();
                 }
                 ImGui::EndDisabled();
-                ImGui::SameLine();
+                ImGui::NewLine();
                 ImGui::BeginDisabled(activeProjectRoot.empty() || !selectedEntity || !scene.find(*selectedEntity));
                 if (ImGui::Button(tr("+ Child")))
                 {
@@ -11706,6 +13778,9 @@ public:
                         "entity.delete_subtree", 1, {*selectedEntity});
                     if (erased)
                     {
+                        if (multiTransformInspectorSmoke
+                            && multiTransformKeyboardPhase == MultiTransformKeyboardPhase::VerifyDeleteDiscard)
+                            multiTransformHierarchyDeleteButtonActivated = true;
                         selectedEntity.reset();
                         inspectorDraftEntity.reset();
                         sceneDirty = true;
@@ -11713,6 +13788,28 @@ public:
                     }
                     else reportError(erased.error().message);
                 }
+                const auto deleteButtonMinimum = ImGui::GetItemRectMin();
+                const auto deleteButtonMaximum = ImGui::GetItemRectMax();
+                hierarchyDeleteWindowPosition = ImGui::GetWindowPos();
+                hierarchyDeleteWindowSize = ImGui::GetWindowSize();
+                hierarchyDeleteSubtreeButtonCenter = ImVec2{
+                    (deleteButtonMinimum.x + deleteButtonMaximum.x) * 0.5f,
+                    (deleteButtonMinimum.y + deleteButtonMaximum.y) * 0.5f};
+                hierarchyDeleteSubtreeButtonHovered = ImGui::IsItemHovered();
+                if (multiTransformInspectorSmoke
+                    && (multiTransformKeyboardPhase == MultiTransformKeyboardPhase::QueueDeleteButtonMove
+                        || multiTransformKeyboardPhase == MultiTransformKeyboardPhase::QueueDeleteButtonDown
+                        || multiTransformKeyboardPhase == MultiTransformKeyboardPhase::QueueDeleteButtonUp
+                        || multiTransformKeyboardPhase == MultiTransformKeyboardPhase::VerifyDeleteDiscard))
+                {
+                    auto* context = ImGui::GetCurrentContext();
+                    hierarchyDeleteHoveredWindow = context && context->HoveredWindow
+                        ? context->HoveredWindow->Name : "none";
+                }
+                hierarchyDeleteSubtreeButtonReady = ImGui::IsItemVisible()
+                    && selectedEntity && scene.find(*selectedEntity)
+                    && deleteButtonMaximum.x > deleteButtonMinimum.x
+                    && deleteButtonMaximum.y > deleteButtonMinimum.y;
                 ImGui::EndDisabled();
                 ImGui::Separator();
                 ImGui::TextUnformatted(scene.name().c_str());
@@ -12140,6 +14237,223 @@ public:
                         && !multiTransformInspectorSmokeState.overrides[0]
                         && !multiTransformInspectorSmokeState.stale)
                     {
+                        multiTransformInspectorSmokeState.overrides[0] = 18.75;
+                        hierarchySelection = {multiTransformSmokeEntity, primitiveInspectorSmokeEntity};
+                        selectedEntity = multiTransformSmokeEntity;
+                        multiTransformKeyboardPhase = MultiTransformKeyboardPhase::VerifySameCountSelectionDiscard;
+                        multiTransformKeyboardAttempts = 0;
+                    }
+                    else advanceOrFail("Multi-Transform Inspector did not restore a clean two-object selection");
+                    break;
+                case MultiTransformKeyboardPhase::VerifySameCountSelectionDiscard:
+                {
+                    std::vector<EntityId> expectedAlternativeSelection{
+                        multiTransformSmokeEntity, primitiveInspectorSmokeEntity};
+                    std::sort(expectedAlternativeSelection.begin(), expectedAlternativeSelection.end());
+                    if (multiTransformInspectorSmokeState.entities == expectedAlternativeSelection
+                        && multiTransformInspectorSmokeState.entities.size() == 2
+                        && multiTransformInspectorSmokeState.selectionDraftDiscardedMessageShown
+                        && !multiTransformInspectorSmokeState.overrides[0])
+                    {
+                        multiTransformSameCountSelectionDraftDiscarded = true;
+                        multiTransformSameCountSelectionDiscardMessageShown = true;
+                        hierarchySelection = {multiTransformSmokePrimaryEntity, multiTransformSmokeEntity};
+                        selectedEntity = multiTransformSmokePrimaryEntity;
+                        multiTransformKeyboardPhase = MultiTransformKeyboardPhase::VerifySameCountSelectionRestored;
+                        multiTransformKeyboardAttempts = 0;
+                    }
+                    else advanceOrFail("Replacing a two-object selection with another two-object group did not discard and report the draft");
+                    break;
+                }
+                case MultiTransformKeyboardPhase::VerifySameCountSelectionRestored:
+                    if (multiTransformInspectorSmokeState.entities
+                            == std::vector<EntityId>{multiTransformSmokePrimaryEntity, multiTransformSmokeEntity}
+                        && multiTransformInspectorSmokeState.panelDrawn
+                        && !multiTransformInspectorSmokeState.overrides[0]
+                        && !multiTransformInspectorSmokeState.stale)
+                    {
+                        captureCurrentTargets();
+                        multiTransformInspectorSmokeState.overrides[0] = 21.5;
+                        selectedEntity = multiTransformSmokeEntity;
+                        multiTransformKeyboardPhase = sceneDialog
+                            ? MultiTransformKeyboardPhase::QueueSceneDialogCloseMove
+                            : MultiTransformKeyboardPhase::QueueHierarchyBlankMove;
+                        multiTransformKeyboardAttempts = 0;
+                    }
+                    else advanceOrFail("Multi-Transform Inspector did not restore its original clean two-object selection");
+                    break;
+                case MultiTransformKeyboardPhase::QueueSceneDialogCloseMove:
+                    if (sceneDialogCloseButtonReady && sceneDialog)
+                    {
+                        queueHierarchyDeleteButtonEvent(SDL_EVENT_MOUSE_MOTION, sceneDialogCloseButtonCenter);
+                        multiTransformKeyboardPhase = MultiTransformKeyboardPhase::QueueSceneDialogCloseDown;
+                        multiTransformKeyboardAttempts = 0;
+                    }
+                    else advanceOrFail("Open Scene did not expose its title-bar close button");
+                    break;
+                case MultiTransformKeyboardPhase::QueueSceneDialogCloseDown:
+                    if (sceneDialogCloseButtonReady && sceneDialog)
+                    {
+                        queueHierarchyDeleteButtonEvent(SDL_EVENT_MOUSE_BUTTON_DOWN, sceneDialogCloseButtonCenter);
+                        multiTransformKeyboardPhase = MultiTransformKeyboardPhase::QueueSceneDialogCloseUp;
+                        multiTransformKeyboardAttempts = 0;
+                    }
+                    else advanceOrFail("Open Scene became unavailable before the close-button press");
+                    break;
+                case MultiTransformKeyboardPhase::QueueSceneDialogCloseUp:
+                    if (sceneDialogCloseButtonReady && sceneDialog)
+                    {
+                        queueHierarchyDeleteButtonEvent(SDL_EVENT_MOUSE_BUTTON_UP, sceneDialogCloseButtonCenter);
+                        multiTransformKeyboardPhase = MultiTransformKeyboardPhase::VerifySceneDialogClosed;
+                        multiTransformKeyboardAttempts = 0;
+                    }
+                    else advanceOrFail("Open Scene became unavailable before the close-button release");
+                    break;
+                case MultiTransformKeyboardPhase::VerifySceneDialogClosed:
+                    if (!sceneDialog)
+                    {
+                        multiTransformKeyboardPhase = MultiTransformKeyboardPhase::QueueHierarchyBlankMove;
+                        multiTransformKeyboardAttempts = 0;
+                    }
+                    else advanceOrFail("Clicking the Open Scene title-bar close button did not close the dialog");
+                    break;
+                case MultiTransformKeyboardPhase::QueueHierarchyBlankMove:
+                    if (hierarchyDeleteSubtreeButtonReady
+                        && selectedEntity == multiTransformSmokeEntity)
+                    {
+                        const ImVec2 clearFocusPoint{
+                            hierarchyDeleteWindowPosition.x + hierarchyDeleteWindowSize.x - 28.0f,
+                            hierarchyDeleteWindowPosition.y + hierarchyDeleteWindowSize.y - 28.0f};
+                        queueHierarchyDeleteButtonEvent(SDL_EVENT_MOUSE_MOTION, clearFocusPoint);
+                        multiTransformKeyboardPhase = MultiTransformKeyboardPhase::QueueHierarchyBlankDown;
+                        multiTransformKeyboardAttempts = 0;
+                    }
+                    else advanceOrFail("Hierarchy did not expose its selected-object controls before clearing prior input focus");
+                    break;
+                case MultiTransformKeyboardPhase::QueueHierarchyBlankDown:
+                    if (hierarchyDeleteSubtreeButtonReady)
+                    {
+                        const ImVec2 clearFocusPoint{
+                            hierarchyDeleteWindowPosition.x + hierarchyDeleteWindowSize.x - 28.0f,
+                            hierarchyDeleteWindowPosition.y + hierarchyDeleteWindowSize.y - 28.0f};
+                        queueHierarchyDeleteButtonEvent(SDL_EVENT_MOUSE_BUTTON_DOWN, clearFocusPoint);
+                        multiTransformKeyboardPhase = MultiTransformKeyboardPhase::QueueHierarchyBlankUp;
+                        multiTransformKeyboardAttempts = 0;
+                    }
+                    else advanceOrFail("Hierarchy became unavailable while clearing prior input focus");
+                    break;
+                case MultiTransformKeyboardPhase::QueueHierarchyBlankUp:
+                    if (hierarchyDeleteSubtreeButtonReady)
+                    {
+                        const ImVec2 clearFocusPoint{
+                            hierarchyDeleteWindowPosition.x + hierarchyDeleteWindowSize.x - 28.0f,
+                            hierarchyDeleteWindowPosition.y + hierarchyDeleteWindowSize.y - 28.0f};
+                        queueHierarchyDeleteButtonEvent(SDL_EVENT_MOUSE_BUTTON_UP, clearFocusPoint);
+                        multiTransformKeyboardPhase = MultiTransformKeyboardPhase::QueueDeleteButtonMove;
+                        multiTransformKeyboardAttempts = 0;
+                    }
+                    else advanceOrFail("Hierarchy became unavailable before the focus-clearing pointer release");
+                    break;
+                case MultiTransformKeyboardPhase::QueueDeleteButtonMove:
+                    if (hierarchyDeleteSubtreeButtonReady
+                        && selectedEntity == multiTransformSmokeEntity)
+                    {
+                        queueHierarchyDeleteButtonEvent(SDL_EVENT_MOUSE_MOTION, hierarchyDeleteSubtreeButtonCenter);
+                        multiTransformKeyboardPhase = MultiTransformKeyboardPhase::QueueDeleteButtonDown;
+                        multiTransformKeyboardAttempts = 0;
+                    }
+                    else advanceOrFail("Hierarchy did not expose its enabled Delete subtree button before pointer movement");
+                    break;
+                case MultiTransformKeyboardPhase::QueueDeleteButtonDown:
+                    if (hierarchyDeleteSubtreeButtonReady
+                        && selectedEntity == multiTransformSmokeEntity)
+                    {
+                        queueHierarchyDeleteButtonEvent(SDL_EVENT_MOUSE_BUTTON_DOWN, hierarchyDeleteSubtreeButtonCenter);
+                        multiTransformKeyboardPhase = MultiTransformKeyboardPhase::QueueDeleteButtonUp;
+                        multiTransformKeyboardAttempts = 0;
+                    }
+                    else
+                    {
+                        if (++multiTransformKeyboardAttempts > 45)
+                            throw std::runtime_error("Hierarchy did not expose its enabled Delete subtree button for the selected fixture");
+                    }
+                    break;
+                case MultiTransformKeyboardPhase::QueueDeleteButtonUp:
+                    if (hierarchyDeleteSubtreeButtonReady
+                        && selectedEntity == multiTransformSmokeEntity)
+                    {
+                        queueHierarchyDeleteButtonEvent(SDL_EVENT_MOUSE_BUTTON_UP, hierarchyDeleteSubtreeButtonCenter);
+                        multiTransformKeyboardPhase = MultiTransformKeyboardPhase::VerifyDeleteDiscard;
+                        multiTransformKeyboardAttempts = 0;
+                    }
+                    else advanceOrFail("Hierarchy Delete subtree button became unavailable before pointer release");
+                    break;
+                case MultiTransformKeyboardPhase::VerifyDeleteDiscard:
+                    if (multiTransformHierarchyDeleteButtonActivated
+                        && multiTransformInspectorSmokeState.entities.empty()
+                        && multiTransformInspectorSmokeState.panelDrawn
+                        && multiTransformInspectorSmokeState.selectionDraftDiscardedMessageShown
+                        && !multiTransformInspectorSmokeState.overrides[0]
+                        && !scene.find(multiTransformSmokeEntity)
+                        && !scene.find(multiTransformSmokeDescendantEntity))
+                    {
+                        multiTransformDeletedSelectionDraftDiscarded = true;
+                        multiTransformDeleteDiscardMessageShown = true;
+                        multiTransformDeletedDescendantRemoved = true;
+                        const auto restored = commands.undo();
+                        const auto* restoredEntity = scene.find(multiTransformSmokeEntity);
+                        const auto* restoredTransform = scene.transform(multiTransformSmokeEntity);
+                        const auto* restoredDescendant = scene.find(multiTransformSmokeDescendantEntity);
+                        const auto* restoredDescendantTransform = scene.transform(multiTransformSmokeDescendantEntity);
+                        multiTransformDeletedEntityUndoRestored = static_cast<bool>(restored)
+                            && restoredEntity && restoredTransform
+                            && restoredTransform->id == multiTransformSmokeComponentIds[1]
+                            && restoredTransform->value == multiTransformSmokeOriginals[1];
+                        if (!multiTransformDeletedEntityUndoRestored)
+                            throw std::runtime_error("Undo did not restore the deleted Transform entity with its stable component ID and value: undo="
+                                + std::to_string(static_cast<bool>(restored)) + " entity="
+                                + std::to_string(restoredEntity != nullptr) + " transform="
+                                + std::to_string(restoredTransform != nullptr) + " id="
+                                + (restoredTransform ? std::to_string(restoredTransform->id) : std::string{"missing"})
+                                + "/" + std::to_string(multiTransformSmokeComponentIds[1]) + " position="
+                                + (restoredTransform ? std::to_string(restoredTransform->value.position.x) + ","
+                                    + std::to_string(restoredTransform->value.position.y) : std::string{"missing"}));
+                        multiTransformDeletedSubtreeUndoRestored = restoredDescendant && restoredDescendantTransform
+                            && restoredDescendant->parent == multiTransformSmokeEntity
+                            && restoredDescendantTransform->id == multiTransformSmokeDescendantTransformId
+                            && restoredDescendantTransform->value == multiTransformSmokeDescendantTransform;
+                        if (!multiTransformDeletedSubtreeUndoRestored)
+                            throw std::runtime_error("Undo did not restore the deleted descendant's stable ID, Transform, and parent link");
+                        hierarchySelection = {multiTransformSmokePrimaryEntity, multiTransformSmokeEntity};
+                        selectedEntity = multiTransformSmokePrimaryEntity;
+                        sceneDirty = true;
+                        multiTransformKeyboardPhase = MultiTransformKeyboardPhase::VerifyDeleteUndoRestored;
+                        multiTransformKeyboardAttempts = 0;
+                    }
+                    else
+                    {
+                        if (++multiTransformKeyboardAttempts > 45)
+                            throw std::runtime_error("Clicking Hierarchy Delete subtree did not remove the selected branch; buttonHovered="
+                                + std::to_string(hierarchyDeleteSubtreeButtonHovered) + " topHoveredWindow="
+                                + hierarchyDeleteHoveredWindow);
+                    }
+                    break;
+                case MultiTransformKeyboardPhase::VerifyDeleteUndoRestored:
+                    if (multiTransformInspectorSmokeState.entities
+                            == std::vector<EntityId>{multiTransformSmokePrimaryEntity, multiTransformSmokeEntity}
+                        && multiTransformInspectorSmokeState.panelDrawn
+                        && !multiTransformInspectorSmokeState.overrides[0]
+                        && !multiTransformInspectorSmokeState.stale
+                        && scene.find(multiTransformSmokeEntity)
+                        && scene.transform(multiTransformSmokeEntity)
+                        && scene.transform(multiTransformSmokeEntity)->id == multiTransformSmokeComponentIds[1]
+                        && scene.transform(multiTransformSmokeEntity)->value == multiTransformSmokeOriginals[1]
+                        && scene.find(multiTransformSmokeDescendantEntity)
+                        && scene.find(multiTransformSmokeDescendantEntity)->parent == multiTransformSmokeEntity
+                        && scene.transform(multiTransformSmokeDescendantEntity)
+                        && scene.transform(multiTransformSmokeDescendantEntity)->id == multiTransformSmokeDescendantTransformId
+                        && scene.transform(multiTransformSmokeDescendantEntity)->value == multiTransformSmokeDescendantTransform)
+                    {
                         captureCurrentTargets();
                         multiTransformSmokeUndoCount = commands.undoCount();
                         multiTransformInspectorSmokeState.overrides[0] = 12.5;
@@ -12181,9 +14495,17 @@ public:
                             << (multiTransformKeyboardDraftOnly ? 1 : 0) << " staleBlocked="
                             << (multiTransformStaleDraftBlocked ? 1 : 0) << " selectionDiscarded="
                             << (multiTransformSelectionDraftDiscarded ? 1 : 0) << " discardNotice="
-                            << (multiTransformSelectionDiscardMessageShown ? 1 : 0) << " applyUndoRedo=1\n";
+                            << (multiTransformSelectionDiscardMessageShown ? 1 : 0) << " sameCountDiscarded="
+                            << (multiTransformSameCountSelectionDraftDiscarded ? 1 : 0) << " sameCountNotice="
+                            << (multiTransformSameCountSelectionDiscardMessageShown ? 1 : 0)
+                            << " deletedDiscarded=" << (multiTransformDeletedSelectionDraftDiscarded ? 1 : 0)
+                            << " deleteNotice=" << (multiTransformDeleteDiscardMessageShown ? 1 : 0)
+                            << " deleteUndoRestored=" << (multiTransformDeletedEntityUndoRestored ? 1 : 0)
+                            << " subtreeDeleted=" << (multiTransformDeletedDescendantRemoved ? 1 : 0)
+                            << " subtreeUndoRestored=" << (multiTransformDeletedSubtreeUndoRestored ? 1 : 0)
+                            << " applyUndoRedo=1\n";
                     }
-                    else advanceOrFail("Multi-Transform Inspector did not restore a clean two-object selection");
+                    else advanceOrFail("Undo did not restore a clean Transform group with the deleted entity's stable identity");
                     break;
                 case MultiTransformKeyboardPhase::Done:
                     break;
@@ -12729,7 +15051,7 @@ public:
                             ImGui::Image(static_cast<ImTextureID>(renderedTexture.idx + 1), available,
                                 framebufferUv0(), framebufferUv1());
 #if defined(ASTRO_EDITOR_HAS_RENDER3D_SCENE_VIEW)
-                            if (ImGui::IsItemHovered())
+                            if (ImGui::IsItemHovered() && !smoke)
                                 ImGui::SetTooltip(tr("Right-drag: orbit; middle-drag: pan; wheel: zoom. Frame All fits visible 3D meshes."));
 #endif
                             ++sceneViewFrames;
@@ -13040,7 +15362,106 @@ public:
                     ImGui::TextWrapped(tr("Approved C# callbacks are active in this Play session."));
                 const auto available = ImGui::GetContentRegionAvail();
 #if defined(ASTRO_EDITOR_HAS_PUZZLE_RUNTIME)
-                if (gameViewPuzzleCampaign)
+                const auto drawAiGameTesterVisualScopeNotice = [&]()
+                {
+                    ImGui::SameLine(0.0f, 10.0f);
+                    ImGui::TextDisabled(tr("Diagnostic view; not a full gameplay frame."));
+                    if (aiGameTesterAnyCaseVisualSmoke)
+                        aiGameTesterVisualScopeNoticeShown = true;
+                };
+                const auto physicsPreviewCase = aiGameTestSuiteReport
+                    && aiGameTestSuiteReportProjectRoot == activeProjectRoot
+                    && aiGameSuitePuzzlePreviewCase
+                    && *aiGameSuitePuzzlePreviewCase < aiGameTestSuiteReport->cases.size()
+                    ? &aiGameTestSuiteReport->cases[*aiGameSuitePuzzlePreviewCase] : nullptr;
+                const auto inputPreviewCase = physicsPreviewCase;
+                if (inputPreviewCase && inputPreviewCase->csharpVisualState)
+                {
+                    ImGui::TextDisabled(tr("Read-only C# Transform result preview"));
+                    drawAiGameTesterVisualScopeNotice();
+                    aiGameSuitePuzzleBoardRectValid = drawCSharpTransformTestView(
+                        *inputPreviewCase->csharpVisualState, &aiGameSuitePuzzleBoardRect);
+                    ++gameViewFrames;
+                    if (aiGameSuiteVisualCompareCase == aiGameSuitePuzzlePreviewCase
+                        && aiGameSuitePuzzleBoardRectValid && !aiGameTesterScreenshotPending
+                        && !aiGameViewReadbackPending && !aiGameSuiteVisualCaptureStarted)
+                    {
+                        aiGameSuiteVisualCompareRect = aiGameSuitePuzzleBoardRect;
+                        aiGameSuiteVisualCaptureStarted = true;
+                        requestAiGameTesterScreenshot();
+                        if (!aiGameTesterScreenshotPending)
+                            finishPuzzleCaseVisualComparison(*aiGameSuiteVisualCompareCase,
+                                std::nullopt, aiGameTesterScreenshotMessage);
+                    }
+                }
+                else if (physicsPreviewCase && !physicsPreviewCase->physicsVisualBodies.empty())
+                {
+                    ImGui::TextDisabled(tr("Read-only Physics2D result preview"));
+                    drawAiGameTesterVisualScopeNotice();
+                    aiGameSuitePuzzleBoardRectValid = drawPhysicsGameTestView(
+                        physicsPreviewCase->physicsVisualBodies, &aiGameSuitePuzzleBoardRect);
+                    ++gameViewFrames;
+                    if (aiGameSuiteVisualCompareCase == aiGameSuitePuzzlePreviewCase
+                        && aiGameSuitePuzzleBoardRectValid && !aiGameTesterScreenshotPending
+                        && !aiGameViewReadbackPending && !aiGameSuiteVisualCaptureStarted)
+                    {
+                        aiGameSuiteVisualCompareRect = aiGameSuitePuzzleBoardRect;
+                        aiGameSuiteVisualCaptureStarted = true;
+                        requestAiGameTesterScreenshot();
+                        if (!aiGameTesterScreenshotPending)
+                            finishPuzzleCaseVisualComparison(*aiGameSuiteVisualCompareCase,
+                                std::nullopt, aiGameTesterScreenshotMessage);
+                    }
+                }
+                else if (inputPreviewCase && !inputPreviewCase->inputVisualFrames.empty())
+                {
+                    ImGui::TextDisabled(tr("Read-only Runtime Input result preview"));
+                    drawAiGameTesterVisualScopeNotice();
+                    aiGameSuitePuzzleBoardRectValid = drawRuntimeInputTestView(
+                        inputPreviewCase->inputVisualFrames, &aiGameSuitePuzzleBoardRect);
+                    ++gameViewFrames;
+                    if (aiGameSuiteVisualCompareCase == aiGameSuitePuzzlePreviewCase
+                        && aiGameSuitePuzzleBoardRectValid && !aiGameTesterScreenshotPending
+                        && !aiGameViewReadbackPending && !aiGameSuiteVisualCaptureStarted)
+                    {
+                        aiGameSuiteVisualCompareRect = aiGameSuitePuzzleBoardRect;
+                        aiGameSuiteVisualCaptureStarted = true;
+                        requestAiGameTesterScreenshot();
+                        if (!aiGameTesterScreenshotPending)
+                            finishPuzzleCaseVisualComparison(*aiGameSuiteVisualCompareCase,
+                                std::nullopt, aiGameTesterScreenshotMessage);
+                    }
+                }
+                else if (aiGameSuitePuzzlePreview
+                    && aiGameSuitePuzzlePreviewCase
+                    && aiGameTestSuiteReportProjectRoot == activeProjectRoot)
+                {
+                    ImGui::TextDisabled(tr("Read-only Puzzle result preview"));
+                    drawAiGameTesterVisualScopeNotice();
+                    std::optional<astro::runtime::GridPosition> previewSelection;
+                    std::optional<PuzzleCellPair> previewPending;
+                    aiGameSuitePuzzleBoardRectValid = false;
+                    if (drawPuzzleGameView(*aiGameSuitePuzzlePreview, previewSelection, previewPending,
+                        std::nullopt, true, &aiGameSuitePuzzleBoardRect))
+                    {
+                        aiGameSuitePuzzleBoardRectValid = true;
+                        ++puzzleBoardRenderedFrames;
+                    }
+                    ++gameViewFrames;
+                    ++puzzleBoardFrames;
+                    if (aiGameSuiteVisualCompareCase == aiGameSuitePuzzlePreviewCase
+                        && aiGameSuitePuzzleBoardRectValid && !aiGameTesterScreenshotPending
+                        && !aiGameViewReadbackPending && !aiGameSuiteVisualCaptureStarted)
+                    {
+                        aiGameSuiteVisualCompareRect = aiGameSuitePuzzleBoardRect;
+                        aiGameSuiteVisualCaptureStarted = true;
+                        requestAiGameTesterScreenshot();
+                        if (!aiGameTesterScreenshotPending)
+                            finishPuzzleCaseVisualComparison(*aiGameSuiteVisualCompareCase,
+                                std::nullopt, aiGameTesterScreenshotMessage);
+                    }
+                }
+                else if (gameViewPuzzleCampaign)
                 {
                     const auto& campaign = *gameViewPuzzleCampaign;
                     ImGui::Text(tr("Campaign: %s   Level: %s   Score: %llu / %llu"),
@@ -13505,6 +15926,802 @@ public:
             if (showCameraPresets)
                 drawCameraPresets(cameraRig, scene, selectedEntity, ImGui::GetIO().DeltaTime,
                     reportError, cameraWindowDrawn);
+#if defined(ASTRO_EDITOR_HAS_AI_GAME_TESTER)
+            if (showAIGameTester)
+            {
+                if (aiGameTesterCancellationSmoke) ImGui::SetNextWindowFocus();
+                if (ImGui::Begin(tr("AI Game Tester"), &showAIGameTester))
+                {
+                    aiGameTesterPanelDrawn = true;
+                    ImGui::TextWrapped(tr("Run deterministic project test scenarios. Scripts are not executed. Saving evidence writes only to .astro/AIReports when requested."));
+                    ImGui::Separator();
+                    ImGui::TextUnformatted(tr("Test evidence"));
+                    const bool hasLatestEvidence = !std::holds_alternative<std::monostate>(aiLatestEvidenceReport)
+                        && aiLatestEvidenceProjectRoot == activeProjectRoot && !activeProjectRoot.empty();
+                    ImGui::BeginDisabled(!hasLatestEvidence || aiGameTesterJob.running
+                        || aiGameTesterScreenshotPending);
+                    const bool saveEvidenceClicked = ImGui::Button(tr("Save latest report to project"));
+                    ImGui::EndDisabled();
+                    ImGui::SameLine();
+                    ImGui::BeginDisabled(!hasLatestEvidence || aiGameTesterJob.running
+                        || aiGameTesterScreenshotPending);
+                    const bool captureScreenshotClicked = ImGui::Button(tr("Capture editor screenshot"));
+                    ImGui::EndDisabled();
+                    if (captureScreenshotClicked) requestAiGameTesterScreenshot();
+                    ImGui::SameLine();
+                    ImGui::BeginDisabled(!hasLatestEvidence || aiGameTesterJob.running
+                        || aiGameTesterScreenshotPending);
+                    const bool captureGameViewClicked = ImGui::Button(tr("Capture Game View screenshot"));
+                    ImGui::EndDisabled();
+                    if (captureGameViewClicked) requestAiGameViewScreenshot();
+                    if (aiGameTesterScreenshotKind == astro::ai::GameTestScreenshotKind::GameView
+                        && !aiGameTesterScreenshotTga.empty())
+                    {
+                        ImGui::InputText(tr("Visual baseline ID"), aiVisualBaselineId.data(),
+                            aiVisualBaselineId.size());
+                        int channelTolerance = aiVisualBaselineTolerance.perChannel;
+                        ImGui::SetNextItemWidth(220.0f);
+                        if (ImGui::SliderInt(tr("Per-channel tolerance"), &channelTolerance, 0, 64))
+                            aiVisualBaselineTolerance.perChannel = static_cast<std::uint8_t>(channelTolerance);
+                        float allowedDifferentPercent = static_cast<float>(
+                            aiVisualBaselineTolerance.maxDifferentPixelFraction * 100.0);
+                        ImGui::SetNextItemWidth(220.0f);
+                        if (ImGui::SliderFloat(tr("Allowed different pixels (%)"), &allowedDifferentPercent,
+                            0.0f, 5.0f, "%.2f%%"))
+                            aiVisualBaselineTolerance.maxDifferentPixelFraction = allowedDifferentPercent / 100.0;
+                        if (ImGui::TreeNode(tr("Dynamic regions to ignore")))
+                        {
+                            ImGui::TextWrapped(tr("Excluded rectangles use Game View pixel coordinates from the top left. They are not compared."));
+                            for (std::size_t maskIndex = 0; maskIndex < aiVisualBaselineMaskCount; ++maskIndex)
+                            {
+                                auto& mask = aiVisualBaselineMasks[maskIndex];
+                                int x = mask.x, y = mask.y, rectWidth = mask.width, rectHeight = mask.height;
+                                ImGui::PushID(static_cast<int>(maskIndex));
+                                ImGui::SetNextItemWidth(90.0f);
+                                if (ImGui::InputInt(tr("X coordinate"), &x, 1, 16))
+                                    mask.x = static_cast<std::uint16_t>(std::clamp(x, 0, 65535));
+                                ImGui::SameLine();
+                                ImGui::SetNextItemWidth(90.0f);
+                                if (ImGui::InputInt(tr("Y coordinate"), &y, 1, 16))
+                                    mask.y = static_cast<std::uint16_t>(std::clamp(y, 0, 65535));
+                                ImGui::SameLine();
+                                ImGui::SetNextItemWidth(90.0f);
+                                if (ImGui::InputInt(tr("Width"), &rectWidth, 1, 16))
+                                    mask.width = static_cast<std::uint16_t>(std::clamp(rectWidth, 0, 65535));
+                                ImGui::SameLine();
+                                ImGui::SetNextItemWidth(90.0f);
+                                if (ImGui::InputInt(tr("Height"), &rectHeight, 1, 16))
+                                    mask.height = static_cast<std::uint16_t>(std::clamp(rectHeight, 0, 65535));
+                                ImGui::PopID();
+                            }
+                            ImGui::BeginDisabled(aiVisualBaselineMaskCount >= aiVisualBaselineMasks.size());
+                            if (ImGui::Button(tr("Add ignored rectangle")))
+                            {
+                                aiVisualBaselineMasks[aiVisualBaselineMaskCount++] = {0, 0, 1, 1};
+                                aiLatestVisualBaselineComparison.reset();
+                            }
+                            ImGui::EndDisabled();
+                            if (aiVisualBaselineMaskCount > 0)
+                            {
+                                ImGui::SameLine();
+                                if (ImGui::Button(tr("Remove last rectangle")))
+                                {
+                                    --aiVisualBaselineMaskCount;
+                                    aiLatestVisualBaselineComparison.reset();
+                                }
+                            }
+                            ImGui::TreePop();
+                        }
+                        ImGui::BeginDisabled(aiVisualBaselineId[0] == '\0' || aiGameTesterJob.running);
+                        const bool compareVisualBaselineClicked =
+                            ImGui::Button(tr("Compare Game View to baseline"));
+                        ImGui::EndDisabled();
+                        if (compareVisualBaselineClicked)
+                        {
+                            aiLatestVisualBaselineComparison.reset();
+                            const auto comparison = compareLatestGameViewToBaseline(aiVisualBaselineId.data());
+                            if (!comparison)
+                                aiGameTesterScreenshotMessage = comparison.error().message;
+                        }
+                    }
+                    if (aiGameTesterEvidenceSmoke && hasLatestEvidence
+                        && !aiGameTesterScreenshotActionTriggered && !aiGameTesterScreenshotPending
+                        && aiGameTesterScreenshotTga.empty())
+                    {
+                        if (aiGameTesterGameViewEvidenceSmoke) requestAiGameViewScreenshot();
+                        else requestAiGameTesterScreenshot();
+                    }
+                    const bool autoSaveCaseVisualEvidence = aiGameTesterAnyCaseVisualSmoke
+                        && aiGameTesterAutoPuzzleCaseVisualSmokePassed
+                        && !aiGameTesterCaseVisualEvidenceSaveRequested;
+                    if (saveEvidenceClicked || (aiGameTesterEvidenceSmoke && hasLatestEvidence
+                            && !aiGameTesterEvidenceActionTriggered && !aiGameTesterScreenshotPending
+                            && !aiGameTesterScreenshotTga.empty()) || autoSaveCaseVisualEvidence)
+                    {
+                        if (autoSaveCaseVisualEvidence) aiGameTesterCaseVisualEvidenceSaveRequested = true;
+                        saveLatestAiGameTestEvidence();
+                        if (aiGameTesterEvidenceSmoke) aiGameTesterEvidenceActionTriggered = true;
+                        if (autoSaveCaseVisualEvidence && !aiLatestEvidencePath.empty())
+                        {
+                            std::ifstream savedInput(aiLatestEvidencePath, std::ios::binary);
+                            const std::string savedText{std::istreambuf_iterator<char>{savedInput},
+                                std::istreambuf_iterator<char>{}};
+                            aiGameTesterAutoPuzzleCaseEvidenceSaved = savedInput.is_open() && !savedInput.bad()
+                                && savedText.starts_with("ASTRO_AI_GAME_TEST_REPORT 2\n")
+                                && savedText.find("case_visual " + caseVisualSmokeScenarioId + " false ")
+                                    != std::string::npos
+                                && savedText.find("case_visual_diagnostic Puzzle baseline "
+                                    + caseVisualSmokeScenarioId + " failed:")
+                                    != std::string::npos;
+                            std::cout << "[editor] puzzleCaseVisualEvidence="
+                                << (aiGameTesterAutoPuzzleCaseEvidenceSaved ? "saved" : "invalid") << '\n';
+                        }
+                    }
+                    if (!aiGameTesterScreenshotMessage.empty())
+                        ImGui::TextWrapped(tr("%s"), aiGameTesterScreenshotMessage.c_str());
+                    if (aiGameTesterScreenshotActionTriggered && !aiGameTesterScreenshotPending
+                        && aiGameTesterScreenshotTga.empty() && aiGameTesterEvidenceSmoke)
+                        aiGameTesterEvidenceActionTriggered = true;
+                    if (!aiLatestEvidenceMessage.empty())
+                        ImGui::TextWrapped(tr("%s"), aiLatestEvidenceMessage.c_str());
+                    if (!aiLatestEvidencePath.empty())
+                    {
+                        const auto utf8Path = aiLatestEvidencePath.u8string();
+                        const std::string displayPath{reinterpret_cast<const char*>(utf8Path.data()), utf8Path.size()};
+                        ImGui::TextWrapped(tr("Report file: %s"), displayPath.c_str());
+                    }
+                    if (aiGameTesterJob.running)
+                    {
+                        const char* runningKind = aiGameTesterJob.kind == "puzzle" ? tr("Puzzle scenario")
+                            : aiGameTesterJob.kind == "campaign" ? tr("Puzzle campaign")
+                            : aiGameTesterJob.kind == "physics" ? tr("Physics2D scenario")
+                            : aiGameTesterJob.kind == "save" ? tr("Save/Load test") : tr("game test");
+                        ImGui::TextWrapped(tr("Test running: %s"), runningKind);
+                        const bool cancelClicked = ImGui::Button(tr("Cancel active test"));
+                        const auto cancelMin = ImGui::GetItemRectMin();
+                        const auto cancelMax = ImGui::GetItemRectMax();
+                        const auto* cancelViewport = ImGui::GetMainViewport();
+                        if (!cancelViewport)
+                            throw std::runtime_error("AI Game Tester cancellation smoke could not resolve the main viewport");
+                        const bool cancelDesktopCoordinates =
+                            (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) != 0;
+                        aiGameTesterCancelButtonCenter = {
+                            (cancelMin.x + cancelMax.x) * 0.5f
+                                - (cancelDesktopCoordinates ? cancelViewport->Pos.x : 0.0f),
+                            (cancelMin.y + cancelMax.y) * 0.5f
+                                - (cancelDesktopCoordinates ? cancelViewport->Pos.y : 0.0f)};
+                        if (cancelClicked)
+                        {
+                            aiGameTesterJob.cancellation.request_stop();
+                            aiGameTesterCancelButtonClicked = true;
+                        }
+                        if (aiGameTesterCancellationSmoke && aiGameTesterJob.running)
+                        {
+                            if (aiGameTesterCancelSmokePhase == 0)
+                            {
+                                pendingSmokeMouseEvents.push_back({SDL_EVENT_MOUSE_MOTION, SDL_BUTTON_LEFT,
+                                    aiGameTesterCancelButtonCenter.x, aiGameTesterCancelButtonCenter.y});
+                                aiGameTesterCancelSmokePhase = 1;
+                            }
+                            else if (aiGameTesterCancelSmokePhase == 1)
+                            {
+                                pendingSmokeMouseEvents.push_back({SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT,
+                                    aiGameTesterCancelButtonCenter.x, aiGameTesterCancelButtonCenter.y});
+                                aiGameTesterCancelSmokePhase = 2;
+                            }
+                            else if (aiGameTesterCancelSmokePhase == 2)
+                            {
+                                if (ImGui::IsItemActive())
+                                {
+                                    pendingSmokeMouseEvents.push_back({SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT,
+                                        aiGameTesterCancelButtonCenter.x, aiGameTesterCancelButtonCenter.y});
+                                    aiGameTesterCancelSmokePhase = 3;
+                                }
+                                else if (++aiGameTesterCancelSmokeAttempts <= 10)
+                                {
+                                    pendingSmokeMouseEvents.push_back({SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT,
+                                        aiGameTesterCancelButtonCenter.x, aiGameTesterCancelButtonCenter.y});
+                                }
+                            }
+                        }
+                    }
+                    else if (!aiGameTesterJob.message.empty())
+                        ImGui::TextWrapped(tr("Latest test: %s"), aiGameTesterJob.message.c_str());
+                    ImGui::InputText(tr("Scenario ID (ASCII letters, digits, - and _)"),
+                        aiPuzzleTestScenarioId.data(), aiPuzzleTestScenarioId.size());
+                    const bool canRun = !activeProjectRoot.empty() && aiPuzzleTestScenarioId[0] != '\0';
+                    ImGui::BeginDisabled(!canRun || aiGameTesterJob.running);
+                    if (ImGui::Button(tr("Run Puzzle Scenario")))
+                    {
+                        aiPuzzleTestReport.reset();
+                        aiPuzzleTestMessage.clear();
+                        const auto root = activeProjectRoot;
+                        const std::string id = aiPuzzleTestScenarioId.data();
+                        if (!startAiGameTestJob(aiGameTesterJob, "puzzle", root,
+                            [root, id](const std::stop_token token) {
+                                return astro::ai::runPuzzleTestScenarioFromProject(root, id, token);
+                            })) aiPuzzleTestMessage = aiGameTesterJob.message;
+                    }
+                    ImGui::EndDisabled();
+                    if (activeProjectRoot.empty())
+                        ImGui::TextDisabled(tr("Open a project to run its Tests/AI scenario."));
+                    if (!aiPuzzleTestMessage.empty())
+                        ImGui::TextWrapped(tr("%s"), aiPuzzleTestMessage.c_str());
+                    if (aiPuzzleTestReport && aiPuzzleTestReportProjectRoot == activeProjectRoot)
+                    {
+                        const auto& report = *aiPuzzleTestReport;
+                        ImGui::Text(tr("Scenario: %s"), report.scenarioId.c_str());
+                        ImGui::Text(tr("Actions: %llu / %llu | score: %llu | replay: %s"),
+                            static_cast<unsigned long long>(report.actionsCompleted),
+                            static_cast<unsigned long long>(report.steps.size()),
+                            static_cast<unsigned long long>(report.finalScore),
+                            report.deterministicReplayMatches ? tr("matched") : tr("different"));
+                        ImGui::Separator();
+                        ImGui::TextUnformatted(tr("Test log"));
+                        for (const auto& entry : report.log) ImGui::TextWrapped(tr("%s"), entry.c_str());
+                    }
+#if defined(ASTRO_EDITOR_HAS_AI_RUNTIME_TESTER)
+                    ImGui::Separator();
+                    ImGui::TextUnformatted(tr("Project regression suite"));
+                    ImGui::InputText(tr("Regression suite ID"), aiGameTestSuiteId.data(),
+                        aiGameTestSuiteId.size());
+                    ImGui::Checkbox(tr("Compare Game View automatically after suite"),
+                        &aiGameTesterAutoVisualSuite);
+                    ImGui::InputText(tr("Suite visual baseline ID"),
+                        aiGameTesterAutoVisualSuiteBaselineId.data(),
+                        aiGameTesterAutoVisualSuiteBaselineId.size());
+                    ImGui::TextWrapped(tr("Compares one current Game View frame after the suite; it is not a per-case gameplay capture."));
+                    const bool canRunSuite = !activeProjectRoot.empty() && aiGameTestSuiteId[0] != '\0';
+                    ImGui::BeginDisabled(!canRunSuite || aiGameTesterJob.running);
+                    const bool runSuiteClicked = ImGui::Button(tr("Run regression suite"))
+                        || (aiGameTesterSmoke && !aiGameTesterCancellationSmoke && !aiGameTesterEvidenceSmoke
+                            && !aiGameTestSuiteSmokeButtonClicked && aiPuzzleTestReport.has_value()
+                            && !aiGameTesterJob.running && aiGameTestSuiteSmokeClickPhase >= 2);
+                    const auto suiteButtonMin = ImGui::GetItemRectMin();
+                    const auto suiteButtonMax = ImGui::GetItemRectMax();
+                    const auto* suiteViewport = ImGui::GetMainViewport();
+                    if (!suiteViewport)
+                        throw std::runtime_error("Game test suite smoke could not resolve the main viewport");
+                    const bool suiteDesktopCoordinates =
+                        (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) != 0;
+                    aiGameTestSuiteSmokeButtonCenter = {
+                        (suiteButtonMin.x + suiteButtonMax.x) * 0.5f
+                            - (suiteDesktopCoordinates ? suiteViewport->Pos.x : 0.0f),
+                        (suiteButtonMin.y + suiteButtonMax.y) * 0.5f
+                            - (suiteDesktopCoordinates ? suiteViewport->Pos.y : 0.0f)};
+                    if (aiGameTesterSmoke && !aiGameTesterCancellationSmoke && !aiGameTesterEvidenceSmoke
+                        && !aiGameTestSuiteSmokeButtonClicked && aiPuzzleTestReport.has_value()
+                        && !aiGameTesterJob.running)
+                    {
+                        if (aiGameTestSuiteSmokeClickPhase == 0)
+                        {
+                            pendingSmokeMouseEvents.push_back({SDL_EVENT_MOUSE_MOTION, SDL_BUTTON_LEFT,
+                                aiGameTestSuiteSmokeButtonCenter.x, aiGameTestSuiteSmokeButtonCenter.y});
+                            aiGameTestSuiteSmokeClickPhase = 1;
+                        }
+                        else if (aiGameTestSuiteSmokeClickPhase == 1)
+                        {
+                            pendingSmokeMouseEvents.push_back({SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT,
+                                aiGameTestSuiteSmokeButtonCenter.x, aiGameTestSuiteSmokeButtonCenter.y});
+                            aiGameTestSuiteSmokeClickPhase = 2;
+                        }
+                        else if (aiGameTestSuiteSmokeClickPhase == 2)
+                        {
+                            if (ImGui::IsItemActive())
+                            {
+                                pendingSmokeMouseEvents.push_back({SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT,
+                                    aiGameTestSuiteSmokeButtonCenter.x, aiGameTestSuiteSmokeButtonCenter.y});
+                                aiGameTestSuiteSmokeClickPhase = 3;
+                            }
+                            else if (++aiGameTestSuiteSmokeClickAttempts <= 10)
+                            {
+                                pendingSmokeMouseEvents.push_back({SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT,
+                                    aiGameTestSuiteSmokeButtonCenter.x, aiGameTestSuiteSmokeButtonCenter.y});
+                            }
+                        }
+                    }
+                    if (runSuiteClicked)
+                    {
+                        aiGameTestSuiteSmokeButtonClicked = true;
+                        aiGameTesterAutoVisualSuiteSmokePassed = false;
+                        aiGameTesterAutoPuzzleCaseVisualSmokePassed = false;
+                        aiGameTesterAutoPuzzleCaseBaselinePreserved = false;
+                        aiGameTesterCaseVisualEvidenceSaveRequested = false;
+                        aiGameTesterAutoPuzzleCaseEvidenceSaved = false;
+                        aiGameTesterCaseVisualSmokePhase = 0;
+                        aiGameTesterCaseVisualSmokeBaseline.clear();
+                        aiGameTestSuiteReport.reset();
+                        aiGameSuitePuzzlePreview.reset();
+                        aiGameSuitePuzzlePreviewCase.reset();
+                        aiGameSuiteVisualCompareCase.reset();
+                        aiGameTestSuiteMessage.clear();
+                        const auto root = activeProjectRoot;
+                        const std::string id = aiGameTestSuiteId.data();
+                        const auto sceneSnapshot = aiGameSuiteSceneOverride.value_or(scene);
+#if defined(ASTRO_EDITOR_CSHARP_SANDBOX_WORKER) && defined(ASTRO_EDITOR_METADATA_VALIDATOR_DLL) && defined(ASTRO_EDITOR_DOTNET_ROOT)
+                        const auto registrySnapshot = assetRegistry;
+                        const auto dotnetRoot = pathFromUtf8(ASTRO_EDITOR_DOTNET_ROOT);
+                        const auto validatorAssembly = pathFromUtf8(ASTRO_EDITOR_METADATA_VALIDATOR_DLL);
+                        const auto sandboxWorker = pathFromUtf8(ASTRO_EDITOR_CSHARP_SANDBOX_WORKER);
+                        astro::ai::CSharpGameTestExecutor csharpExecutor =
+                            [registrySnapshot, dotnetRoot, validatorAssembly, sandboxWorker](
+                                const astro::ai::CSharpGameTestScenario& scenario,
+                                const astro::scene::Scene& sceneForTest, const std::stop_token token) {
+                                if (!registrySnapshot)
+                                    return astro::core::Result<astro::ai::CSharpGameTestExecution>::failure(
+                                        {astro::core::ErrorCode::InvalidState,
+                                            "Open a project with a registered C# build before running C# tests"});
+                                return astro::editor::runCSharpGameTestInSandbox(dotnetRoot, validatorAssembly,
+                                    sandboxWorker, *registrySnapshot, sceneForTest, scenario, token);
+                            };
+                        if (!startAiGameTestJob(aiGameTesterJob, "suite", root,
+                            [root, id, sceneSnapshot, csharpExecutor](const std::stop_token token) {
+                                return astro::ai::runGameTestSuiteFromProject(root, id, sceneSnapshot,
+                                    token, csharpExecutor);
+                            })) aiGameTestSuiteMessage = aiGameTesterJob.message;
+#else
+                        if (!startAiGameTestJob(aiGameTesterJob, "suite", root,
+                            [root, id, sceneSnapshot](const std::stop_token token) {
+                                return astro::ai::runGameTestSuiteFromProject(root, id, sceneSnapshot, token);
+                            })) aiGameTestSuiteMessage = aiGameTesterJob.message;
+#endif
+                    }
+                    ImGui::EndDisabled();
+                    if (!aiGameTestSuiteMessage.empty())
+                        ImGui::TextWrapped(tr("%s"), aiGameTestSuiteMessage.c_str());
+                    if (aiGameTesterAutoVisualSuiteCaptureQueued && !aiGameTesterJob.running)
+                    {
+                        aiGameTesterAutoVisualSuiteCaptureQueued = false;
+                        aiGameTesterAutoVisualSuiteComparePending = true;
+                        aiGameTesterScreenshotTga.clear();
+                        aiGameTesterScreenshotActionTriggered = false;
+                        aiLatestVisualBaselineComparison.reset();
+                        requestAiGameViewScreenshot();
+                        if (!aiGameViewReadbackPending)
+                            failAutomaticSuiteVisualCheck(aiGameTesterScreenshotMessage.empty()
+                                ? "Game View capture could not be started" : aiGameTesterScreenshotMessage);
+                    }
+                    if (aiGameTestSuiteReport && aiGameTestSuiteReportProjectRoot == activeProjectRoot)
+                    {
+                        const auto& report = *aiGameTestSuiteReport;
+                        bool caseVisualSmokeReady = puzzleSmokeReady && puzzleSmokeLifecyclePassed
+                            && puzzleAppliedMoves >= 2 && puzzleCampaignSmokePassed
+                            && puzzleCampaignBoardFrames > 0 && puzzleSaveSettingsReady
+                            && puzzleLevelCatalogSmokePassed && puzzleLevelSmokePassed
+                            && puzzleLevelSaveSmokePassed;
+#if defined(ASTRO_EDITOR_HAS_PUZZLE_SAVE)
+                        caseVisualSmokeReady = caseVisualSmokeReady && puzzleCampaignSaveSmokePassed
+                            && puzzleCampaignTransferPreviewSmokePassed && puzzleCampaignTransferPreviewDrawn
+                            && puzzleCampaignTransferConfirmationDrawn && puzzleCampaignTransferCopySmokePassed
+                            && puzzleCampaignTransferRecoveryDrawn && puzzleCampaignTransferRecoverySmokePassed
+                            && puzzleCampaignTransferPartialPolicySmokePassed
+                            && puzzleCampaignTransferInvalidJournalSmokePassed
+                            && puzzleCampaignTransferArchivePromptDrawn && puzzleCampaignTransferArchiveSmokePassed
+                            && puzzleCampaignArchiveConflictSmokePassed
+                            && puzzleCampaignArchiveConflictCopyPromptDrawn
+                            && puzzleCampaignArchiveConflictCopySmokePassed;
+#endif
+                        caseVisualSmokeReady = caseVisualSmokeReady && aiGameTesterAutoVisualSuiteSmokePassed
+                            && !aiGameTesterAutoVisualSuiteComparePending && !aiGameViewReadbackPending
+                            && !aiGameTesterScreenshotPending;
+                        ImGui::Text(tr("Regression result: %s | passed: %llu | failed: %llu"),
+                            tr(report.passed ? "passed" : "failed"),
+                            static_cast<unsigned long long>(report.passedCases),
+                            static_cast<unsigned long long>(report.failedCases));
+                        std::optional<std::size_t> previewRequested;
+                        std::optional<std::size_t> compareRequested;
+                        for (std::size_t caseIndex = 0; caseIndex < report.cases.size(); ++caseIndex)
+                        {
+                            const auto& testCase = report.cases[caseIndex];
+                            ImGui::Text(tr("%s: %s | replay: %s"), testCase.scenarioId.c_str(),
+                                tr(testCase.passed ? "passed" : "failed"),
+                                !testCase.deterministicReplayChecked ? tr("not checked")
+                                    : testCase.deterministicReplayMatches ? tr("matched") : tr("different"));
+                            if (testCase.visualCompared)
+                                ImGui::Text(tr("Visual: %s | pixels %llu/%llu | max delta %u"),
+                                    tr(testCase.visualPassed ? "passed" : "failed"),
+                                    static_cast<unsigned long long>(testCase.visualDifferentPixels),
+                                    static_cast<unsigned long long>(testCase.visualComparedPixels),
+                                    static_cast<unsigned>(testCase.visualMaxChannelDifference));
+                            else if (testCase.puzzleVisualState || !testCase.physicsVisualBodies.empty()
+                                || !testCase.inputVisualFrames.empty() || testCase.csharpVisualState)
+                            {
+                                ImGui::PushID(static_cast<int>(caseIndex));
+                                const bool autoPreviewClick = aiGameTesterAnyCaseVisualSmoke
+                                    && caseVisualSmokeReady && aiGameTesterCaseVisualSmokePhase == 0
+                                    && testCase.scenarioId == caseVisualSmokeScenarioId;
+                                const char* previewLabel = testCase.csharpVisualState
+                                    ? "Preview C# Transform result"
+                                    : testCase.physicsVisualBodies.empty()
+                                        ? testCase.inputVisualFrames.empty()
+                                            ? "Preview Puzzle result" : "Preview Runtime Input result"
+                                        : "Preview Physics2D result";
+                                if (ImGui::SmallButton(tr(previewLabel)) || autoPreviewClick)
+                                    previewRequested = caseIndex;
+                                ImGui::SameLine();
+                                const bool canCompare = aiGameSuitePuzzlePreviewCase == caseIndex
+                                    && !aiGameTesterScreenshotPending && !aiGameSuiteVisualCompareCase;
+                                ImGui::BeginDisabled(!canCompare);
+                                const bool autoCompareClick = aiGameTesterAnyCaseVisualSmoke
+                                    && caseVisualSmokeReady && aiGameTesterCaseVisualSmokePhase == 1
+                                    && aiGameSuitePuzzlePreviewCase == caseIndex
+                                    && !aiGameTesterScreenshotPending && !aiGameViewReadbackPending;
+                                const char* compareLabel = testCase.csharpVisualState
+                                    ? "Compare transform pixels"
+                                    : !testCase.physicsVisualBodies.empty()
+                                        ? "Compare Physics2D pixels"
+                                        : testCase.inputVisualFrames.empty()
+                                            ? "Compare board pixels" : "Compare input pixels";
+                                if (aiGameTesterAnyCaseVisualSmoke
+                                    && aiGameTesterCaseVisualKind == astro::ai::GameTestSuiteCaseKind::Physics
+                                    && std::string_view{compareLabel} == "Compare Physics2D pixels")
+                                    aiGameTesterPhysicsCompareLabelShown = true;
+                                if (ImGui::SmallButton(tr(compareLabel)) || autoCompareClick)
+                                    compareRequested = caseIndex;
+                                ImGui::EndDisabled();
+                                ImGui::PopID();
+                            }
+                            if (!testCase.visualDiagnostic.empty())
+                                ImGui::TextWrapped(tr("Visual diagnostic: %s"), testCase.visualDiagnostic.c_str());
+                            if (!testCase.diagnostic.empty())
+                                ImGui::TextWrapped(tr("%s"), testCase.diagnostic.c_str());
+                        }
+                        if (previewRequested)
+                        {
+                            const auto& testCase = report.cases[*previewRequested];
+                            if (!testCase.physicsVisualBodies.empty())
+                            {
+                                aiGameSuitePuzzlePreview.reset();
+                                aiGameSuitePuzzlePreviewCase = *previewRequested;
+                                aiGameSuitePuzzleBoardRectValid = false;
+                                if (aiGameTesterAnyCaseVisualSmoke) aiGameTesterCaseVisualSmokePhase = 1;
+                            }
+                            else if (!testCase.inputVisualFrames.empty())
+                            {
+                                aiGameSuitePuzzlePreview.reset();
+                                aiGameSuitePuzzlePreviewCase = *previewRequested;
+                                aiGameSuitePuzzleBoardRectValid = false;
+                                if (aiGameTesterAnyCaseVisualSmoke) aiGameTesterCaseVisualSmokePhase = 1;
+                            }
+                            else if (testCase.csharpVisualState)
+                            {
+                                aiGameSuitePuzzlePreview.reset();
+                                aiGameSuitePuzzlePreviewCase = *previewRequested;
+                                aiGameSuitePuzzleBoardRectValid = false;
+                                if (aiGameTesterAnyCaseVisualSmoke) aiGameTesterCaseVisualSmokePhase = 1;
+                            }
+                            else
+                            {
+                            const auto restored = testCase.puzzleVisualState
+                                ? astro::runtime::PuzzleGame::restore(*testCase.puzzleVisualState)
+                                : astro::core::Result<astro::runtime::PuzzleGame>::failure({
+                                    astro::core::ErrorCode::NotFound, "Puzzle test case has no visual snapshot"});
+                            if (restored)
+                            {
+                                aiGameSuitePuzzlePreview = restored.value();
+                                aiGameSuitePuzzlePreviewCase = *previewRequested;
+                                aiGameSuitePuzzleBoardRectValid = false;
+                                if (aiGameTesterAnyCaseVisualSmoke) aiGameTesterCaseVisualSmokePhase = 1;
+                            }
+                            else aiGameTestSuiteMessage = restored.error().message;
+                            }
+                        }
+                        if (compareRequested)
+                        {
+                            aiGameSuitePuzzlePreviewCase = *compareRequested;
+                            aiGameSuiteVisualCompareCase = *compareRequested;
+                            aiGameSuiteVisualCaptureStarted = false;
+                            aiGameSuitePuzzleBoardRectValid = false;
+                            if (aiGameTesterAnyCaseVisualSmoke) aiGameTesterCaseVisualSmokePhase = 2;
+                        }
+                    }
+                    ImGui::Separator();
+                    ImGui::TextUnformatted(tr("Runtime Input Map Test"));
+                    ImGui::TextWrapped(tr("Checks physical controls and action edges only; it does not execute game scripts."));
+                    ImGui::InputText(tr("Runtime input scenario ID"), aiRuntimeInputScenarioId.data(),
+                        aiRuntimeInputScenarioId.size());
+                    const bool canRunRuntimeInput = !activeProjectRoot.empty()
+                        && aiRuntimeInputScenarioId[0] != '\0';
+                    ImGui::BeginDisabled(!canRunRuntimeInput || aiGameTesterJob.running);
+                    const bool runRuntimeInputClicked = ImGui::Button(tr("Run Runtime Input Map Test"))
+                        || (aiGameTesterSmoke && !aiGameTesterCancellationSmoke && !aiGameTesterEvidenceSmoke
+                            && !aiRuntimeInputSmokeButtonClicked && !aiGameTesterJob.running
+                            && aiRuntimeInputSmokeClickPhase >= 2);
+                    const auto runtimeInputButtonMin = ImGui::GetItemRectMin();
+                    const auto runtimeInputButtonMax = ImGui::GetItemRectMax();
+                    const auto* runtimeInputViewport = ImGui::GetMainViewport();
+                    if (!runtimeInputViewport)
+                        throw std::runtime_error("Runtime input smoke could not resolve the main viewport");
+                    const bool runtimeInputDesktopCoordinates =
+                        (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) != 0;
+                    aiRuntimeInputSmokeButtonCenter = {
+                        (runtimeInputButtonMin.x + runtimeInputButtonMax.x) * 0.5f
+                            - (runtimeInputDesktopCoordinates ? runtimeInputViewport->Pos.x : 0.0f),
+                        (runtimeInputButtonMin.y + runtimeInputButtonMax.y) * 0.5f
+                            - (runtimeInputDesktopCoordinates ? runtimeInputViewport->Pos.y : 0.0f)};
+                    if (runRuntimeInputClicked)
+                    {
+                        aiRuntimeInputTestReport.reset();
+                        aiRuntimeInputTestMessage.clear();
+                        aiRuntimeInputSmokeButtonClicked = true;
+                        const auto root = activeProjectRoot;
+                        const std::string id = aiRuntimeInputScenarioId.data();
+                        auto sceneSnapshot = scene;
+                        if (!startAiGameTestJob(aiGameTesterJob, "runtime_input", root,
+                            [root, id, sceneSnapshot = std::move(sceneSnapshot)](const std::stop_token token) mutable {
+                                return astro::ai::runRuntimeInputTestFromProject(root, id, sceneSnapshot, token);
+                            })) aiRuntimeInputTestMessage = aiGameTesterJob.message;
+                    }
+                    if (aiGameTesterSmoke && !aiGameTesterCancellationSmoke && !aiGameTesterEvidenceSmoke
+                        && !aiRuntimeInputSmokeButtonClicked && !aiGameTesterJob.running)
+                    {
+                        if (aiRuntimeInputSmokeClickPhase == 0)
+                        {
+                            pendingSmokeMouseEvents.push_back({SDL_EVENT_MOUSE_MOTION, SDL_BUTTON_LEFT,
+                                aiRuntimeInputSmokeButtonCenter.x, aiRuntimeInputSmokeButtonCenter.y});
+                            aiRuntimeInputSmokeClickPhase = 1;
+                        }
+                        else if (aiRuntimeInputSmokeClickPhase == 1)
+                        {
+                            pendingSmokeMouseEvents.push_back({SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT,
+                                aiRuntimeInputSmokeButtonCenter.x, aiRuntimeInputSmokeButtonCenter.y});
+                            aiRuntimeInputSmokeClickPhase = 2;
+                        }
+                        else if (aiRuntimeInputSmokeClickPhase == 2)
+                        {
+                            if (ImGui::IsItemActive())
+                            {
+                                pendingSmokeMouseEvents.push_back({SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT,
+                                    aiRuntimeInputSmokeButtonCenter.x, aiRuntimeInputSmokeButtonCenter.y});
+                                aiRuntimeInputSmokeClickPhase = 3;
+                            }
+                            else if (++aiRuntimeInputSmokeClickAttempts <= 10)
+                            {
+                                pendingSmokeMouseEvents.push_back({SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT,
+                                    aiRuntimeInputSmokeButtonCenter.x, aiRuntimeInputSmokeButtonCenter.y});
+                            }
+                        }
+                    }
+                    ImGui::EndDisabled();
+                    if (!aiRuntimeInputTestMessage.empty())
+                        ImGui::TextWrapped(tr("%s"), aiRuntimeInputTestMessage.c_str());
+                    if (aiRuntimeInputTestReport
+                        && aiRuntimeInputTestReportProjectRoot == activeProjectRoot)
+                    {
+                        const auto& report = *aiRuntimeInputTestReport;
+                        ImGui::Text(tr("Runtime input: %s | frames: %llu | steps: %llu"),
+                            tr(report.passed ? "passed" : "failed"),
+                            static_cast<unsigned long long>(report.frames.size()),
+                            static_cast<unsigned long long>(report.fixedStepCount));
+                        for (const auto& entry : report.log) ImGui::TextWrapped(tr("%s"), entry.c_str());
+                    }
+#endif
+                    ImGui::Separator();
+                    ImGui::TextUnformatted(tr("Puzzle Campaign Test"));
+                    ImGui::InputText(tr("Campaign scenario ID (ASCII letters, digits, - and _)"),
+                        aiPuzzleCampaignTestScenarioId.data(), aiPuzzleCampaignTestScenarioId.size());
+                    const bool canRunCampaignTest = !activeProjectRoot.empty()
+                        && aiPuzzleCampaignTestScenarioId[0] != '\0';
+                    ImGui::BeginDisabled(!canRunCampaignTest || aiGameTesterJob.running);
+                    if (ImGui::Button(tr("Run Puzzle Campaign Test")))
+                    {
+                        aiPuzzleCampaignTestReport.reset();
+                        aiPuzzleCampaignTestMessage.clear();
+                        const auto root = activeProjectRoot;
+                        const std::string id = aiPuzzleCampaignTestScenarioId.data();
+                        if (!startAiGameTestJob(aiGameTesterJob, "campaign", root,
+                            [root, id](const std::stop_token token) {
+                                return astro::ai::runPuzzleCampaignTestScenarioFromProject(root, id, token);
+                            })) aiPuzzleCampaignTestMessage = aiGameTesterJob.message;
+                    }
+                    ImGui::EndDisabled();
+                    if (!aiPuzzleCampaignTestMessage.empty())
+                        ImGui::TextWrapped(tr("%s"), aiPuzzleCampaignTestMessage.c_str());
+                    if (aiPuzzleCampaignTestReport && aiPuzzleCampaignTestReportProjectRoot == activeProjectRoot)
+                    {
+                        const auto& report = *aiPuzzleCampaignTestReport;
+                        ImGui::Text(tr("Campaign scenario: %s"), report.scenarioId.c_str());
+                        ImGui::Text(tr("Visited levels: %llu | END: %s | deterministic replay: %s"),
+                            static_cast<unsigned long long>(report.visits.size()),
+                            report.campaignEnded ? tr("yes") : tr("no"),
+                            report.deterministicReplayMatches ? tr("matched") : tr("different"));
+                        for (const auto& entry : report.log) ImGui::TextWrapped(tr("%s"), entry.c_str());
+                    }
+                    ImGui::Separator();
+                    ImGui::TextUnformatted(tr("Physics2D Test"));
+                    ImGui::InputText(tr("Saved Physics scenario ID"), aiPhysicsScenarioId.data(),
+                        aiPhysicsScenarioId.size());
+                    const bool canRunSavedPhysics = !activeProjectRoot.empty() && aiPhysicsScenarioId[0] != '\0';
+                    ImGui::BeginDisabled(!canRunSavedPhysics || aiGameTesterJob.running);
+                    if (ImGui::Button(tr("Run saved Physics2D scenario")))
+                    {
+                        aiPhysicsTestReport.reset();
+                        aiPhysicsTestMessage.clear();
+                        const auto root = activeProjectRoot;
+                        const std::string id = aiPhysicsScenarioId.data();
+                        auto sceneSnapshot = scene;
+                        if (!startAiGameTestJob(aiGameTesterJob, "physics", root,
+                            [root, id, sceneSnapshot = std::move(sceneSnapshot)](const std::stop_token token) {
+                                return astro::ai::runPhysicsGameTestScenarioFromProject(
+                                    root, id, sceneSnapshot, token);
+                            })) aiPhysicsTestMessage = aiGameTesterJob.message;
+                    }
+                    ImGui::EndDisabled();
+                    const auto& physicsEntities = scene.entities();
+                    auto drawPhysicsEntityCombo = [&](const char* label, std::size_t& selectedIndex)
+                    {
+                        if (selectedIndex >= physicsEntities.size()) selectedIndex = 0;
+                        const char* preview = physicsEntities.empty() ? tr("No entities")
+                            : physicsEntities[selectedIndex].name.c_str();
+                        if (ImGui::BeginCombo(tr(label), preview))
+                        {
+                            for (std::size_t index = 0; index < physicsEntities.size(); ++index)
+                            {
+                                const bool selected = selectedIndex == index;
+                                const auto& entity = physicsEntities[index];
+                                const std::string option = entity.name + " (ID " + std::to_string(entity.id) + ")";
+                                if (ImGui::Selectable(option.c_str(), selected)) selectedIndex = index;
+                                if (selected) ImGui::SetItemDefaultFocus();
+                            }
+                            ImGui::EndCombo();
+                        }
+                    };
+                    drawPhysicsEntityCombo("Static collision body", aiPhysicsStaticEntityIndex);
+                    drawPhysicsEntityCombo("Dynamic collision body", aiPhysicsDynamicEntityIndex);
+                    if (physicsEntities.empty()) ImGui::TextDisabled(tr("Create entities with Transform in the active scene first."));
+                    else if (aiPhysicsStaticEntityIndex == aiPhysicsDynamicEntityIndex)
+                        ImGui::TextWrapped(tr("Choose two different entities; the test uses an isolated scene copy."));
+                    else
+                    {
+                        ImGui::Text(tr("Static ID: %llu | Dynamic ID: %llu"),
+                            static_cast<unsigned long long>(physicsEntities[aiPhysicsStaticEntityIndex].id),
+                            static_cast<unsigned long long>(physicsEntities[aiPhysicsDynamicEntityIndex].id));
+                        ImGui::InputFloat(tr("Gravity Y"), &aiPhysicsGravityY, 0.1f, 1.0f);
+                        ImGui::InputInt(tr("Physics fixed steps"), &aiPhysicsFixedSteps);
+                        ImGui::InputFloat(tr("Physics fixed delta (seconds)"), &aiPhysicsDeltaSeconds, 0.01f, 0.05f);
+                        ImGui::InputFloat(tr("Static collider half-width"), &aiPhysicsStaticHalfExtentX, 0.1f, 0.5f);
+                        ImGui::InputFloat(tr("Static collider half-height"), &aiPhysicsStaticHalfExtentY, 0.1f, 0.5f);
+                        ImGui::InputFloat(tr("Dynamic collider half-width"), &aiPhysicsDynamicHalfExtentX, 0.1f, 0.5f);
+                        ImGui::InputFloat(tr("Dynamic collider half-height"), &aiPhysicsDynamicHalfExtentY, 0.1f, 0.5f);
+                        ImGui::InputInt(tr("Expected collision event count (0-8)"), &aiPhysicsExpectedEventCount);
+                        aiPhysicsExpectedEventCount = (std::clamp)(aiPhysicsExpectedEventCount, 0,
+                            static_cast<int>(aiPhysicsExpectedEventKinds.size()));
+                        const char* eventKindNames[] = {tr("Enter"), tr("Stay"), tr("Exit")};
+                        for (int index = 0; index < aiPhysicsExpectedEventCount; ++index)
+                        {
+                            ImGui::PushID(index);
+                            ImGui::Text(tr("Expected event %d"), index + 1);
+                            ImGui::InputInt(tr("At fixed step"), &aiPhysicsExpectedEventSteps[static_cast<std::size_t>(index)]);
+                            auto& kind = aiPhysicsExpectedEventKinds[static_cast<std::size_t>(index)];
+                            kind = (std::clamp)(kind, 0, 2);
+                            if (ImGui::BeginCombo(tr("Collision event"), eventKindNames[kind]))
+                            {
+                                for (int option = 0; option < 3; ++option)
+                                {
+                                    const bool selected = kind == option;
+                                    if (ImGui::Selectable(eventKindNames[option], selected)) kind = option;
+                                    if (selected) ImGui::SetItemDefaultFocus();
+                                }
+                                ImGui::EndCombo();
+                            }
+                            ImGui::PopID();
+                        }
+                        ImGui::Checkbox(tr("Check dynamic body's final position"), &aiPhysicsAssertDynamicPosition);
+                        if (aiPhysicsAssertDynamicPosition)
+                        {
+                            ImGui::InputFloat(tr("Expected dynamic X"), &aiPhysicsExpectedX);
+                            ImGui::InputFloat(tr("Expected dynamic Y"), &aiPhysicsExpectedY);
+                            ImGui::InputFloat(tr("Position tolerance"), &aiPhysicsPositionTolerance);
+                        }
+                        const bool canRunPhysics = !activeProjectRoot.empty()
+                            && aiPhysicsStaticEntityIndex < physicsEntities.size()
+                            && aiPhysicsDynamicEntityIndex < physicsEntities.size()
+                            && aiPhysicsStaticEntityIndex != aiPhysicsDynamicEntityIndex;
+                        ImGui::BeginDisabled(!canRunPhysics || aiGameTesterJob.running);
+                        if (ImGui::Button(tr("Run deterministic Physics2D test")))
+                        {
+                            aiPhysicsTestReport.reset();
+                            aiPhysicsTestMessage.clear();
+                            astro::ai::PhysicsGameTestScenario physicsScenario;
+                            physicsScenario.id = "editor-physics-test";
+                            physicsScenario.gravity = {0.0, aiPhysicsGravityY};
+                            physicsScenario.fixedSteps = static_cast<std::uint32_t>((std::clamp)(
+                                aiPhysicsFixedSteps, 1, static_cast<int>(astro::ai::maxPhysicsGameTestSteps)));
+                            physicsScenario.fixedDeltaSeconds = (std::clamp)(
+                                static_cast<double>(aiPhysicsDeltaSeconds), 1.0e-5, 0.25);
+                            const auto staticId = physicsEntities[aiPhysicsStaticEntityIndex].id;
+                            const auto dynamicId = physicsEntities[aiPhysicsDynamicEntityIndex].id;
+                            physicsScenario.bodies = {
+                                {staticId, {astro::runtime::BodyType2D::Static, {}, 0.0},
+                                    {{(std::max)(0.001f, aiPhysicsStaticHalfExtentX),
+                                        (std::max)(0.001f, aiPhysicsStaticHalfExtentY)}, false, true}},
+                                {dynamicId, {astro::runtime::BodyType2D::Dynamic, {}, 1.0},
+                                    {{(std::max)(0.001f, aiPhysicsDynamicHalfExtentX),
+                                        (std::max)(0.001f, aiPhysicsDynamicHalfExtentY)}, false, true}}};
+                            for (int index = 0; index < aiPhysicsExpectedEventCount; ++index)
+                            {
+                                const auto step = static_cast<std::uint32_t>((std::clamp)(
+                                    aiPhysicsExpectedEventSteps[static_cast<std::size_t>(index)], 0,
+                                    static_cast<int>(physicsScenario.fixedSteps - 1)));
+                                const auto kind = static_cast<astro::runtime::CollisionEventKind>(
+                                    (std::clamp)(aiPhysicsExpectedEventKinds[static_cast<std::size_t>(index)], 0, 2));
+                                physicsScenario.expectedEvents.push_back({step, kind,
+                                    (std::min)(staticId, dynamicId), (std::max)(staticId, dynamicId), false});
+                            }
+                            if (aiPhysicsAssertDynamicPosition)
+                                physicsScenario.expectedPositions.push_back({dynamicId, aiPhysicsExpectedX,
+                                    aiPhysicsExpectedY, (std::max)(0.0f, aiPhysicsPositionTolerance)});
+                            auto sceneSnapshot = scene;
+                            const auto root = activeProjectRoot;
+                            if (!startAiGameTestJob(aiGameTesterJob, "physics", root,
+                                [scenario = std::move(physicsScenario),
+                                    sceneSnapshot = std::move(sceneSnapshot)](const std::stop_token token) {
+                                    return astro::ai::runPhysicsGameTest(scenario, sceneSnapshot, token);
+                                })) aiPhysicsTestMessage = aiGameTesterJob.message;
+                        }
+                        ImGui::EndDisabled();
+                    }
+                    if (!aiPhysicsTestMessage.empty()) ImGui::TextWrapped(tr("%s"), aiPhysicsTestMessage.c_str());
+                    if (aiPhysicsTestReport && aiPhysicsTestReportProjectRoot == activeProjectRoot)
+                    {
+                        const auto& report = *aiPhysicsTestReport;
+                        ImGui::Text(tr("Physics scenario: %s | deterministic replay: %s"),
+                            report.scenarioId.c_str(), report.deterministicReplayMatches
+                                ? tr("matched") : tr("different"));
+                        ImGui::Text(tr("Observed collision events: %llu"),
+                            static_cast<unsigned long long>(report.events.size()));
+                        for (const auto& collisionEvent : report.events)
+                            ImGui::Text(tr("Step %llu: %s | entities %llu and %llu"),
+                                static_cast<unsigned long long>(collisionEvent.step),
+                                collisionEvent.kind == astro::runtime::CollisionEventKind::Enter ? tr("Enter")
+                                    : collisionEvent.kind == astro::runtime::CollisionEventKind::Stay ? tr("Stay") : tr("Exit"),
+                                static_cast<unsigned long long>(collisionEvent.first),
+                                static_cast<unsigned long long>(collisionEvent.second));
+                        for (const auto& [entityId, position] : report.finalPositions)
+                            ImGui::Text(tr("Entity %llu final position: %.3f, %.3f"),
+                                static_cast<unsigned long long>(entityId), position.x, position.y);
+                        for (const auto& entry : report.log) ImGui::TextWrapped(tr("%s"), entry.c_str());
+                    }
+#if defined(ASTRO_EDITOR_HAS_AI_SAVE_TESTER)
+                    ImGui::Separator();
+                    ImGui::TextUnformatted(tr("Puzzle Save/Load"));
+                    ImGui::InputText(tr("Source Puzzle level ID"), aiPuzzleSaveLevelId.data(),
+                        aiPuzzleSaveLevelId.size());
+                    const bool canRunSaveTest = !activeProjectRoot.empty() && aiPuzzleSaveLevelId[0] != '\0';
+                    ImGui::BeginDisabled(!canRunSaveTest || aiGameTesterJob.running);
+                    if (ImGui::Button(tr("Run isolated Save/Load test")))
+                    {
+                        aiPuzzleSaveTestReport.reset();
+                        aiPuzzleSaveTestMessage.clear();
+                        const auto root = activeProjectRoot;
+                        const std::string levelId = aiPuzzleSaveLevelId.data();
+                        if (!startAiGameTestJob(aiGameTesterJob, "save", root,
+                            [root, levelId](const std::stop_token token) -> astro::core::Result<astro::ai::PuzzleSaveLoadTestReport> {
+                                auto level = astro::runtime::PuzzleLevelFile::read(root, levelId);
+                                if (!level) return astro::core::Result<astro::ai::PuzzleSaveLoadTestReport>::failure(level.error());
+                                auto source = astro::runtime::PuzzleGame::create(level.value());
+                                if (!source) return astro::core::Result<astro::ai::PuzzleSaveLoadTestReport>::failure(source.error());
+                                return astro::ai::runPuzzleSaveLoadTest(levelId, source.value(), token);
+                            })) aiPuzzleSaveTestMessage = aiGameTesterJob.message;
+                    }
+                    ImGui::EndDisabled();
+                    if (!aiPuzzleSaveTestMessage.empty())
+                        ImGui::TextWrapped(tr("%s"), aiPuzzleSaveTestMessage.c_str());
+                    if (aiPuzzleSaveTestReport && aiPuzzleSaveTestReportProjectRoot == activeProjectRoot)
+                    {
+                        const auto& report = *aiPuzzleSaveTestReport;
+                        ImGui::Text(tr("Save scenario: %s"), report.scenarioId.c_str());
+                        ImGui::Text(tr("Save and restore fingerprint match: %s"),
+                            report.savedStateFingerprint == report.loadedStateFingerprint
+                                ? tr("yes") : tr("no"));
+                        ImGui::Text(tr("Temporary save location: isolated system directory"));
+                        for (const auto& entry : report.log) ImGui::TextWrapped(tr("%s"), entry.c_str());
+                    }
+#endif
+                }
+                ImGui::End();
+            }
+#endif
             if (showAIChangeReview)
             {
                 if (codexReviewSmoke)
@@ -13517,10 +16734,12 @@ public:
                                         ? 18.0f : 90.0f)),
                             ImGuiCond_Always);
                                 ImGui::SetNextWindowSize(ImVec2(480.0f,
-                                    codexTransformReviewSmoke ? 820.0f : codexReparentReviewSmoke ? 900.0f
+                                    codexTransformReviewSmoke ? 1000.0f : codexReparentReviewSmoke ? 900.0f
+                                        : codexNativeOptimizationProposalSmoke ? 880.0f
+                                        : codexCSharpChangeSmoke ? 880.0f
                                         : codexPrimitiveCreationSmoke ? 520.0f
                                 : codexCameraLensSmoke || codexCameraActivationSmoke || codexCameraClearSmoke
-                                    ? 460.0f : 360.0f), ImGuiCond_Always);
+                                    ? 460.0f : 420.0f), ImGuiCond_Always);
                     }
                 }
                 if (ImGui::Begin(tr("AI Change Review"), &showAIChangeReview,
@@ -13528,6 +16747,430 @@ public:
                 {
                     aiChangeReviewPanelDrawn = true;
                     const char* primitiveNames[] = {tr("Cube"), tr("Plane"), tr("Sphere"), tr("Cylinder")};
+                    ImGui::SeparatorText(tr("Multi-step Codex plan"));
+                    ImGui::TextDisabled(tr("Read one plan from the project's AI/Plans folder. Nothing is applied until you confirm."));
+                    if (!activeProjectRoot.empty())
+                    {
+                        const auto activeProjectPathUtf8 = pathUtf8(activeProjectRoot);
+                        ImGui::TextWrapped(tr("Active project: %s"), activeProjectPathUtf8.c_str());
+                        if (codexPlanFileSmoke)
+                            codexPlanFileProjectRootShown = !activeProjectPathUtf8.empty();
+                    }
+                    ImGui::InputText(tr("Project-relative plan file"), codexPlanRelativePath.data(),
+                        codexPlanRelativePath.size());
+                    ImGui::BeginDisabled(activeProjectRoot.empty() || codexPlanReview.hasPending());
+                    if (ImGui::Button(tr("Preview plan file")))
+                    {
+                        std::u8string utf8Path;
+                        for (const auto* byte = codexPlanRelativePath.data(); *byte != '\0'; ++byte)
+                            utf8Path.push_back(static_cast<char8_t>(*byte));
+                        const std::filesystem::path relativePath{utf8Path};
+                        astro::ai::CodexProjectReadPolicy policy;
+                        policy.allowedRoots = {std::filesystem::path{"AI"} / "Plans"};
+                        policy.maxFiles = 1;
+                        policy.maxFileBytes = astro::ai::maxCodexProjectReadFileBytes;
+                        policy.maxTotalBytes = astro::ai::maxCodexProjectReadFileBytes;
+                        auto files = astro::ai::readCodexProjectFiles(activeProjectRoot, {relativePath}, policy);
+                        if (!files)
+                        {
+                            reportError(files.error().message);
+                            codexPlanReview.cancel();
+                        }
+                        else if (files.value().front().relativePathUtf8.ends_with(".astro-codex-plan") == false)
+                        {
+                            reportError(tr("Codex plan file must use the .astro-codex-plan extension."));
+                            codexPlanReview.cancel();
+                        }
+                        else
+                        {
+                            auto plan = astro::ai::parseCodexChangePlan(files.value().front().utf8Contents);
+                            if (!plan)
+                            {
+                                reportError(plan.error().message);
+                                codexPlanReview.cancel();
+                            }
+                            else
+                            {
+                                auto prepared = codexPlanReview.prepare(codexProjectAdapter, scene,
+                                    std::move(plan).value(), activeProjectRoot, currentScenePath);
+                                if (!prepared)
+                                {
+                                    reportError(prepared.error().message);
+                                    codexPlanReview.cancel();
+                                }
+                                else
+                                {
+                                    message = tr("Codex plan preview is ready. Review the diff before applying.");
+                                    codexPlanFileDiffShown = false;
+                                    if (codexPlanFileSmoke)
+                                    {
+                                        const auto* childEntity = scene.find(2);
+                                        const auto* childPrimitive = scene.primitiveRenderer(codexPlanFilePrimitiveEntity);
+                                        codexPlanFilePreviewReadOnly = childEntity
+                                            && childEntity->name == "Smoke Child"
+                                            && childPrimitive
+                                            && childPrimitive->primitive == astro::scene::Primitive3D::Cube
+                                            && childPrimitive->visible;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    const auto planPreviewMin = ImGui::GetItemRectMin();
+                    const auto planPreviewMax = ImGui::GetItemRectMax();
+                    if (codexPlanFileSmoke && codexPlanFileSmokePhase == 0)
+                    {
+                        queueCodexReviewMouseEvent(SDL_EVENT_MOUSE_BUTTON_DOWN,
+                            ImVec2((planPreviewMin.x + planPreviewMax.x) * 0.5f,
+                                (planPreviewMin.y + planPreviewMax.y) * 0.5f));
+                        codexPlanFileSmokePhase = 1;
+                    }
+                    else if (codexPlanFileSmoke && codexPlanFileSmokePhase == 1)
+                    {
+                        queueCodexReviewMouseEvent(SDL_EVENT_MOUSE_BUTTON_UP,
+                            ImVec2((planPreviewMin.x + planPreviewMax.x) * 0.5f,
+                                (planPreviewMin.y + planPreviewMax.y) * 0.5f));
+                        codexPlanFileSmokePhase = 2;
+                    }
+                    ImGui::EndDisabled();
+                    if (activeProjectRoot.empty())
+                        ImGui::TextDisabled(tr("Open a project before reviewing a Codex plan."));
+                    if (codexPlanReview.pending())
+                    {
+                        const auto& preview = *codexPlanReview.pending();
+                        ImGui::TextWrapped(tr("Plan: %s (%llu steps)"), preview.summary.c_str(),
+                            static_cast<unsigned long long>(preview.steps.size()));
+                        if (preview.plan)
+                        {
+                            for (const auto& step : preview.plan->steps)
+                                ImGui::BulletText(tr("%s — %s: %s"), step.id.c_str(),
+                                    step.commandId.c_str(), step.intent.c_str());
+                        }
+                        bool anyDifference = false;
+                        if (preview.authoringSceneSnapshot && preview.resultingScene)
+                        {
+                            const auto& before = *preview.authoringSceneSnapshot;
+                            const auto& after = *preview.resultingScene;
+                            for (const auto& afterEntity : after.entities())
+                            {
+                                const auto* beforeEntity = before.find(afterEntity.id);
+                                if (!beforeEntity)
+                                {
+                                    anyDifference = true;
+                                    ImGui::TextWrapped(tr("+ Entity %llu: %s"),
+                                        static_cast<unsigned long long>(afterEntity.id), afterEntity.name.c_str());
+                                    continue;
+                                }
+                                if (beforeEntity->name != afterEntity.name)
+                                {
+                                    anyDifference = true;
+                                    ImGui::TextWrapped(tr("Entity %llu name: %s → %s"),
+                                        static_cast<unsigned long long>(afterEntity.id), beforeEntity->name.c_str(),
+                                        afterEntity.name.c_str());
+                                }
+                                if (beforeEntity->parent != afterEntity.parent)
+                                {
+                                    anyDifference = true;
+                                    ImGui::TextWrapped(tr("Entity %llu parent changes."),
+                                        static_cast<unsigned long long>(afterEntity.id));
+                                }
+                                if (beforeEntity->primitiveRenderer != afterEntity.primitiveRenderer)
+                                {
+                                    anyDifference = true;
+                                    ImGui::TextWrapped(tr("Entity %llu PrimitiveRenderer changes."),
+                                        static_cast<unsigned long long>(afterEntity.id));
+                                }
+                                const auto* beforeTransform = before.transform(afterEntity.id);
+                                const auto* afterTransform = after.transform(afterEntity.id);
+                                if (beforeTransform && afterTransform
+                                    && beforeTransform->value != afterTransform->value)
+                                {
+                                    anyDifference = true;
+                                    ImGui::TextWrapped(tr("Entity %llu Transform changes."),
+                                        static_cast<unsigned long long>(afterEntity.id));
+                                }
+                            }
+                            for (const auto& beforeEntity : before.entities())
+                            {
+                                if (!after.find(beforeEntity.id))
+                                {
+                                    anyDifference = true;
+                                    ImGui::TextWrapped(tr("− Entity %llu: %s"),
+                                        static_cast<unsigned long long>(beforeEntity.id), beforeEntity.name.c_str());
+                                }
+                            }
+                        }
+                        codexPlanFileDiffShown = anyDifference;
+                        if (!anyDifference)
+                            ImGui::TextDisabled(tr("The plan does not change the current scene."));
+                        ImGui::BeginDisabled(!anyDifference);
+                        if (ImGui::Button(tr("Confirm and apply plan")))
+                        {
+                            const auto applied = codexPlanReview.confirmAndApply(codexProjectAdapter,
+                                scene, activeProjectRoot, currentScenePath);
+                            if (!applied) reportError(applied.error().message);
+                            else
+                            {
+                                sceneDirty = true;
+                                message = tr("Codex plan applied as one undoable change.");
+                                if (codexPlanFileSmoke) codexPlanFileSmokePhase = 4;
+                            }
+                        }
+                        const auto applyPlanMin = ImGui::GetItemRectMin();
+                        const auto applyPlanMax = ImGui::GetItemRectMax();
+                        if (codexPlanFileSmoke && codexPlanFileSmokePhase == 2)
+                        {
+                            queueCodexReviewMouseEvent(SDL_EVENT_MOUSE_BUTTON_DOWN,
+                                ImVec2((applyPlanMin.x + applyPlanMax.x) * 0.5f,
+                                    (applyPlanMin.y + applyPlanMax.y) * 0.5f));
+                            codexPlanFileSmokePhase = 3;
+                        }
+                        else if (codexPlanFileSmoke && codexPlanFileSmokePhase == 3)
+                        {
+                            queueCodexReviewMouseEvent(SDL_EVENT_MOUSE_BUTTON_UP,
+                                ImVec2((applyPlanMin.x + applyPlanMax.x) * 0.5f,
+                                    (applyPlanMin.y + applyPlanMax.y) * 0.5f));
+                        }
+                        ImGui::EndDisabled();
+                        if (ImGui::Button(tr("Cancel plan review"))) codexPlanReview.cancel();
+                    }
+                    if (!codexReviewSmoke || codexNativeOptimizationProposalSmoke)
+                    {
+                        ImGui::SeparatorText(tr("Native optimization proposal"));
+                        ImGui::TextDisabled(tr("Read-only diff preview. This proposal cannot be applied, built, or run here."));
+                        ImGui::InputText(tr("Native proposal ID"), codexNativeOptimizationProposalId.data(),
+                            codexNativeOptimizationProposalId.size());
+                        ImGui::BeginDisabled(activeProjectRoot.empty() || codexPlanReview.hasPending()
+                            || csharpCodeChangeReview.pending().has_value() || nativeOptimizationProposalPreview.has_value());
+                        if (ImGui::Button(tr("Preview native proposal")))
+                        {
+                            auto proposal = astro::ai::readNativeOptimizationProposal(activeProjectRoot,
+                                std::string{codexNativeOptimizationProposalId.data()});
+                            if (!proposal)
+                            {
+                                reportError(proposal.error().message);
+                                nativeOptimizationProposalPreview.reset();
+                            }
+                            else
+                            {
+                                nativeOptimizationProposalPreview = std::move(proposal.value());
+                                message = tr("Native proposal loaded for read-only review. No source was changed.");
+                                if (codexNativeOptimizationProposalSmoke)
+                                {
+                                    const auto sourcePath = activeProjectRoot / L"editor" / L"main.cpp";
+                                    std::ifstream source(sourcePath, std::ios::binary);
+                                    const std::string current{std::istreambuf_iterator<char>{source}, {}};
+                                    codexNativeOptimizationProposalSourceReadOnly = current
+                                        == "// base Ω\nvoid prepareSceneViews() { int drawCount = 1000; }\n"
+                                        && nativeOptimizationProposalPreview->baseSource == current;
+                                    codexNativeOptimizationProposalSmokePhase = 2;
+                                }
+                            }
+                        }
+                        const auto nativePreviewMin = ImGui::GetItemRectMin();
+                        const auto nativePreviewMax = ImGui::GetItemRectMax();
+                        if (codexNativeOptimizationProposalSmoke && codexNativeOptimizationProposalSmokePhase == 0)
+                        {
+                            queueCodexReviewMouseEvent(SDL_EVENT_MOUSE_BUTTON_DOWN,
+                                ImVec2((nativePreviewMin.x + nativePreviewMax.x) * 0.5f,
+                                    (nativePreviewMin.y + nativePreviewMax.y) * 0.5f));
+                            codexNativeOptimizationProposalSmokePhase = 10;
+                        }
+                        else if (codexNativeOptimizationProposalSmoke && codexNativeOptimizationProposalSmokePhase == 10)
+                        {
+                            queueCodexReviewMouseEvent(SDL_EVENT_MOUSE_BUTTON_UP,
+                                ImVec2((nativePreviewMin.x + nativePreviewMax.x) * 0.5f,
+                                    (nativePreviewMin.y + nativePreviewMax.y) * 0.5f));
+                            codexNativeOptimizationProposalSmokePhase = 11;
+                        }
+                        ImGui::EndDisabled();
+                        if (nativeOptimizationProposalPreview)
+                        {
+                            const auto& preview = *nativeOptimizationProposalPreview;
+                            ImGui::TextWrapped(tr("Summary: %s"), preview.summary.c_str());
+                            ImGui::TextWrapped(tr("File: %s"), pathUtf8(preview.relativeSource).c_str());
+                            ImGui::TextWrapped(tr("Verified base SHA-256: %s"), preview.expectedSourceSha256.c_str());
+                            ImGui::Columns(2, "##native-proposal-source-columns", true);
+                            const bool isFragmentProposal = preview.formatVersion == 2;
+                            ImGui::TextUnformatted(tr(isFragmentProposal ? "Current source fragment" : "Current source"));
+                            ImGui::BeginChild("##native-proposal-current", ImVec2(0, 170), true,
+                                ImGuiWindowFlags_HorizontalScrollbar);
+                            ImGui::TextUnformatted(isFragmentProposal ? preview.patchOldText.c_str() : preview.baseSource.c_str());
+                            ImGui::EndChild();
+                            ImGui::NextColumn();
+                            ImGui::TextUnformatted(tr(isFragmentProposal ? "Proposed source fragment" : "Proposed source"));
+                            ImGui::BeginChild("##native-proposal-replacement", ImVec2(0, 170), true,
+                                ImGuiWindowFlags_HorizontalScrollbar);
+                            ImGui::TextUnformatted(isFragmentProposal ? preview.patchNewText.c_str() : preview.replacementSource.c_str());
+                            ImGui::EndChild();
+                            ImGui::Columns(1);
+                            codexNativeOptimizationProposalDiffShown = isFragmentProposal
+                                ? preview.patchOldText != preview.patchNewText
+                                : preview.baseSource != preview.replacementSource;
+                            ImGui::TextDisabled(tr("Native proposals are not applied, compiled, or executed by this review."));
+                            if (ImGui::Button(tr("Cancel native preview")))
+                            {
+                                nativeOptimizationProposalPreview.reset();
+                                message = tr("Native proposal preview cancelled; project source remains unchanged.");
+                                if (codexNativeOptimizationProposalSmoke)
+                                    codexNativeOptimizationProposalSmokePhase = 4;
+                            }
+                            const auto nativeCancelMin = ImGui::GetItemRectMin();
+                            const auto nativeCancelMax = ImGui::GetItemRectMax();
+                            if (codexNativeOptimizationProposalSmoke && codexNativeOptimizationProposalSmokePhase == 2)
+                            {
+                                queueCodexReviewMouseEvent(SDL_EVENT_MOUSE_BUTTON_DOWN,
+                                    ImVec2((nativeCancelMin.x + nativeCancelMax.x) * 0.5f,
+                                        (nativeCancelMin.y + nativeCancelMax.y) * 0.5f));
+                                codexNativeOptimizationProposalSmokePhase = 3;
+                            }
+                            else if (codexNativeOptimizationProposalSmoke && codexNativeOptimizationProposalSmokePhase == 3)
+                            {
+                                queueCodexReviewMouseEvent(SDL_EVENT_MOUSE_BUTTON_UP,
+                                    ImVec2((nativeCancelMin.x + nativeCancelMax.x) * 0.5f,
+                                        (nativeCancelMin.y + nativeCancelMax.y) * 0.5f));
+                            }
+                        }
+                        if (codexNativeOptimizationProposalSmoke && codexNativeOptimizationProposalSmokePhase == 4)
+                        {
+                            std::ifstream source(activeProjectRoot / L"editor" / L"main.cpp",
+                                std::ios::binary);
+                            const std::string current{std::istreambuf_iterator<char>{source}, {}};
+                            codexNativeOptimizationProposalSourceReadOnly = codexNativeOptimizationProposalSourceReadOnly
+                                && current == "// base Ω\nvoid prepareSceneViews() { int drawCount = 1000; }\n"
+                                && std::filesystem::exists(activeProjectRoot / L"AI" / L"Plans"
+                                    / L"native-change-1.astro-native-optimization-change");
+                        }
+                    }
+                    if (!codexReviewSmoke || codexCSharpChangeSmoke)
+                    {
+                    ImGui::SeparatorText(tr("C# source proposal"));
+                    ImGui::TextDisabled(tr("Read one bounded proposal from AI/Plans. Source is changed only after explicit confirmation."));
+                    ImGui::InputText(tr("C# proposal ID"), codexCSharpChangeId.data(), codexCSharpChangeId.size());
+                    ImGui::BeginDisabled(activeProjectRoot.empty() || codexPlanReview.hasPending()
+                        || csharpCodeChangeReview.pending().has_value());
+                    if (ImGui::Button(tr("Preview C# proposal")))
+                    {
+                        auto proposal = astro::ai::readCodexCodeChangeFile(activeProjectRoot,
+                            std::string{codexCSharpChangeId.data()});
+                        if (!proposal)
+                        {
+                            reportError(proposal.error().message);
+                            csharpCodeChangeReview.cancel();
+                        }
+                        else
+                        {
+                            auto prepared = csharpCodeChangeReview.prepare(activeProjectRoot, proposal.value());
+                            if (!prepared)
+                            {
+                                reportError(prepared.error().message);
+                                csharpCodeChangeReview.cancel();
+                            }
+                            else
+                            {
+                                message = tr("C# proposal preview is ready. Review both sources before confirming.");
+                                if (codexCSharpChangeSmoke)
+                                {
+                                    std::ifstream source(activeProjectRoot / L"Scripts" / L"ProposalSmoke.cs", std::ios::binary);
+                                    const std::string current{std::istreambuf_iterator<char>{source}, {}};
+                                    codexCSharpChangePreviewReadOnly = current
+                                        == "// before\npublic sealed class ProposalSmoke {}\n"
+                                        && csharpCodeChangeReview.pending().has_value();
+                                }
+                            }
+                        }
+                    }
+                    const auto csharpPreviewMin = ImGui::GetItemRectMin();
+                    const auto csharpPreviewMax = ImGui::GetItemRectMax();
+                    if (codexCSharpChangeSmoke && codexCSharpChangeSmokePhase == 0)
+                    {
+                        queueCodexReviewMouseEvent(SDL_EVENT_MOUSE_BUTTON_DOWN,
+                            ImVec2((csharpPreviewMin.x + csharpPreviewMax.x) * 0.5f,
+                                (csharpPreviewMin.y + csharpPreviewMax.y) * 0.5f));
+                        codexCSharpChangeSmokePhase = 1;
+                    }
+                    else if (codexCSharpChangeSmoke && codexCSharpChangeSmokePhase == 1)
+                    {
+                        queueCodexReviewMouseEvent(SDL_EVENT_MOUSE_BUTTON_UP,
+                            ImVec2((csharpPreviewMin.x + csharpPreviewMax.x) * 0.5f,
+                                (csharpPreviewMin.y + csharpPreviewMax.y) * 0.5f));
+                        codexCSharpChangeSmokePhase = 2;
+                    }
+                    ImGui::EndDisabled();
+                    if (csharpCodeChangeReview.pending())
+                    {
+                        const auto& preview = *csharpCodeChangeReview.pending();
+                        ImGui::TextWrapped(tr("File: Scripts/%s"), pathUtf8(preview.relativeScript).c_str());
+                        ImGui::TextWrapped(tr("Expected source SHA-256: %s"), preview.originalSha256.c_str());
+                        const bool sameOpenScript = !csharpCodeWorkspace.relativeScript().empty()
+                            && csharpCodeWorkspace.relativeScript() == preview.relativeScript;
+                        const bool dirtyOpenScript = sameOpenScript && csharpCodeWorkspace.dirty();
+                        if (dirtyOpenScript)
+                            ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.2f, 1.0f),
+                                tr("Save or discard the open script edits before applying this proposal."));
+                        ImGui::Columns(2, "##csharp-proposal-source-columns", true);
+                        ImGui::TextUnformatted(tr("Current source"));
+                        ImGui::BeginChild("##csharp-proposal-current", ImVec2(0, 180), true,
+                            ImGuiWindowFlags_HorizontalScrollbar);
+                        ImGui::TextUnformatted(preview.originalSource.c_str());
+                        ImGui::EndChild();
+                        ImGui::NextColumn();
+                        ImGui::TextUnformatted(tr("Proposed source"));
+                        ImGui::BeginChild("##csharp-proposal-replacement", ImVec2(0, 180), true,
+                            ImGuiWindowFlags_HorizontalScrollbar);
+                        ImGui::TextUnformatted(preview.replacementSource.c_str());
+                        ImGui::EndChild();
+                        ImGui::Columns(1);
+                        ImGui::BeginDisabled(dirtyOpenScript);
+                        if (ImGui::Button(tr("Confirm and write C# source")))
+                        {
+                            const auto relativeScript = preview.relativeScript;
+                            const auto proposalId = preview.id;
+                            const auto applied = csharpCodeChangeReview.confirm(activeProjectRoot);
+                            if (!applied) reportError(applied.error().message);
+                            else
+                            {
+                                if (sameOpenScript)
+                                {
+                                    const auto reloaded = csharpCodeWorkspace.open(activeProjectRoot, relativeScript);
+                                    if (!reloaded) reportError(reloaded.error().message);
+                                }
+                                csharpCodeMessage = std::string{tr("Confirmed C# proposal was written. Build and review it before Play.")}
+                                    + " " + tr("Application receipt: AI/Plans/") + proposalId
+                                    + ".astro-csharp-applied";
+                                message = csharpCodeMessage;
+                                if (codexCSharpChangeSmoke)
+                                {
+                                    std::ifstream source(activeProjectRoot / L"Scripts" / L"ProposalSmoke.cs", std::ios::binary);
+                                    const std::string contents{std::istreambuf_iterator<char>{source}, {}};
+                                    codexCSharpChangeApplied = contents
+                                        == "// reviewed\npublic sealed class ProposalSmoke { public int Value => 7; }\n"
+                                        && std::filesystem::exists(activeProjectRoot / L"AI" / L"Plans"
+                                            / L"smoke-csharp.astro-csharp-applied");
+                                    codexCSharpChangeSmokePhase = 4;
+                                }
+                            }
+                        }
+                        const auto csharpApplyMin = ImGui::GetItemRectMin();
+                        const auto csharpApplyMax = ImGui::GetItemRectMax();
+                        if (codexCSharpChangeSmoke && codexCSharpChangeSmokePhase == 2)
+                        {
+                            queueCodexReviewMouseEvent(SDL_EVENT_MOUSE_BUTTON_DOWN,
+                                ImVec2((csharpApplyMin.x + csharpApplyMax.x) * 0.5f,
+                                    (csharpApplyMin.y + csharpApplyMax.y) * 0.5f));
+                            codexCSharpChangeSmokePhase = 3;
+                        }
+                        else if (codexCSharpChangeSmoke && codexCSharpChangeSmokePhase == 3)
+                        {
+                            queueCodexReviewMouseEvent(SDL_EVENT_MOUSE_BUTTON_UP,
+                                ImVec2((csharpApplyMin.x + csharpApplyMax.x) * 0.5f,
+                                    (csharpApplyMin.y + csharpApplyMax.y) * 0.5f));
+                        }
+                        ImGui::EndDisabled();
+                        ImGui::SameLine();
+                        if (ImGui::Button(tr("Cancel C# proposal"))) csharpCodeChangeReview.cancel();
+                    }
+                    }
                     if (!selectedEntity || !scene.find(*selectedEntity))
                         ImGui::TextDisabled(tr("Select a scene entity to prepare a property change."));
                     else
@@ -14420,7 +18063,8 @@ public:
                         if (smoke && gameViewCameraDiagnosticCase == 3
                             && smokeDiagnosticExpectedEntity == diagnostic.relatedEntity
                             && diagnostic.message == "MeshRenderer model AssetId is not registered")
-                            gameViewMissingAssetLinkSuppressed = !diagnostic.relatedAsset;
+                            gameViewMissingAssetLinkSuppressed = diagnostic.relatedAsset && assetRegistry
+                                && !registeredAssetInfo(*assetRegistry, *diagnostic.relatedAsset);
                         const auto localizedDiagnostic = std::string(tr("Game View diagnostic: "))
                             + localizedSceneViewDiagnostics(diagnostic.message);
                         ImGui::TextWrapped(tr("%s"), localizedDiagnostic.c_str());
@@ -14552,6 +18196,18 @@ public:
             if (sceneDialog)
             {
                 ImGui::Begin(tr("Open Scene"), &sceneDialog);
+                sceneDialogCloseButtonReady = false;
+                if (multiTransformInspectorSmoke)
+                {
+                    const auto dialogPosition = ImGui::GetWindowPos();
+                    const auto dialogSize = ImGui::GetWindowSize();
+                    const float titleBarHeight = ImGui::GetFrameHeight();
+                    sceneDialogCloseButtonCenter = ImVec2{
+                        dialogPosition.x + dialogSize.x - titleBarHeight * 0.5f,
+                        dialogPosition.y + titleBarHeight * 0.5f};
+                    sceneDialogCloseButtonReady = dialogSize.x >= titleBarHeight
+                        && titleBarHeight > 0.0f;
+                }
                 ImGui::InputText(tr("Scene file path (UTF-8)"), scenePathInput, sizeof(scenePathInput));
                 if (ImGui::Button(tr("Open scene")))
                 {
@@ -14596,7 +18252,9 @@ public:
                     ImGui::SetNextWindowFocus();
                     multiTransformInspectorSmokeWindowFocused = true;
                 }
-                ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + 24.0f, viewport->Pos.y + 120.0f), ImGuiCond_Always);
+                const float hierarchyPaneWidth = viewport->WorkSize.x * workspaceLayout_.leftPaneFraction;
+                ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + hierarchyPaneWidth + 16.0f,
+                    viewport->Pos.y + 120.0f), ImGuiCond_Always);
                 ImGui::SetNextWindowSize(ImVec2(520.0f, 560.0f), ImGuiCond_Always);
                 constexpr auto smokeWindowFlags = ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings
                     | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse;
@@ -14605,6 +18263,7 @@ public:
                 {
                     auto smokeSelection = hierarchySelection;
                     if (selectedEntity && scene.find(*selectedEntity)) smokeSelection.push_back(*selectedEntity);
+                    std::erase_if(smokeSelection, [&scene](EntityId id) { return scene.find(id) == nullptr; });
                     std::sort(smokeSelection.begin(), smokeSelection.end());
                     smokeSelection.erase(std::unique(smokeSelection.begin(), smokeSelection.end()), smokeSelection.end());
                     drawMultiTransformInspector(scene, smokeSelection, commands, sceneDirty, message,
@@ -14715,9 +18374,72 @@ public:
                     << " state=" << (frames == vulkanResizeTraceBaselineFrame ? "before-resize" : "after-reset")
                     << " path=" << resizeCaptureBase.string() << '\n';
             }
+            if (benchmark3d && !benchmarkCaptureDirectory.empty()
+                && frames == benchmarkWarmupFrames - 1
+                && activeBenchmarkScene >= 0
+                && activeBenchmarkScene < static_cast<int>(benchmarkSceneNames.size()))
+            {
+                const auto source = sceneTarget.framebufferTexture();
+                const int captureWidth = sceneTarget.framebufferWidth();
+                const int captureHeight = sceneTarget.framebufferHeight();
+                const auto pixelBytes = static_cast<std::uint64_t>(captureWidth)
+                    * static_cast<std::uint64_t>(captureHeight) * 4;
+                if (!bgfx::isValid(source) || captureWidth <= 0 || captureHeight <= 0
+                    || captureWidth > 8192 || captureHeight > 8192
+                    || pixelBytes > astro::ai::maxGameTestScreenshotBytes - 18
+                    || benchmarkCaptureReadback.pending)
+                    throw std::runtime_error("3D benchmark Scene View framebuffer is not ready for bounded capture");
+                const auto captureBase = benchmarkCaptureDirectory / benchmarkSceneNames[activeBenchmarkScene];
+                benchmarkCaptureReadback.outputPath = captureBase;
+                benchmarkCaptureReadback.outputPath += L".tga";
+                std::error_code capturePathError;
+                const bool capturePathExists = std::filesystem::exists(
+                    benchmarkCaptureReadback.outputPath, capturePathError);
+                if (capturePathError || capturePathExists)
+                    throw std::runtime_error("3D benchmark screenshot path already exists; refusing overwrite");
+                benchmarkCaptureReadback.texture = bgfx::createTexture2D(static_cast<std::uint16_t>(captureWidth),
+                    static_cast<std::uint16_t>(captureHeight), false, 1, bgfx::TextureFormat::BGRA8,
+                    BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+                if (!bgfx::isValid(benchmarkCaptureReadback.texture))
+                    throw std::runtime_error("Could not allocate benchmark Scene View capture readback");
+                bgfx::setViewName(6, "3D benchmark Scene View capture");
+                bgfx::blit(6, { .handle = benchmarkCaptureReadback.texture }, { .handle = source });
+                benchmarkCaptureReadback.width = captureWidth;
+                benchmarkCaptureReadback.height = captureHeight;
+                benchmarkCaptureReadback.pixels.resize(static_cast<std::size_t>(pixelBytes));
+                benchmarkCaptureReadback.readyFrame = bgfx::read({ .handle = benchmarkCaptureReadback.texture },
+                    benchmarkCaptureReadback.pixels.data());
+                benchmarkCaptureReadback.pending = true;
+                std::cout << "[editor-3d-frame-benchmark] visual_capture_requested="
+                    << benchmarkSceneNames[activeBenchmarkScene] << " target=SceneView"
+                    << " size=" << captureWidth << 'x' << captureHeight << '\n';
+            }
             const auto bgfxFrameCallStart = std::chrono::steady_clock::now();
-            bgfx::frame();
+            lastBgfxFrameNumber_ = bgfx::frame();
             const auto hostFrameEnd = std::chrono::steady_clock::now();
+            if (benchmarkCaptureReadback.pending
+                && lastBgfxFrameNumber_ >= benchmarkCaptureReadback.readyFrame)
+            {
+                const auto encoded = astro::ai::encodeGameTestScreenshotTga(
+                    static_cast<std::uint16_t>(benchmarkCaptureReadback.width),
+                    static_cast<std::uint16_t>(benchmarkCaptureReadback.height), benchmarkCaptureReadback.pixels,
+                    !bgfx::getCaps()->originBottomLeft);
+                if (!encoded)
+                    throw std::runtime_error("Could not encode benchmark Scene View capture: "
+                        + encoded.error().message);
+                std::ofstream captureOutput(benchmarkCaptureReadback.outputPath, std::ios::binary | std::ios::out);
+                if (!captureOutput)
+                    throw std::runtime_error("Could not create benchmark Scene View capture file");
+                captureOutput.write(reinterpret_cast<const char*>(encoded.value().data()),
+                    static_cast<std::streamsize>(encoded.value().size()));
+                captureOutput.close();
+                if (!captureOutput)
+                    throw std::runtime_error("Could not finish benchmark Scene View capture file");
+                bgfx::destroy(benchmarkCaptureReadback.texture);
+                benchmarkCaptureReadback.texture = BGFX_INVALID_HANDLE;
+                benchmarkCaptureReadback.pending = false;
+                benchmarkCaptureReadback.pixels.clear();
+            }
             const auto* frameStats = bgfx::getStats();
             if (vulkanGameViewResizeTrace && tapResizeTraceFramesRemaining > 0)
             {
@@ -14742,6 +18464,24 @@ public:
                 {
                     scene3dPrepareMs.push_back(editorSceneTiming.meshPrepareMs);
                     scene3dSubmitMs.push_back(editorSceneTiming.meshSubmitMs);
+                    scene3dCollectMs.push_back(editorSceneTiming.meshCollectMs);
+                    scene3dCameraSetupMs.push_back(editorSceneTiming.meshCameraSetupMs);
+                    scene3dSortKeysMs.push_back(editorSceneTiming.meshSortKeysMs);
+                    scene3dSortMs.push_back(editorSceneTiming.meshSortMs);
+                    scene3dCacheLookupMs.push_back(editorSceneTiming.meshCacheLookupMs);
+                    scene3dAssetResolveMs.push_back(editorSceneTiming.meshAssetResolveMs);
+                    scene3dGeometryConvertMs.push_back(editorSceneTiming.meshGeometryConvertMs);
+                    scene3dBoundsMs.push_back(editorSceneTiming.meshBoundsMs);
+                    scene3dMaterialPrepareMs.push_back(editorSceneTiming.meshMaterialPrepareMs);
+                    scene3dGpuUploadMs.push_back(editorSceneTiming.meshGpuUploadMs);
+                    scene3dMeshCacheHits.push_back(editorSceneTiming.meshCacheHits);
+                    scene3dMeshCacheMisses.push_back(editorSceneTiming.meshCacheMisses);
+                    scene3dMeshCacheRefreshes.push_back(editorSceneTiming.meshCacheRefreshes);
+                    scene3dPrimitiveCacheHits.push_back(editorSceneTiming.primitiveCacheHits);
+                    scene3dPrimitiveCacheMisses.push_back(editorSceneTiming.primitiveCacheMisses);
+                    scene3dPrimitiveCacheRefreshes.push_back(editorSceneTiming.primitiveCacheRefreshes);
+                    scene3dModelContextHits.push_back(editorSceneTiming.meshModelContextHits);
+                    scene3dModelContextMisses.push_back(editorSceneTiming.meshModelContextMisses);
                 }
                 if (frameStats && frameStats->cpuTimerFreq > 0)
                 {
@@ -14764,6 +18504,8 @@ public:
                     lastFullFrameGpuNumber = frameStats->gpuFrameNum;
                 }
             }
+            if (benchmark3d && frames == 0)
+                scene3dFirstFrameTimings.push_back(editorSceneTiming);
             ++frames;
             if (benchmark && frames == benchmarkWarmupFrames + benchmarkMeasuredFrames)
             {
@@ -14776,6 +18518,11 @@ public:
                     if (values.empty()) std::cout << label << "=unavailable";
                     else std::cout << label << "_p50_ms=" << percentile(values, 0.50)
                         << ' ' << label << "_p95_ms=" << percentile(values, 0.95);
+                };
+                const auto reportCount = [&](const char* label, const std::vector<double>& values) {
+                    if (values.empty()) std::cout << label << "=unavailable";
+                    else std::cout << label << "_p50=" << percentile(values, 0.50)
+                        << ' ' << label << "_p95=" << percentile(values, 0.95);
                 };
                 const auto spriteCount = std::count_if(scene.entities().begin(), scene.entities().end(),
                     [](const Entity& entity) { return entity.spriteRenderer && entity.spriteRenderer->visible; });
@@ -14805,6 +18552,25 @@ public:
                     if (meshCount == 0 || sceneTarget.frameMeshSubmissions() != meshCount
                         || sceneTarget.frameMeshDiagnostics() != 0 || scene3dPrepareMs.size() != benchmarkMeasuredFrames
                         || scene3dSubmitMs.size() != benchmarkMeasuredFrames
+                        || scene3dCollectMs.size() != benchmarkMeasuredFrames
+                        || scene3dCameraSetupMs.size() != benchmarkMeasuredFrames
+                        || scene3dSortKeysMs.size() != benchmarkMeasuredFrames
+                        || scene3dSortMs.size() != benchmarkMeasuredFrames
+                        || scene3dCacheLookupMs.size() != benchmarkMeasuredFrames
+                        || scene3dAssetResolveMs.size() != benchmarkMeasuredFrames
+                        || scene3dGeometryConvertMs.size() != benchmarkMeasuredFrames
+                        || scene3dBoundsMs.size() != benchmarkMeasuredFrames
+                        || scene3dMaterialPrepareMs.size() != benchmarkMeasuredFrames
+                        || scene3dGpuUploadMs.size() != benchmarkMeasuredFrames
+                        || scene3dMeshCacheHits.size() != benchmarkMeasuredFrames
+                        || scene3dMeshCacheMisses.size() != benchmarkMeasuredFrames
+                        || scene3dMeshCacheRefreshes.size() != benchmarkMeasuredFrames
+                        || scene3dPrimitiveCacheHits.size() != benchmarkMeasuredFrames
+                        || scene3dPrimitiveCacheMisses.size() != benchmarkMeasuredFrames
+                        || scene3dPrimitiveCacheRefreshes.size() != benchmarkMeasuredFrames
+                        || scene3dModelContextHits.size() != benchmarkMeasuredFrames
+                        || scene3dModelContextMisses.size() != benchmarkMeasuredFrames
+                        || scene3dFirstFrameTimings.size() != static_cast<std::size_t>(activeBenchmarkScene + 1)
                         || fullFrameWallMs.size() != benchmarkMeasuredFrames
                         || activeBenchmarkScene >= static_cast<int>(meshSceneBuildMs.size()))
                         throw std::runtime_error("3D benchmark did not render every mesh or collect all timing samples");
@@ -14813,6 +18579,19 @@ public:
                     scene3dCpuMs.reserve(scene3dPrepareMs.size());
                     for (std::size_t index = 0; index < scene3dPrepareMs.size(); ++index)
                         scene3dCpuMs.push_back(scene3dPrepareMs[index] + scene3dSubmitMs[index]);
+                    for (std::size_t index = 0; index < scene3dPrepareMs.size(); ++index)
+                    {
+                        const auto phaseTotal = scene3dCollectMs[index] + scene3dCameraSetupMs[index]
+                            + scene3dSortKeysMs[index] + scene3dSortMs[index];
+                        if (!std::isfinite(phaseTotal) || std::abs(phaseTotal - scene3dPrepareMs[index]) > 0.01)
+                            throw std::runtime_error("3D benchmark preparation phase timings do not cover the total");
+                        if (scene3dMeshCacheHits[index] != double(meshCount)
+                            || scene3dMeshCacheMisses[index] != 0.0 || scene3dMeshCacheRefreshes[index] != 0.0
+                            || scene3dPrimitiveCacheHits[index] != 0.0
+                            || scene3dPrimitiveCacheMisses[index] != 0.0
+                            || scene3dPrimitiveCacheRefreshes[index] != 0.0)
+                            throw std::runtime_error("3D benchmark measured frames were not using the fully warmed mesh cache");
+                    }
 
                     PROCESS_MEMORY_COUNTERS_EX memory{};
                     memory.cb = sizeof(memory);
@@ -14827,11 +18606,57 @@ public:
                         ? std::filesystem::file_size(std::filesystem::path(executablePath.data()), executableSizeError)
                         : std::uintmax_t{};
                     const auto wallP50 = percentile(fullFrameWallMs, 0.50);
+                    const astro::ai::OptimizationProfile optimizationProfile{
+                        benchmarkSceneNames[activeBenchmarkScene], scene3dPrepareMs.size(),
+                        percentile(scene3dPrepareMs, 0.95), percentile(scene3dSubmitMs, 0.95)};
+                    const auto optimizationSuggestion = astro::ai::suggestOptimizationFocus(optimizationProfile);
+                    if (!optimizationSuggestion)
+                        throw std::runtime_error("Could not analyze measured 3D optimization profile: "
+                            + optimizationSuggestion.error().message);
+                    const char* optimizationFocus = optimizationSuggestion.value().focus
+                            == astro::ai::OptimizationFocus::MeshPreparation ? "mesh-preparation"
+                        : optimizationSuggestion.value().focus == astro::ai::OptimizationFocus::DrawSubmission
+                            ? "draw-submission"
+                        : optimizationSuggestion.value().focus == astro::ai::OptimizationFocus::Balanced
+                            ? "balanced" : "measure-more";
                     std::cout << "[editor-3d-frame-benchmark] scene=" << benchmarkSceneNames[activeBenchmarkScene]
                         << " meshes=" << meshCount << " entities=" << scene.entities().size()
                         << " scene_target=" << sceneTarget.framebufferWidth() << 'x'
                         << sceneTarget.framebufferHeight() << " measured_frames=" << fullFrameWallMs.size() << ' ';
                     report("mesh_prepare", scene3dPrepareMs); std::cout << ' ';
+                    report("mesh_collect", scene3dCollectMs); std::cout << ' ';
+                    report("mesh_camera_setup", scene3dCameraSetupMs); std::cout << ' ';
+                    report("mesh_sort_keys", scene3dSortKeysMs); std::cout << ' ';
+                    report("mesh_sort", scene3dSortMs); std::cout << ' ';
+                    report("mesh_cache_lookup", scene3dCacheLookupMs); std::cout << ' ';
+                    report("mesh_asset_resolve", scene3dAssetResolveMs); std::cout << ' ';
+                    report("mesh_geometry_convert", scene3dGeometryConvertMs); std::cout << ' ';
+                    report("mesh_bounds", scene3dBoundsMs); std::cout << ' ';
+                    report("mesh_material_prepare", scene3dMaterialPrepareMs); std::cout << ' ';
+                    report("mesh_gpu_upload", scene3dGpuUploadMs); std::cout << ' ';
+                    reportCount("mesh_cache_hits", scene3dMeshCacheHits); std::cout << ' ';
+                    reportCount("mesh_cache_misses", scene3dMeshCacheMisses); std::cout << ' ';
+                    reportCount("mesh_cache_refreshes", scene3dMeshCacheRefreshes); std::cout << ' ';
+                    reportCount("primitive_cache_hits", scene3dPrimitiveCacheHits); std::cout << ' ';
+                    reportCount("primitive_cache_misses", scene3dPrimitiveCacheMisses); std::cout << ' ';
+                    reportCount("primitive_cache_refreshes", scene3dPrimitiveCacheRefreshes); std::cout << ' ';
+                    reportCount("mesh_model_context_hits", scene3dModelContextHits); std::cout << ' ';
+                    reportCount("mesh_model_context_misses", scene3dModelContextMisses); std::cout << ' ';
+                    const auto& firstFrame = scene3dFirstFrameTimings[activeBenchmarkScene];
+                    std::cout << "first_frame_cache_lookup_ms=" << firstFrame.meshCacheLookupMs
+                        << " first_frame_asset_resolve_ms=" << firstFrame.meshAssetResolveMs
+                        << " first_frame_geometry_convert_ms=" << firstFrame.meshGeometryConvertMs
+                        << " first_frame_bounds_ms=" << firstFrame.meshBoundsMs
+                        << " first_frame_material_prepare_ms=" << firstFrame.meshMaterialPrepareMs
+                        << " first_frame_gpu_upload_ms=" << firstFrame.meshGpuUploadMs
+                        << " first_frame_mesh_cache_hits=" << firstFrame.meshCacheHits
+                        << " first_frame_mesh_cache_misses=" << firstFrame.meshCacheMisses
+                        << " first_frame_mesh_cache_refreshes=" << firstFrame.meshCacheRefreshes
+                        << " first_frame_primitive_cache_hits=" << firstFrame.primitiveCacheHits
+                        << " first_frame_primitive_cache_misses=" << firstFrame.primitiveCacheMisses
+                        << " first_frame_primitive_cache_refreshes=" << firstFrame.primitiveCacheRefreshes
+                        << " first_frame_model_context_hits=" << firstFrame.meshModelContextHits
+                        << " first_frame_model_context_misses=" << firstFrame.meshModelContextMisses << ' ';
                     report("mesh_submit", scene3dSubmitMs); std::cout << ' ';
                     report("scene3d_cpu", scene3dCpuMs); std::cout << ' ';
                     report("app_frame_wall", fullFrameWallMs); std::cout << ' ';
@@ -14853,7 +18678,10 @@ public:
                     if (executableSizeError) std::cout << "unavailable";
                     else std::cout << executableBytes;
                     std::cout << " draw_calls_p50=" << percentile(frameDrawCalls, 0.50)
-                        << " mesh_draws_last_frame=" << sceneTarget.frameMeshSubmissions() << '\n';
+                        << " mesh_draws_last_frame=" << sceneTarget.frameMeshSubmissions()
+                        << " optimization_focus=" << optimizationFocus
+                        << " optimization_evidence=\"" << optimizationSuggestion.value().evidence << "\""
+                        << " next_measurement=\"" << optimizationSuggestion.value().nextMeasurement << "\"\n";
                 }
 #endif
 
@@ -14876,6 +18704,12 @@ public:
                     bgfxCpuFrameMs.clear(); bgfxLatencyMs.clear(); presentLatencyMs.clear();
                     fullFrameGpuMs.clear(); frameDrawCalls.clear();
                     scene3dPrepareMs.clear(); scene3dSubmitMs.clear();
+                    scene3dCollectMs.clear(); scene3dCameraSetupMs.clear(); scene3dSortKeysMs.clear(); scene3dSortMs.clear();
+                    scene3dCacheLookupMs.clear(); scene3dAssetResolveMs.clear(); scene3dGeometryConvertMs.clear();
+                    scene3dBoundsMs.clear(); scene3dMaterialPrepareMs.clear(); scene3dGpuUploadMs.clear();
+                    scene3dMeshCacheHits.clear(); scene3dMeshCacheMisses.clear(); scene3dMeshCacheRefreshes.clear();
+                    scene3dPrimitiveCacheHits.clear(); scene3dPrimitiveCacheMisses.clear(); scene3dPrimitiveCacheRefreshes.clear();
+                    scene3dModelContextHits.clear(); scene3dModelContextMisses.clear();
                     lastFullFrameGpuNumber = std::numeric_limits<std::uint32_t>::max();
                 }
             }
@@ -14904,6 +18738,9 @@ public:
                     || projectModelPreviewMeshCount != 1 || projectModelPreviewPrimitiveCount != 2
                     || projectModelPreviewVertexCount != 6 || projectModelPreviewIndexCount != 6
                     || !projectAssetModelViewportShown || !projectModelPreviewViewportFullyVisible
+                    || !projectModelReimportButtonDrawn
+                    || !projectModelReimportSmokeAttempted || !projectModelReimportSmokePassed
+                    || projectModelReimportMessage.empty()
                     || assetModelPreviewTarget.frameMeshSubmissions() != 2
                     || !assetModelPreviewTarget.frameAllApplied() || assetModelPreviewTarget.frameMeshDiagnostics() != 0
                     || !projectModelPreviewCameraControlsSmokePassed
@@ -15019,7 +18856,16 @@ public:
                     || !gameViewDiagnosticLinkActivated || !hierarchySelectionVisible || !hierarchyFocusApplied
                     || !expectedParentExpanded || !gameViewMissingAssetLinkSuppressed
                     || selectedEntity != smokeDiagnosticExpectedEntity)
-                    throw std::runtime_error("Mesh diagnostic did not focus its related entity and expand Hierarchy");
+                    throw std::runtime_error(std::string("Mesh diagnostic did not focus its related entity and expand Hierarchy: console=")
+                        + (gameViewDiagnosticsConsoleShown ? "1" : "0") + " link="
+                        + (gameViewDiagnosticLinkShown ? "1" : "0") + " activated="
+                        + (gameViewDiagnosticLinkActivated ? "1" : "0") + " row="
+                        + (hierarchySelectionVisible ? "1" : "0") + " scrolled="
+                        + (hierarchyFocusApplied ? "1" : "0") + " parent-expanded="
+                        + (expectedParentExpanded ? "1" : "0") + " missing-asset-suppressed="
+                        + (gameViewMissingAssetLinkSuppressed ? "1" : "0") + " selected="
+                        + (selectedEntity ? std::to_string(*selectedEntity) : "none") + " expected="
+                        + (smokeDiagnosticExpectedEntity ? std::to_string(*smokeDiagnosticExpectedEntity) : "none"));
             }
             else if (gameViewCameraDiagnosticCase == 4)
             {
@@ -15096,6 +18942,19 @@ public:
             for (int attempt = 0; attempt < 100 && !std::filesystem::exists(screenshotFile); ++attempt)
                 SDL_Delay(10);
 #if defined(ASTRO_EDITOR_HAS_RENDER3D_SCENE_VIEW)
+            if (maskLitColorSmoke || maskLitTexturedSmoke || maskUnlitColorSmoke)
+            {
+                std::array<wchar_t, 32768> outputPath{};
+                const auto outputLength = GetEnvironmentVariableW(L"ASTRO_EDITOR_SCREENSHOT_OUTPUT",
+                    outputPath.data(), static_cast<DWORD>(outputPath.size()));
+                if (outputLength > 0 && outputLength < outputPath.size())
+                {
+                    const std::filesystem::path outputFile(outputPath.data());
+                    std::filesystem::create_directories(outputFile.parent_path());
+                    std::filesystem::copy_file(screenshotFile, outputFile,
+                        std::filesystem::copy_options::overwrite_existing);
+                }
+            }
             if (runtimeBgfxGameViewTextureSmoke)
             {
                 std::array<wchar_t, 32768> outputPath{};
@@ -15132,23 +18991,45 @@ public:
             }
             if (framebufferReadbackSmoke)
             {
-                const bool compareSceneView = !runtimeBgfxGameViewTextureSmoke;
-                const bool compareGameView = runtimeBgfxDirectionalLightSmoke || runtimeBgfxGameViewTextureSmoke;
+                const bool compareSceneView = !runtimeBgfxGameViewTextureSmoke
+                    && !runtimeBgfxGameViewMaskVertexColorSmoke;
+                const bool compareGameView = runtimeBgfxDirectionalLightSmoke || runtimeBgfxGameViewTextureSmoke
+                    || runtimeBgfxGameViewMaskVertexColorSmoke;
                 const std::size_t sceneMinimumMatchPermille = directionalLightNoLightSmoke ? 995 : 985;
                 const auto sceneComparison = compareSceneView && sceneViewRectValid
                     ? smokeCompareFramebufferReadback(screenshotFile, sceneViewRectNormalized,
                         sceneViewReadbackPixels, sceneViewReadbackWidth, sceneViewReadbackHeight,
-                        bgfx::getCaps()->originBottomLeft, sceneMinimumMatchPermille)
+                        bgfx::getCaps()->originBottomLeft, sceneMinimumMatchPermille,
+                        alphaMaskBoundaryCase == 1 || maskLitShaderSmoke || maskUnlitColorSmoke)
                     : FramebufferReadbackComparison{};
                 const auto gameComparison = compareGameView && gameViewRectValid
                     ? smokeCompareFramebufferReadback(screenshotFile, gameViewRectNormalized,
                         gameViewReadbackPixels, gameViewReadbackWidth, gameViewReadbackHeight,
-                        bgfx::getCaps()->originBottomLeft)
+                        bgfx::getCaps()->originBottomLeft, 995,
+                        (runtimeBgfxGameViewTextureSmoke || runtimeBgfxGameViewMaskVertexColorSmoke)
+                            && runtimeBgfxSmokeAlphaMask())
                     : FramebufferReadbackComparison{};
+                if ((alphaMaskBoundaryCase == 1 || maskLitShaderSmoke || maskUnlitColorSmoke)
+                    && sceneComparison.samples != 0)
+                {
+                    const auto& acceptedMaskProbe = sceneComparison.tapSamples.back();
+                    if (acceptedMaskProbe.targetBgra[3] != 255 || acceptedMaskProbe.screenBgra[3] != 255)
+                        throw std::runtime_error("A MASK fragment at the accepted cutoff must compose as opaque in Scene View");
+                }
+                if ((runtimeBgfxGameViewMaskVertexColorSmoke || runtimeBgfxGameViewLitMaskTexturedSmoke)
+                    && gameComparison.samples != 0)
+                {
+                    const auto& acceptedMaskProbe = gameComparison.tapSamples.back();
+                    if (acceptedMaskProbe.targetBgra[3] != 255 || acceptedMaskProbe.screenBgra[3] != 255)
+                        throw std::runtime_error("A Runtime MASK vertex-color fragment must compose as opaque in Game View");
+                }
                 const char* readbackCase = directionalLightNoLightSmoke ? "directional-no-light"
                     : runtimeBgfxVulkanGameViewTextureSmoke ? "game-vulkan-texture"
-                    : runtimeBgfxGameViewTextureSmoke
-                        ? (SDL_getenv("ASTRO_RUNTIME_BGFX_MASK_SMOKE") ? "game-mask" : "game-texture")
+                    : (runtimeBgfxGameViewTextureSmoke || runtimeBgfxGameViewMaskVertexColorSmoke)
+                        ? (runtimeBgfxSmokeAlphaMask() ? "game-mask" : "game-texture")
+                    : maskLitColorSmoke ? "scene-mask-lit-color"
+                    : maskLitTexturedSmoke ? "scene-mask-lit-textured"
+                    : maskUnlitColorSmoke ? "scene-mask-unlit-color"
                     : alphaMaskBoundaryCase == 1 ? "scene-mask-equal" : "scene-alpha-blend";
                 std::cout << "[editor] framebufferReadback case=" << readbackCase
                     << " scene=";
@@ -15163,6 +19044,66 @@ public:
                 else std::cout << "not-checked";
                 std::cout << " sceneThreshold=" << (sceneMinimumMatchPermille / 10.0)
                     << "% gameThreshold=99.5% channelTolerance=8/255";
+                if (alphaMaskBoundaryCase == 1 || maskLitShaderSmoke || maskUnlitColorSmoke)
+                    std::cout << " sceneAlpha=checked";
+                if ((runtimeBgfxGameViewTextureSmoke || runtimeBgfxGameViewMaskVertexColorSmoke)
+                    && runtimeBgfxSmokeAlphaMask())
+                    std::cout << " gameAlpha=checked";
+                if (maskLitColorSmoke || maskLitTexturedSmoke)
+                {
+                    const auto litColorCount = sceneTarget.frameLitMaskColorSubmissions();
+                    const auto litTexturedCount = sceneTarget.frameLitMaskTexturedSubmissions();
+                    std::cout << " sceneLitMaskColor=" << litColorCount
+                        << " sceneLitMaskTextured=" << litTexturedCount;
+                    if ((maskLitColorSmoke && (litColorCount != 1 || litTexturedCount != 0))
+                        || (maskLitTexturedSmoke && (litColorCount != 0 || litTexturedCount != 1)))
+                        throw std::runtime_error("Scene View lit MASK smoke did not submit the requested shader path");
+                }
+                if (maskUnlitColorSmoke)
+                {
+                    const auto colorCount = sceneTarget.frameUnlitMaskColorSubmissions();
+                    const auto texturedCount = sceneTarget.frameUnlitMaskTexturedSubmissions();
+                    std::cout << " sceneUnlitMaskColor=" << colorCount
+                        << " sceneUnlitMaskTextured=" << texturedCount;
+                    if (colorCount != 1 || texturedCount != 0)
+                        throw std::runtime_error("Scene View unlit MASK smoke did not submit the requested vertex-color shader path");
+                }
+                if (compareSceneView && !sceneComparison.valid)
+                {
+                    int diagnosticLogicalWidth = 0, diagnosticLogicalHeight = 0;
+                    int diagnosticPixelWidth = 0, diagnosticPixelHeight = 0;
+                    SDL_GetWindowSize(window, &diagnosticLogicalWidth, &diagnosticLogicalHeight);
+                    SDL_GetWindowSizeInPixels(window, &diagnosticPixelWidth, &diagnosticPixelHeight);
+                    std::cout << " sceneTarget=" << sceneComparison.targetWidth << 'x' << sceneComparison.targetHeight
+                        << " screen=" << sceneComparison.screenWidth << 'x' << sceneComparison.screenHeight
+                        << " rect=" << sceneComparison.screenRectX << ',' << sceneComparison.screenRectY
+                        << '+' << sceneComparison.screenRectWidth << 'x' << sceneComparison.screenRectHeight
+                        << " windowLogical=" << diagnosticLogicalWidth << 'x' << diagnosticLogicalHeight
+                        << " windowPixels=" << diagnosticPixelWidth << 'x' << diagnosticPixelHeight
+                        << " displayScale=" << SDL_GetWindowDisplayScale(window)
+                        << " pixelDensity=" << SDL_GetWindowPixelDensity(window)
+                        << " uiScale=" << uiScalePolicy_->appliedScale()
+                        << " rowMatches=";
+                    for (std::size_t row = 0; row < sceneComparison.rowMatches.size(); ++row)
+                    {
+                        if (row) std::cout << ',';
+                        std::cout << sceneComparison.rowMatches[row];
+                    }
+                    std::cout << " probesBGRA=";
+                    for (std::size_t probe = 0; probe < sceneComparison.tapSamples.size(); ++probe)
+                    {
+                        if (probe) std::cout << ';';
+                        const auto& sample = sceneComparison.tapSamples[probe];
+                        std::cout << sample.gridX << ',' << sample.gridY << '@'
+                            << sample.targetX << ',' << sample.targetY << ':'
+                            << unsigned(sample.targetBgra[0]) << ',' << unsigned(sample.targetBgra[1]) << ','
+                            << unsigned(sample.targetBgra[2]) << ',' << unsigned(sample.targetBgra[3])
+                            << "/screen@" << sample.screenX << ','
+                            << sample.screenY << '=' << unsigned(sample.screenBgra[0]) << ','
+                            << unsigned(sample.screenBgra[1]) << ',' << unsigned(sample.screenBgra[2]) << ','
+                            << unsigned(sample.screenBgra[3]);
+                    }
+                }
                 if (compareGameView && !gameComparison.valid)
                     std::cout << " gameAlternateOrientation=" << gameComparison.alternateOrientationMatched
                         << '/' << gameComparison.samples << " maxDelta="
@@ -15227,6 +19168,8 @@ public:
                             << " cameraDriven=" << gameTarget.frameCameraDriven()
                             << " submissions=" << gameTarget.frameRuntimeBgfxSubmissions()
                             << " textureSubmissions=" << gameTarget.frameRuntimeBgfxTextureSubmissions()
+                            << " litMaskColor=" << gameTarget.frameRuntimeBgfxLitMaskColorSubmissions()
+                            << " litMaskTextured=" << gameTarget.frameRuntimeBgfxLitMaskTexturedSubmissions()
                             << " texturePixels=" << runtimeBgfxGameViewTexturePixels
                             << " sourceTexturePixels=" << runtimeBgfxGameViewSourceTexturePixels << '\n';
                     if (!vulkanGameViewTapSmoke)
@@ -15254,6 +19197,7 @@ public:
             if (!vulkanSceneViewOnlySmoke && !compactMaskTransition
                 && !runtimeBgfxGameViewSmoke && !runtimeBgfxGameViewTextureSmoke
                 && !runtimeBgfxDirectionalLightSmoke && !codexReviewSmoke && !multiTransformInspectorSmoke
+                && !aiGameTesterSmoke
                 && !smokeScreenshotContainsSpriteColors(screenshotFile))
                 throw std::runtime_error("Scene/Game visual regression failed: screenshot lacks sprite colors");
 #if defined(ASTRO_EDITOR_HAS_RENDER3D_SCENE_VIEW)
@@ -15287,6 +19231,8 @@ public:
             runtimeBgfxGameViewTexturePixels = runtimeBgfxGameViewTextureSmoke && gameViewRectValid
                 ? smokeScreenshotSceneViewBaseColorPixels(screenshotFile, gameViewRectNormalized) : 0;
             runtimeBgfxGameViewSourceTexturePixels = runtimeBgfxGameViewTextureSmoke && gameViewRectValid
+                ? smokeScreenshotSceneViewBaseColorPixels(screenshotFile, gameViewRectNormalized, true) : 0;
+            runtimeBgfxGameViewMaskColorPixels = runtimeBgfxGameViewMaskVertexColorSmoke && gameViewRectValid
                 ? smokeScreenshotSceneViewBaseColorPixels(screenshotFile, gameViewRectNormalized, true) : 0;
             runtimeBgfxDirectionalLightPixels = runtimeBgfxDirectionalLightSmoke
                 && !runtimeBgfxPointLightSmoke
@@ -15431,9 +19377,13 @@ public:
                     + std::to_string(gameTarget.frameRuntimeBgfxSubmissions()) + " textures="
                     + std::to_string(gameTarget.frameRuntimeBgfxTextureSubmissions()) + " cache="
                     + std::to_string(gameTarget.runtimeBgfxCachedTextureCount()));
-            if (runtimeBgfxGameViewTextureSmoke && runtimeBgfxGameViewSourceTexturePixels < 64)
+            if (runtimeBgfxGameViewTextureSmoke && !runtimeBgfxGameViewLitMaskTexturedSmoke
+                && runtimeBgfxGameViewSourceTexturePixels < 64)
                 throw std::runtime_error("Runtime BGFX Game View source glTF texture produced too few cyan pixels: "
                     + std::to_string(runtimeBgfxGameViewSourceTexturePixels));
+            if (runtimeBgfxGameViewMaskVertexColorSmoke && runtimeBgfxGameViewMaskColorPixels < 64)
+                throw std::runtime_error("Runtime BGFX vertex-color MASK produced too few visible pixels: "
+                    + std::to_string(runtimeBgfxGameViewMaskColorPixels));
             sceneViewPrimitiveMaterialPixels = primitiveMaterialSmoke && sceneViewRectValid
                 ? smokeScreenshotPrimitiveMaterialPixels(screenshotFile, sceneViewRectNormalized) : 0;
             if (vulkanSceneViewOnlySmoke)
@@ -15483,11 +19433,11 @@ public:
                 sceneViewAlphaSpatialCounts = smokeScreenshotSceneViewAlphaSpatialCounts(
                     screenshotFile, sceneViewRectNormalized);
             if (!runtimeBgfxGameViewSmoke && !runtimeBgfxGameViewTextureSmoke
-                && !runtimeBgfxDirectionalLightSmoke && sceneViewWhitePixels < 32)
+                && !runtimeBgfxDirectionalLightSmoke && !multiTransformInspectorSmoke && sceneViewWhitePixels < 32)
                 throw std::runtime_error("Editor Scene View visual smoke found too few white mesh pixels in the rendered viewport: "
                     + std::to_string(sceneViewWhitePixels));
             if (!runtimeBgfxGameViewSmoke && !runtimeBgfxGameViewTextureSmoke
-                && !runtimeBgfxDirectionalLightSmoke && sceneViewBaseColorPixels < 32)
+                && !runtimeBgfxDirectionalLightSmoke && !multiTransformInspectorSmoke && sceneViewBaseColorPixels < 32)
                 throw std::runtime_error("Editor Scene View visual smoke found too few base-color texture pixels: "
                     + std::to_string(sceneViewBaseColorPixels));
             if (!runtimeBgfxDirectionalLightSmoke
@@ -15496,7 +19446,8 @@ public:
                 || sceneTarget.frameAlphaModeSubmissions(astro::assets::MaterialAlphaMode::Blend) == 0))
                 throw std::runtime_error("Editor Scene View alpha smoke did not submit all OPAQUE/MASK/BLEND queues");
             if (!runtimeBgfxGameViewTextureSmoke && !runtimeBgfxGameViewSmoke
-                && !runtimeBgfxDirectionalLightSmoke
+                && !runtimeBgfxDirectionalLightSmoke && !multiTransformInspectorSmoke
+                && !aiGameTesterSmoke
                 && (alphaMaskBoundaryCase < 0 || alphaMaskBoundaryCase == 0) && sceneViewBlendPixels < 32)
                 throw std::runtime_error("Editor Scene View alpha smoke did not capture the expected translucent cyan overlap: "
                     + std::to_string(sceneViewBlendPixels) + " rect=" + std::to_string(sceneViewRectNormalized[0]) + ","
@@ -15505,8 +19456,8 @@ public:
                     + std::to_string(sceneTarget.frameAlphaModeSubmissions(astro::assets::MaterialAlphaMode::Opaque)) + "/"
                     + std::to_string(sceneTarget.frameAlphaModeSubmissions(astro::assets::MaterialAlphaMode::Mask)) + "/"
                     + std::to_string(sceneTarget.frameAlphaModeSubmissions(astro::assets::MaterialAlphaMode::Blend)));
-            if ((alphaMaskBoundaryCase == 0 && sceneViewMaskPixels >= 8)
-                || (alphaMaskBoundaryCase > 0 && sceneViewMaskPixels < 32))
+            if (!maskLitShaderSmoke && ((alphaMaskBoundaryCase == 0 && sceneViewMaskPixels >= 8)
+                || (alphaMaskBoundaryCase > 0 && sceneViewMaskPixels < 32)))
                 throw std::runtime_error("Editor Scene View MASK cutoff pixel check failed for case "
                     + std::to_string(alphaMaskBoundaryCase) + ": magentaPixels="
                     + std::to_string(sceneViewMaskPixels));
@@ -15536,7 +19487,8 @@ public:
             constexpr std::uint32_t expectedSourceSamplerFlags = BGFX_SAMPLER_U_MIRROR | BGFX_SAMPLER_V_CLAMP
                 | BGFX_SAMPLER_MIN_POINT | BGFX_SAMPLER_MAG_POINT;
             constexpr std::uint32_t expectedProjectSamplerFlags = BGFX_SAMPLER_U_MIRROR | BGFX_SAMPLER_MAG_POINT;
-            if (!runtimeBgfxDirectionalLightSmoke && (sceneTarget.frameSourceSamplerSubmissions() == 0
+            if (!runtimeBgfxDirectionalLightSmoke && !maskLitShaderSmoke && !maskUnlitColorSmoke
+                && (sceneTarget.frameSourceSamplerSubmissions() == 0
                 || sceneTarget.frameTextureTransformSubmissions() == 0
                 || sceneTarget.lastSourceSamplerFlags() != expectedSourceSamplerFlags
                 || sceneTarget.frameProjectSamplerSubmissions() == 0
@@ -15563,13 +19515,33 @@ public:
                 && (gameTarget.runtimeBgfxAdapterUsed() || gameTarget.frameRuntimeBgfxSubmissions() != 0
                     || gameTarget.frameTexturedMeshSubmissions() == 0))
                 throw std::runtime_error("Runtime BGFX Game View did not fall back to the Editor renderer for textured materials");
-            if (runtimeBgfxGameViewTextureSmoke
+            if (runtimeBgfxGameViewTextureSmoke && !runtimeBgfxGameViewLitMaskTexturedSmoke
                 && (playSession.runtimeScene() == runtimeBgfxGameViewAuthoringScene.operator->()
                     || !gameTarget.runtimeBgfxAdapterUsed() || gameTarget.frameRuntimeBgfxSubmissions() != 2
                     || gameTarget.frameRuntimeBgfxTextureSubmissions() != 2
                     || gameTarget.runtimeBgfxCachedTextureCount() != 2
                     || runtimeBgfxGameViewTexturePixels < 64))
                 throw std::runtime_error("Runtime BGFX Game View did not submit the opaque project texture on its Play copy");
+            if (runtimeBgfxGameViewMaskVertexColorSmoke
+                && (playSession.runtimeScene() == runtimeBgfxGameViewAuthoringScene.operator->()
+                    || !gameTarget.runtimeBgfxAdapterUsed() || gameTarget.frameRuntimeBgfxSubmissions() != 1
+                    || gameTarget.frameRuntimeBgfxTextureSubmissions() != 0
+                    || gameTarget.runtimeBgfxCachedMeshCount() != 1
+                    || gameTarget.runtimeBgfxCachedTextureCount() != 0
+                    || runtimeBgfxGameViewMaskColorPixels < 64))
+                throw std::runtime_error("Runtime BGFX Game View MASK vertex-color fixture did not use one untextured adapter submission");
+            if (runtimeBgfxGameViewLitMaskColorSmoke
+                && (gameTarget.frameRuntimeBgfxLitMaskColorSubmissions() != 1
+                    || gameTarget.frameRuntimeBgfxLitMaskTexturedSubmissions() != 0))
+                throw std::runtime_error("Runtime BGFX lit MASK vertex-color fixture did not use one lit color shader submission");
+            if (runtimeBgfxGameViewLitMaskTexturedSmoke
+                && (gameTarget.frameRuntimeBgfxLitMaskColorSubmissions() != 0
+                    || gameTarget.frameRuntimeBgfxLitMaskTexturedSubmissions() != 1
+                    || gameTarget.frameRuntimeBgfxSubmissions() != 1
+                    || gameTarget.frameRuntimeBgfxTextureSubmissions() != 1
+                    || gameTarget.runtimeBgfxCachedTextureCount() != 1
+                    || runtimeBgfxGameViewTexturePixels < 64))
+                throw std::runtime_error("Runtime BGFX lit MASK textured fixture did not use one lit textured shader submission");
 #endif
 #if defined(ASTRO_EDITOR_HAS_PUZZLE_RUNTIME)
             if (!puzzleCampaignCatalogDrawn || !puzzleCampaignAuthoringDrawn
@@ -15683,7 +19655,20 @@ public:
                 if (multiTransformInspectorSmokePhase != 3 || !multiTransformSmokeApplied
                     || !multiTransformSmokeUndoRedo || !multiTransformKeyboardDraftOnly
                     || !multiTransformStaleDraftBlocked || !multiTransformSelectionDraftDiscarded
-                    || !multiTransformSelectionDiscardMessageShown || !first || !second
+                    || !multiTransformSelectionDiscardMessageShown
+                    || !multiTransformSameCountSelectionDraftDiscarded
+                    || !multiTransformSameCountSelectionDiscardMessageShown
+                    || !multiTransformDeletedSelectionDraftDiscarded
+                    || !multiTransformDeleteDiscardMessageShown
+                    || !multiTransformDeletedEntityUndoRestored
+                    || !multiTransformDeletedDescendantRemoved
+                    || !multiTransformDeletedSubtreeUndoRestored || !first || !second
+                    || !scene.find(multiTransformSmokeEntity)
+                    || !scene.find(multiTransformSmokeDescendantEntity)
+                    || scene.find(multiTransformSmokeDescendantEntity)->parent != multiTransformSmokeEntity
+                    || !scene.transform(multiTransformSmokeDescendantEntity)
+                    || scene.transform(multiTransformSmokeDescendantEntity)->id != multiTransformSmokeDescendantTransformId
+                    || scene.transform(multiTransformSmokeDescendantEntity)->value != multiTransformSmokeDescendantTransform
                     || first->value.position.x != 12.5 || second->value.position.x != 12.5
                     || first->value.position.y != multiTransformSmokeOriginals[0].position.y
                     || second->value.position.y != multiTransformSmokeOriginals[1].position.y
@@ -15700,7 +19685,14 @@ public:
                         + std::to_string(multiTransformKeyboardDraftOnly) + " staleBlocked="
                         + std::to_string(multiTransformStaleDraftBlocked) + " selectionDiscarded="
                         + std::to_string(multiTransformSelectionDraftDiscarded) + " discardNotice="
-                        + std::to_string(multiTransformSelectionDiscardMessageShown) + " first="
+                        + std::to_string(multiTransformSelectionDiscardMessageShown) + " sameCountDiscarded="
+                        + std::to_string(multiTransformSameCountSelectionDraftDiscarded) + " sameCountNotice="
+                        + std::to_string(multiTransformSameCountSelectionDiscardMessageShown) + " deletedDiscarded="
+                        + std::to_string(multiTransformDeletedSelectionDraftDiscarded) + " deleteNotice="
+                        + std::to_string(multiTransformDeleteDiscardMessageShown) + " deleteUndoRestored="
+                        + std::to_string(multiTransformDeletedEntityUndoRestored) + " subtreeDeleted="
+                        + std::to_string(multiTransformDeletedDescendantRemoved) + " subtreeUndoRestored="
+                        + std::to_string(multiTransformDeletedSubtreeUndoRestored) + " first="
                         + (first ? std::to_string(first->value.position.x) + "," + std::to_string(first->value.position.y) : "missing")
                         + " second=" + (second ? std::to_string(second->value.position.x) + "," + std::to_string(second->value.position.y) : "missing")
                         + " ids=" + (first ? std::to_string(first->id) : "missing") + "/"
@@ -15848,6 +19840,16 @@ public:
                   << " undo=" << undoShortcuts << " redo=" << redoShortcuts << " save=" << saveShortcuts << '\n';
         if (smoke)
         {
+            if (aiGameTesterAnyCaseVisualSmoke)
+                std::cout << "[editor] caseVisualProgress phase=" << aiGameTesterCaseVisualSmokePhase
+                    << " suiteVisual=" << aiGameTesterAutoVisualSuiteSmokePassed
+                    << " preview=" << aiGameSuitePuzzlePreviewCase.has_value()
+                    << " compare=" << aiGameSuiteVisualCompareCase.has_value()
+                    << " screenshotPending=" << aiGameTesterScreenshotPending
+                    << " readbackPending=" << aiGameViewReadbackPending
+                    << " caseVisualPassed=" << aiGameTesterAutoPuzzleCaseVisualSmokePassed
+                    << " baselinePreserved=" << aiGameTesterAutoPuzzleCaseBaselinePreserved
+                    << " evidenceSaved=" << aiGameTesterAutoPuzzleCaseEvidenceSaved << '\n';
             if (windowGeometrySmoke && !windowGeometrySmokePassed_)
                 throw std::runtime_error("SDL window geometry integration smoke did not complete");
             if (monitorDpiSmoke && !monitorTransitionSmokePassed_)
@@ -15880,6 +19882,40 @@ public:
                       << " windowGeometryEvent=" << (windowGeometrySmokePassed_ ? "passed" : "not-requested")
                       << " mixedDpiTransition=" << (monitorTransitionSmokePassed_ ? "passed" : "not-requested")
                       << " highPixelDensityRequested=" << requestedHighPixelDensity_ << '\n';
+            const bool workspaceDockLayoutSmoke = multiTransformInspectorSmoke
+                || (workspaceLayout_.compact
+                    && maskMipPattern == SmokeMaskMipPattern::CutoffTransitionRamp)
+                || (requestedHighPixelDensity_
+                    && maskMipPattern == SmokeMaskMipPattern::CutoffTransitionRamp);
+            if (workspaceDockLayoutSmoke)
+            {
+                const auto* gameViewWindow = ImGui::FindWindowByName(tr("Game View"));
+                const auto* hierarchyWindow = ImGui::FindWindowByName(tr("Hierarchy"));
+                const auto* visualLogicWindow = ImGui::FindWindowByName(tr("Visual Logic"));
+                if (!gameViewWindow || !gameViewWindow->DockNode || !hierarchyWindow
+                    || !hierarchyWindow->DockNode || !visualLogicWindow || !visualLogicWindow->DockNode)
+                    throw std::runtime_error("Workspace smoke could not resolve the docked Game View, Hierarchy and Visual Logic panes");
+                const auto* gameNode = gameViewWindow->DockNode;
+                const auto* hierarchyNode = hierarchyWindow->DockNode;
+                const auto* logicNode = visualLogicWindow->DockNode;
+                const auto overlaps = [](const ImGuiDockNode& lhs, const ImGuiDockNode& rhs)
+                {
+                    return lhs.Pos.x < rhs.Pos.x + rhs.Size.x && lhs.Pos.x + lhs.Size.x > rhs.Pos.x
+                        && lhs.Pos.y < rhs.Pos.y + rhs.Size.y && lhs.Pos.y + lhs.Size.y > rhs.Pos.y;
+                };
+                const float minGameWidth = workspaceLayout_.compact ? 265.0f : 295.0f;
+                const float minPanelHeight = workspaceLayout_.compact ? 130.0f : 240.0f;
+                if (gameNode->Size.x < minGameWidth || gameNode->Size.y < minPanelHeight
+                    || logicNode->Size.x < 200.0f || overlaps(*gameNode, *hierarchyNode))
+                    throw std::runtime_error("Workspace Game View dock proportions are too small or overlap Hierarchy: game="
+                        + std::to_string(gameNode->Size.x) + "x" + std::to_string(gameNode->Size.y)
+                        + " logic=" + std::to_string(logicNode->Size.x)
+                        + " compact=" + std::to_string(workspaceLayout_.compact));
+                std::cout << "[editor] workspaceDockGameView=" << gameNode->Size.x << 'x' << gameNode->Size.y
+                    << " visualLogic=" << logicNode->Size.x << 'x' << logicNode->Size.y
+                    << " hierarchyOverlap=" << overlaps(*gameNode, *hierarchyNode)
+                    << " paneFraction=" << workspaceLayout_.gameViewPaneFraction << '\n';
+            }
         }
 #if defined(ASTRO_EDITOR_HAS_RENDER3D_SCENE_VIEW)
         if (smoke)
@@ -15905,6 +19941,9 @@ public:
                             ? runtimeBgfxSmokeMipFilter() : 0)
                        << " runtimeBgfxGameViewTexturePixels=" << runtimeBgfxGameViewTexturePixels
                        << " runtimeBgfxGameViewSourceTexturePixels=" << runtimeBgfxGameViewSourceTexturePixels
+                       << " runtimeBgfxGameViewLitMaskColorSubmissions=" << gameTarget.frameRuntimeBgfxLitMaskColorSubmissions()
+                       << " runtimeBgfxGameViewLitMaskTexturedSubmissions=" << gameTarget.frameRuntimeBgfxLitMaskTexturedSubmissions()
+                       << " runtimeBgfxGameViewMaskColorPixels=" << runtimeBgfxGameViewMaskColorPixels
                        << " runtimeBgfxDirectionalLightPixels=" << runtimeBgfxDirectionalLightPixels
                        << " runtimeBgfxPointLightPixels=" << runtimeBgfxPointLightPixels
                        << " sceneViewDirectionalLightPixels=" << sceneViewDirectionalLightPixels
@@ -16000,6 +20039,54 @@ public:
                 throw std::runtime_error("Could not restore the main Scene View after primitive smoke: " + restoreError);
         }
 #endif
+#if defined(ASTRO_EDITOR_HAS_AI_GAME_TESTER)
+        bool aiGameTesterEvidenceSmokePassed = !aiGameTesterEvidenceSmoke;
+        bool aiGameTesterVisualBaselineSmokeRequired = aiGameTesterGameViewEvidenceSmoke;
+        if (!aiGameTesterVisualBaselineSmokeRequired) aiGameTesterVisualBaselineSmokePassed = true;
+        if (aiGameTesterEvidenceSmoke)
+        {
+            const auto expectedDirectory = activeProjectRoot / ".astro" / "AIReports";
+            std::ifstream evidenceInput(aiLatestEvidencePath, std::ios::binary);
+            const bool evidenceOpened = static_cast<bool>(evidenceInput);
+            std::string header;
+            std::string provider;
+            if (evidenceInput) { std::getline(evidenceInput, header); std::getline(evidenceInput, provider); }
+            const std::string remainingReport{std::istreambuf_iterator<char>{evidenceInput},
+                std::istreambuf_iterator<char>{}};
+            const auto screenshotName = aiGameTesterGameViewEvidenceSmoke ? "game-view.tga" : "editor-window.tga";
+            const auto screenshotArtifact = aiLatestEvidencePath.parent_path() / screenshotName;
+            std::error_code screenshotError;
+            const auto screenshotBytes = std::filesystem::file_size(screenshotArtifact, screenshotError);
+            aiGameTesterEvidenceSmokePassed = aiGameTesterEvidenceActionTriggered
+                && aiGameTesterScreenshotActionTriggered && !aiGameTesterScreenshotPending
+                && aiLatestEvidenceProjectRoot == activeProjectRoot
+                && !aiLatestEvidencePath.empty()
+                && aiLatestEvidencePath.parent_path().parent_path() == expectedDirectory
+                && header == "ASTRO_AI_GAME_TEST_REPORT 1"
+                && provider.starts_with("provider ")
+                && remainingReport.find(std::string{"attachment screenshot "} + screenshotName + "\n")
+                    != std::string::npos
+                && aiGameTesterScreenshotKind == (aiGameTesterGameViewEvidenceSmoke
+                    ? astro::ai::GameTestScreenshotKind::GameView
+                    : astro::ai::GameTestScreenshotKind::EditorWindow)
+                && aiGameTesterVisualBaselineSmokePassed
+                && (!aiGameTesterGameViewEvidenceSmoke
+                    || (remainingReport.find("passed true\n") != std::string::npos
+                        && remainingReport.find("log Visual baseline passed: game-view, dimensions=")
+                            != std::string::npos))
+                && !screenshotError && screenshotBytes > 18;
+            std::cout << "[editor-ai-game-tester-evidence] actionTriggered=" << aiGameTesterEvidenceActionTriggered
+                << " screenshotCaptured=" << aiGameTesterScreenshotActionTriggered
+                << " screenshotKind=" << (aiGameTesterScreenshotKind == astro::ai::GameTestScreenshotKind::GameView
+                    ? "game-view" : "editor-window")
+                << " screenshotBytes=" << (screenshotError ? 0 : screenshotBytes)
+                << " saved=" << evidenceOpened << " valid=" << aiGameTesterEvidenceSmokePassed
+                << " provider=" << provider
+                << " latestVariant=" << aiLatestEvidenceReport.index()
+                << " projectMatches=" << (aiLatestEvidenceProjectRoot == activeProjectRoot)
+                << " running=" << aiGameTesterJob.running << '\n';
+        }
+#endif
         // Smoke/benchmark own this temporary project and remove only its paths.
         if (smoke || benchmark)
         {
@@ -16011,12 +20098,16 @@ public:
             std::error_code ignored;
             std::filesystem::remove(currentScenePath, ignored);
             std::filesystem::remove_all(smokeDirectory / "Assets", ignored);
+            std::filesystem::remove_all(smokeDirectory / "editor", ignored);
+            std::filesystem::remove_all(smokeDirectory / "engine", ignored);
             std::filesystem::remove_all(smokeDirectory / "Scripts", ignored);
             std::filesystem::remove_all(smokeDirectory / "Library", ignored);
             std::filesystem::remove_all(smokeDirectory / ".astro", ignored);
             std::filesystem::remove_all(smokeDirectory / "Scenes", ignored);
+            std::filesystem::remove_all(smokeDirectory / "AI", ignored);
             std::filesystem::remove_all(smokeDirectory / "puzzle-saves", ignored);
             std::filesystem::remove_all(smokeDirectory / "Puzzle", ignored);
+            std::filesystem::remove_all(smokeDirectory / "Tests", ignored);
             std::filesystem::remove_all(smokeDirectory / "puzzle-preview-target", ignored);
             std::filesystem::remove_all(smokeDirectory / "puzzle-recovery-target", ignored);
             std::filesystem::remove_all(smokeDirectory / "puzzle-invalid-journal-target", ignored);
@@ -16035,21 +20126,66 @@ public:
                 << " drawCalls=" << bgfx::getStats()->numDraw << '\n';
             return expectedRenderer && bgfx::getStats()->numDraw > 0 && frames == 4 ? 0 : 1;
         }
-        const int smokeCompletionFrame = lightInspectorPointerSmoke ? 260 : inspectCopyDialog ? 140 : 140;
+        const int smokeCompletionFrame = lightInspectorPointerSmoke ? 260
+            : aiGameTesterAnyCaseVisualSmoke ? 900 : inspectCopyDialog ? 140 : 140;
+        if (codexPlanFileSmoke)
+            std::cout << "[editor-codex-plan-review] phase=" << codexPlanFileSmokePhase
+                << " previewReadOnly=" << codexPlanFilePreviewReadOnly
+                << " projectRootShown=" << codexPlanFileProjectRootShown
+                << " diffShown=" << codexPlanFileDiffShown
+                << " pending=" << codexPlanReview.hasPending()
+                << " entity2=" << (scene.find(2) ? scene.find(2)->name : "<missing>")
+                << " primitive=" << (scene.primitiveRenderer(codexPlanFilePrimitiveEntity)
+                    ? static_cast<unsigned int>(scene.primitiveRenderer(codexPlanFilePrimitiveEntity)->primitive) : 0u)
+                << " primitiveVisible=" << (scene.primitiveRenderer(codexPlanFilePrimitiveEntity)
+                    ? scene.primitiveRenderer(codexPlanFilePrimitiveEntity)->visible : false) << '\n';
+        if (codexCSharpChangeSmoke)
+            std::cout << "[editor-codex-csharp-change] phase=" << codexCSharpChangeSmokePhase
+                << " previewReadOnly=" << codexCSharpChangePreviewReadOnly
+                << " applied=" << codexCSharpChangeApplied
+                << " pending=" << csharpCodeChangeReview.pending().has_value() << '\n';
+        if (codexNativeOptimizationProposalSmoke)
+            std::cout << "[editor-native-optimization-proposal] phase=" << codexNativeOptimizationProposalSmokePhase
+                << " sourceReadOnly=" << codexNativeOptimizationProposalSourceReadOnly
+                << " diffShown=" << codexNativeOptimizationProposalDiffShown
+                << " pending=" << nativeOptimizationProposalPreview.has_value() << '\n';
+#if defined(ASTRO_EDITOR_HAS_AI_GAME_TESTER)
+        if (aiGameTesterCancellationSmoke)
+            std::cout << "[editor] aiGameTesterCancelSmoke clicked=" << aiGameTesterCancelButtonClicked
+                << " phase=" << aiGameTesterCancelSmokePhase << " running=" << aiGameTesterJob.running
+                << " cancelled=" << (aiGameTesterJob.message == tr("Test cancelled"))
+                << " message=" << aiGameTesterJob.message << '\n';
+#endif
         return smoke && !(frames == smokeCompletionFrame
             && docked && rendered && sceneViewFrames > 0 && gameViewFrames > 0
             && activeProject == "Smoke project Ω"
             && scene.entities().size() == static_cast<std::size_t>(gameViewCameraDiagnosticCase == 0 ? 8
                 : gameViewCameraDiagnosticCase == 3 ? 10 : 9) + (codexPrimitiveCreationSmoke ? 1u : 0u)
+                    + (codexPlanFileSmoke ? 1u : 0u)
+                    + (maskLitShaderSmoke ? 1u : 0u)
                     + (codexReparentReviewSmoke ? 1u : 0u)
                     + (hierarchyReparentSmoke ? 1u : 0u)
                     + (hierarchyReparentManySmoke ? 3u : 0u)
-                    + (multiTransformInspectorSmoke ? 1u : 0u)
+                    + (multiTransformInspectorSmoke ? 2u : 0u)
             && scene.find(1)->name == "Edited Root Ω"
             && (!codexChangeReviewSmoke || (aiChangeReviewPanelDrawn && aiChangeReviewDiffShown
                 && codexChangeReviewSmokePhase == 5 && codexChangeReviewSmokeEntity != 0
                 && scene.find(codexChangeReviewSmokeEntity)
                 && scene.find(codexChangeReviewSmokeEntity)->name == "AI preview smoke Ω"))
+            && (!codexPlanFileSmoke || (aiChangeReviewPanelDrawn && codexPlanFilePreviewReadOnly
+                && codexPlanFileProjectRootShown && codexPlanFileDiffShown && codexPlanFileSmokePhase == 4
+                && codexPlanFilePrimitiveEntity != 0
+                && scene.primitiveRenderer(codexPlanFilePrimitiveEntity)
+                && scene.primitiveRenderer(codexPlanFilePrimitiveEntity)->primitive
+                    == astro::scene::Primitive3D::Sphere
+                && !scene.primitiveRenderer(codexPlanFilePrimitiveEntity)->visible))
+            && (!codexCSharpChangeSmoke || (aiChangeReviewPanelDrawn && codexCSharpChangePreviewReadOnly
+                && codexCSharpChangeApplied && codexCSharpChangeSmokePhase == 4
+                && !csharpCodeChangeReview.pending()))
+            && (!codexNativeOptimizationProposalSmoke || (aiChangeReviewPanelDrawn
+                && codexNativeOptimizationProposalSourceReadOnly && codexNativeOptimizationProposalDiffShown
+                && codexNativeOptimizationProposalSmokePhase == 4
+                && !nativeOptimizationProposalPreview))
             && (!codexSpriteVisibilitySmoke || (aiChangeReviewPanelDrawn && aiChangeReviewDiffShown
                 && codexChangeReviewSmokePhase == 5 && codexChangeReviewSmokeEntity != 0
                 && scene.spriteRenderer(codexChangeReviewSmokeEntity)
@@ -16106,7 +20242,7 @@ public:
             && sceneTarget.frameMeshSubmissions() == (runtimeBgfxDirectionalLightSmoke ? 2u
                 : primitiveMaterialSmoke ? 7u : 6u)
             && sceneTarget.frameTexturedMeshSubmissions() == (runtimeBgfxDirectionalLightSmoke ? 0u
-                : primitiveMaterialSmoke ? 5u : 4u)
+                : primitiveMaterialSmoke ? 5u : (maskVertexColorSmoke ? 3u : 4u))
             && (!primitiveMaterialSmoke || (sceneTarget.framePrimitiveMaterialSubmissions() > 0
                 && (vulkanSceneViewOnlySmoke || (gameTarget.frameCameraDriven()
                     && gameTarget.framePrimitiveMaterialSubmissions() > 0))))
@@ -16121,8 +20257,10 @@ public:
             && sceneTarget.frameAllApplied() && sceneTarget.cameraDistance() < 1000.0f
             && (runtimeBgfxDirectionalLightSmoke ? std::abs(sceneTarget.cameraFocus().x) < 0.01f
                 : std::abs(sceneTarget.cameraFocus().x + 0.25f) < 0.01f)
-            && (runtimeBgfxGameViewTextureSmoke || runtimeBgfxDirectionalLightSmoke || sceneViewWhitePixels >= 32)
-            && (runtimeBgfxGameViewTextureSmoke || runtimeBgfxDirectionalLightSmoke || sceneViewBaseColorPixels >= 32)
+            && (runtimeBgfxGameViewTextureSmoke || runtimeBgfxDirectionalLightSmoke
+                || multiTransformInspectorSmoke || sceneViewWhitePixels >= 32)
+            && (runtimeBgfxGameViewTextureSmoke || runtimeBgfxDirectionalLightSmoke
+                || multiTransformInspectorSmoke || sceneViewBaseColorPixels >= 32)
 #endif
 #if defined(ASTRO_EDITOR_HAS_RUNTIME_BGFX_3D)
             && (!runtimeBgfxGameViewSmoke || (gameTarget.runtimeBgfxAdapterUsed()
@@ -16131,13 +20269,22 @@ public:
             && (!runtimeBgfxGameViewFallbackSmoke || (!gameTarget.runtimeBgfxAdapterUsed()
                 && gameTarget.frameRuntimeBgfxSubmissions() == 0
                 && gameTarget.frameTexturedMeshSubmissions() > 0))
-            && (!runtimeBgfxGameViewTextureSmoke || (gameTarget.runtimeBgfxAdapterUsed()
+            && (!runtimeBgfxGameViewTextureSmoke || runtimeBgfxGameViewLitMaskTexturedSmoke
+                || (gameTarget.runtimeBgfxAdapterUsed()
                 && gameTarget.frameRuntimeBgfxSubmissions() == 2
                 && gameTarget.frameRuntimeBgfxTextureSubmissions() == 2
                 && gameTarget.runtimeBgfxCachedTextureCount() == 2
                 && gameTarget.runtimeBgfxCachedMipTextureCount() == 1
                 && runtimeBgfxGameViewTexturePixels >= 64
                 && runtimeBgfxGameViewSourceTexturePixels >= 64))
+            && (!runtimeBgfxGameViewLitMaskColorSmoke || (gameTarget.runtimeBgfxAdapterUsed()
+                && gameTarget.frameRuntimeBgfxLitMaskColorSubmissions() == 1
+                && gameTarget.frameRuntimeBgfxLitMaskTexturedSubmissions() == 0))
+            && (!runtimeBgfxGameViewLitMaskTexturedSmoke || (gameTarget.runtimeBgfxAdapterUsed()
+                && gameTarget.frameRuntimeBgfxSubmissions() == 1
+                && gameTarget.frameRuntimeBgfxTextureSubmissions() == 1
+                && gameTarget.frameRuntimeBgfxLitMaskColorSubmissions() == 0
+                && gameTarget.frameRuntimeBgfxLitMaskTexturedSubmissions() == 1))
             && (!runtimeBgfxDirectionalLightSmoke || (gameTarget.runtimeBgfxAdapterUsed()
                 && gameTarget.frameRuntimeBgfxSubmissions() == 1
                 && (directionalLightNoLightSmoke || (runtimeBgfxPointLightSmoke
@@ -16160,14 +20307,181 @@ public:
             && csharpMetadataValidationPanelDrawn
 #endif
             && csharpBuildReport.freshness == astro::assets::ScriptBuildFreshness::Missing
+#if defined(ASTRO_EDITOR_HAS_AI_GAME_TESTER)
+            && (!aiGameTesterSmoke || (aiGameTesterPanelDrawn && !aiGameTesterJob.running
+                && (aiGameTesterCancellationSmoke
+                    ? (aiGameTesterCancelButtonClicked && !aiPuzzleTestReport
+                        && aiGameTesterJob.message == tr("Test cancelled"))
+                    : (aiPuzzleTestReport && aiPuzzleTestReport->passed
+                        && aiPuzzleTestReport->deterministicReplayMatches
+                        && aiPuzzleTestReportProjectRoot == activeProjectRoot))))
+            && (!aiGameTesterSmoke || aiGameTesterCancellationSmoke || aiGameTesterEvidenceSmoke
+                || aiGameTesterAnyCaseVisualSmoke
+                || (aiGameTestSuiteSmokeButtonClicked && aiGameTestSuiteReport
+                    && aiGameTestSuiteReport->passed && aiGameTestSuiteReport->passedCases == 1
+                    && aiGameTestSuiteReport->failedCases == 0
+                    && aiGameTestSuiteReport->cases.size() == 1
+                    && aiGameTestSuiteReport->cases.front().scenarioId == "editor-smoke"
+                    && aiGameTestSuiteReport->cases.front().deterministicReplayMatches
+                    && aiGameTesterAutoVisualSuiteSmokePassed
+                    && aiGameTestSuiteReportProjectRoot == activeProjectRoot))
+            && (!aiGameTesterAnyCaseVisualSmoke || (aiGameTesterCaseVisualSmokePhase == 3
+                && aiGameTestSuiteReport && aiGameTestSuiteReport->cases.size() == 1
+                && aiGameTestSuiteReport->cases.front().scenarioId == caseVisualSmokeScenarioId
+                && aiGameTestSuiteReport->cases.front().visualCompared
+                && !aiGameTestSuiteReport->cases.front().visualPassed
+                && aiGameTestSuiteReport->cases.front().visualDifferentPixels > 55
+                && aiGameTestSuiteReport->cases.front().visualComparedPixels > 0
+                && aiGameTestSuiteReport->cases.front().visualMaxChannelDifference > 8
+                && !aiGameTestSuiteReport->passed
+                && aiGameTestSuiteReport->passedCases == 0
+                && aiGameTestSuiteReport->failedCases == 1
+                && aiGameTesterAutoPuzzleCaseVisualSmokePassed
+                && aiGameTesterAutoPuzzleCaseBaselinePreserved
+                && aiGameTesterAutoPuzzleCaseEvidenceSaved
+                && aiGameTesterVisualScopeNoticeShown
+                && (aiGameTesterCaseVisualKind != astro::ai::GameTestSuiteCaseKind::Physics
+                    || aiGameTesterPhysicsCompareLabelShown)))
+#if defined(ASTRO_EDITOR_HAS_AI_RUNTIME_TESTER)
+            && (!aiGameTesterSmoke || aiGameTesterCancellationSmoke || aiGameTesterEvidenceSmoke
+                || (aiRuntimeInputSmokeButtonClicked && aiRuntimeInputTestReport && aiRuntimeInputTestReport->passed
+                && aiRuntimeInputTestReport->frames.size() == 2
+                && aiRuntimeInputTestReportProjectRoot == activeProjectRoot))
+#endif
+            && (!aiGameTesterSmoke || (aiPuzzleCampaignTestReport
+                && aiPuzzleCampaignTestReport->passed && aiPuzzleCampaignTestReport->campaignEnded
+                && aiPuzzleCampaignTestReport->deterministicReplayMatches
+                && aiPuzzleCampaignTestReport->visits.size() == 1
+                && aiPuzzleCampaignTestReportProjectRoot == activeProjectRoot))
+            && (!aiGameTesterSmoke || (aiPhysicsTestReport && aiPhysicsTestReport->passed
+                && aiPhysicsTestReport->deterministicReplayMatches
+                && aiPhysicsTestReport->events.size() == 2
+                && aiPhysicsTestReportProjectRoot == activeProjectRoot))
+            && aiGameTesterEvidenceSmokePassed
+#endif
+#if defined(ASTRO_EDITOR_HAS_AI_SAVE_TESTER)
+            && (!aiGameTesterSmoke || (aiPuzzleSaveTestReport && aiPuzzleSaveTestReport->passed
+                && aiPuzzleSaveTestReport->mutationWasDistinct
+                && aiPuzzleSaveTestReport->savedStateFingerprint == aiPuzzleSaveTestReport->loadedStateFingerprint
+                && aiPuzzleSaveTestReportProjectRoot == activeProjectRoot))
+#endif
             && bgfx::getRendererType() == (expectVulkanRenderer
                 ? bgfx::RendererType::Vulkan : bgfx::RendererType::Direct3D11)) ? 1 : 0;
     }
 };
+
+int compareBenchmarkCaptureFiles()
+{
+    constexpr std::uintmax_t maximumBytes = 64u * 1024u * 1024u;
+    const auto readEnvironmentPath = [](const wchar_t* const name) -> std::optional<std::wstring> {
+        const auto required = GetEnvironmentVariableW(name, nullptr, 0);
+        if (required == 0 || required > 32768) return std::nullopt;
+        std::wstring value(required, L'\0');
+        const auto copied = GetEnvironmentVariableW(name, value.data(), required);
+        if (copied == 0 || copied >= required) return std::nullopt;
+        value.resize(copied);
+        return value;
+    };
+    const auto baselineEnvironment = readEnvironmentPath(L"ASTRO_EDITOR_TGA_COMPARE_BASELINE");
+    const auto candidateEnvironment = readEnvironmentPath(L"ASTRO_EDITOR_TGA_COMPARE_CANDIDATE");
+    if (!baselineEnvironment || !candidateEnvironment)
+    {
+        std::cerr << "TGA comparison requires explicit baseline and candidate paths\n";
+        return 2;
+    }
+
+    std::array<wchar_t, 32768> executablePath{};
+    const auto executablePathLength = GetModuleFileNameW(nullptr, executablePath.data(),
+        static_cast<DWORD>(executablePath.size()));
+    if (executablePathLength == 0 || executablePathLength >= executablePath.size())
+    {
+        std::cerr << "Could not locate the comparison executable\n";
+        return 2;
+    }
+    std::error_code error;
+    auto buildRoot = std::filesystem::path(executablePath.data()).parent_path();
+    while (!buildRoot.empty() && buildRoot.filename() != L"build")
+    {
+        const auto parent = buildRoot.parent_path();
+        if (parent == buildRoot) { buildRoot.clear(); break; }
+        buildRoot = parent;
+    }
+    if (buildRoot.empty())
+    {
+        std::cerr << "Could not locate the repository build directory\n";
+        return 2;
+    }
+    buildRoot = std::filesystem::canonical(buildRoot, error);
+    if (error)
+    {
+        std::cerr << "Could not resolve the executable build root\n";
+        return 2;
+    }
+    const auto aiRoot = std::filesystem::weakly_canonical(buildRoot.parent_path() / L"AI", error);
+    if (error)
+    {
+        std::cerr << "Could not resolve the repository AI evidence directory\n";
+        return 2;
+    }
+
+    const auto readCapture = [&](const std::wstring& rawPath, const char* const label,
+                                 std::vector<std::uint8_t>& bytes) -> bool {
+        auto path = std::filesystem::canonical(std::filesystem::path(rawPath), error);
+        if (error || !std::filesystem::is_regular_file(path))
+        {
+            std::cerr << label << " screenshot is not a regular file\n";
+            return false;
+        }
+        const auto relative = path.lexically_relative(buildRoot);
+        const auto relativeAi = path.lexically_relative(aiRoot);
+        const bool insideBuild = !relative.empty() && *relative.begin() != L"..";
+        const bool insideAi = !relativeAi.empty() && *relativeAi.begin() != L"..";
+        if (!insideBuild && !insideAi)
+        {
+            std::cerr << label << " screenshot must stay inside repository build/ or AI/\n";
+            return false;
+        }
+        const auto size = std::filesystem::file_size(path, error);
+        if (error || size < 18 || size > maximumBytes)
+        {
+            std::cerr << label << " screenshot size is outside the 18-byte..64-MiB limit\n";
+            return false;
+        }
+        bytes.resize(static_cast<std::size_t>(size));
+        std::ifstream input(path, std::ios::binary);
+        input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        if (!input || input.gcount() != static_cast<std::streamsize>(bytes.size()))
+        {
+            std::cerr << "Could not read the complete " << label << " screenshot\n";
+            return false;
+        }
+        return true;
+    };
+
+    std::vector<std::uint8_t> baselineBytes;
+    std::vector<std::uint8_t> candidateBytes;
+    if (!readCapture(*baselineEnvironment, "Baseline", baselineBytes)
+        || !readCapture(*candidateEnvironment, "Candidate", candidateBytes)) return 2;
+    const auto comparison = astro::ai::compareGameViewScreenshotTga(candidateBytes, baselineBytes,
+        {8, 1.0});
+    if (!comparison)
+    {
+        std::cerr << "TGA comparison failed validation: " << comparison.error().message << '\n';
+        return 2;
+    }
+    const auto& result = comparison.value();
+    std::cout << "[editor-benchmark-visual-comparison] width=" << result.width
+        << " height=" << result.height << " different_pixels=" << result.differentPixels
+        << " compared_pixels=" << result.comparedPixels << " excluded_pixels=" << result.excludedPixels
+        << " max_channel_difference=" << static_cast<unsigned int>(result.maxChannelDifference)
+        << " per_channel_tolerance=8\n";
+    return 0;
+}
 }
 int main(int argc, char** argv)
 {
     const std::string_view arg = argc == 2 ? argv[1] : std::string_view{};
+    if (arg == "--compare-benchmark-capture-tga") return compareBenchmarkCaptureFiles();
     const bool rendererBackendSmoke = arg == "--smoke-bgfx-backend" || arg == "--smoke-bgfx-vulkan";
     const bool vulkanSceneViewOnlySmoke = arg == "--smoke-bgfx-vulkan-scene-view-material";
     const bool runtimeBgfxVulkanGameViewTextureSmoke = arg == "--smoke-runtime-bgfx-vulkan-game-view-texture";
@@ -16186,6 +20500,9 @@ int main(int argc, char** argv)
         || arg == "--smoke-mask-mips-boundary-first-pass-far"
         || arg == "--smoke-mask-mips-boundary-above-far";
     const int alphaMaskBoundaryCase = arg == "--smoke-mask-below" || mipBoundaryBelow ? 0
+        : arg == "--smoke-mask-lit-color" ? 3
+        : arg == "--smoke-mask-lit-textured" ? 4
+        : arg == "--smoke-mask-unlit-color" ? 5
         : arg == "--smoke-mask-equal" || mipBoundaryFirstPassing ? 1
         : arg == "--smoke-mask-above" || mipBoundaryAbove ? 2 : -1;
     const bool partialMipNear = arg == "--smoke-mask-mips-partial-near-25"
@@ -16206,6 +20523,32 @@ int main(int argc, char** argv)
         : arg == "--smoke-game-diagnostic-asset" ? 4 : 0;
     const bool assetBrowserSmoke = arg == "--smoke-asset-browser";
     const bool codexChangeReviewSmoke = arg == "--smoke-ai-change-review";
+    const bool codexPlanFileSmoke = arg == "--smoke-ai-codex-plan-review";
+    const bool codexCSharpChangeSmoke = arg == "--smoke-ai-csharp-change-review";
+    const bool codexNativeOptimizationProposalSmoke = arg == "--smoke-ai-native-proposal-review";
+    const bool aiGameTesterCancellationSmoke = arg == "--smoke-ai-game-tester-cancel";
+    const bool aiGameTesterGameViewEvidenceSmoke = arg == "--smoke-ai-game-tester-game-view-evidence";
+    const bool aiGameTesterEvidenceSmoke = arg == "--smoke-ai-game-tester-evidence"
+        || aiGameTesterGameViewEvidenceSmoke;
+    const bool aiGameTesterCaseVisualCampaignSmoke = arg == "--smoke-ai-game-tester-case-visual-campaign";
+    const bool aiGameTesterCaseVisualSaveSmoke = arg == "--smoke-ai-game-tester-case-visual-save";
+    const bool aiGameTesterCaseVisualPhysicsSmoke = arg == "--smoke-ai-game-tester-case-visual-physics";
+    const bool aiGameTesterCaseVisualInputSmoke = arg == "--smoke-ai-game-tester-case-visual-input";
+    const bool aiGameTesterCaseVisualCSharpSmoke = arg == "--smoke-ai-game-tester-case-visual-csharp";
+    const bool aiGameTesterCaseVisualSmoke = arg == "--smoke-ai-game-tester-case-visual"
+        || aiGameTesterCaseVisualCampaignSmoke || aiGameTesterCaseVisualSaveSmoke
+        || aiGameTesterCaseVisualPhysicsSmoke || aiGameTesterCaseVisualInputSmoke
+        || aiGameTesterCaseVisualCSharpSmoke;
+    const auto aiGameTesterCaseVisualKind = aiGameTesterCaseVisualCampaignSmoke
+        ? astro::ai::GameTestSuiteCaseKind::Campaign
+        : aiGameTesterCaseVisualSaveSmoke ? astro::ai::GameTestSuiteCaseKind::PuzzleSave
+        : aiGameTesterCaseVisualPhysicsSmoke ? astro::ai::GameTestSuiteCaseKind::Physics
+        : aiGameTesterCaseVisualCSharpSmoke ? astro::ai::GameTestSuiteCaseKind::CSharp
+        : aiGameTesterCaseVisualInputSmoke ? astro::ai::GameTestSuiteCaseKind::RuntimeInput
+        : astro::ai::GameTestSuiteCaseKind::Puzzle;
+    const bool aiGameTesterSmoke = arg == "--smoke-ai-game-tester"
+        || aiGameTesterCaseVisualSmoke
+        || aiGameTesterCancellationSmoke || aiGameTesterEvidenceSmoke;
     const bool codexSpriteVisibilitySmoke = arg == "--smoke-ai-sprite-visibility-review";
     const bool codexPrimitiveCreationSmoke = arg == "--smoke-ai-primitive-creation-review";
     const bool codexCameraAdditionSmoke = arg == "--smoke-ai-camera-addition-review";
@@ -16293,7 +20636,9 @@ int main(int argc, char** argv)
         && std::string_view(argv[1]) != "--smoke-inspect-copy-dialog"
         && !windowGeometrySmoke && !monitorDpiSmoke && alphaMaskBoundaryCase < 0 && maskMipUvScale == 0
         && gameViewCameraDiagnosticCase == 0 && !assetBrowserSmoke && !assetBrowserModelPreviewSmoke
-        && !codexChangeReviewSmoke && !codexSpriteVisibilitySmoke
+        && !codexChangeReviewSmoke && !codexPlanFileSmoke && !codexCSharpChangeSmoke
+        && !codexNativeOptimizationProposalSmoke
+        && !aiGameTesterSmoke && !codexSpriteVisibilitySmoke
         && !codexPrimitiveCreationSmoke
         && !codexCameraAdditionSmoke
         && !codexCameraLensSmoke
@@ -16330,7 +20675,9 @@ int main(int argc, char** argv)
         const bool smoke = argc == 2 && (arg == "--smoke" || inspectCopyDialog || windowGeometrySmoke || monitorDpiSmoke
             || alphaMaskBoundaryCase >= 0 || maskMipUvScale > 0 || gameViewCameraDiagnosticCase != 0
             || assetBrowserSmoke || assetBrowserModelPreviewSmoke || primitiveMaterialSmoke
-            || codexChangeReviewSmoke || codexSpriteVisibilitySmoke
+            || codexChangeReviewSmoke || codexPlanFileSmoke || codexCSharpChangeSmoke
+            || codexNativeOptimizationProposalSmoke
+            || aiGameTesterSmoke || codexSpriteVisibilitySmoke
             || codexPrimitiveCreationSmoke
             || codexCameraAdditionSmoke
             || codexCameraLensSmoke
@@ -16356,7 +20703,12 @@ int main(int argc, char** argv)
             codexSpriteVisibilitySmoke, codexPrimitiveCreationSmoke, codexCameraAdditionSmoke,
             codexCameraLensSmoke, codexCameraActivationSmoke, codexCameraClearSmoke,
             codexTransformReviewSmoke, codexReparentReviewSmoke, hierarchyReparentSmoke,
-            hierarchyReparentManySmoke, multiTransformInspectorSmoke);
+            hierarchyReparentManySmoke, multiTransformInspectorSmoke, aiGameTesterSmoke,
+            aiGameTesterCaseVisualSmoke, aiGameTesterCaseVisualKind, aiGameTesterCaseVisualPhysicsSmoke,
+            aiGameTesterCaseVisualCSharpSmoke,
+            aiGameTesterCancellationSmoke, aiGameTesterEvidenceSmoke, aiGameTesterGameViewEvidenceSmoke,
+            codexPlanFileSmoke,
+            codexCSharpChangeSmoke, codexNativeOptimizationProposalSmoke);
     }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

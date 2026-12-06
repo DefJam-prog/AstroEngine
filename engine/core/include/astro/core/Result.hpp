@@ -19,7 +19,9 @@ enum class ErrorCode
     InternalError,
     ValidationError,
     VersionMismatch,
-    TypeMismatch
+    TypeMismatch,
+    PermissionDenied,
+    Cancelled
 };
 
 struct Error

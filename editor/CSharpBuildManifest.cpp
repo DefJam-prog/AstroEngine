@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <cctype>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
@@ -370,6 +371,38 @@ astro::core::Result<void> CSharpBuildManifestFile::validate(const CSharpBuildMan
         if (!projectScriptPaths.empty() && std::find(projectScriptPaths.begin(), projectScriptPaths.end(), source) == projectScriptPaths.end())
             return failure(ErrorCode::NotFound, "Binding source file does not exist under Scripts: " + source);
     }
+    if (manifest.managedReferences.size() > 16)
+        return failure(ErrorCode::ValidationError, "At most 16 project-local managed references are supported");
+    std::set<std::string> uniqueReferences;
+    for (const auto& reference : manifest.managedReferences)
+    {
+        const auto& path = reference.path;
+        const auto prefix = std::string_view{"Scripts/References/"};
+        if (!validUtf8(path) || path.rfind("Scripts/References/", 0) != 0
+            || path.find('\\') != std::string::npos || path.find("..") != std::string::npos
+            || path.find(':') != std::string::npos || path.find('/', prefix.size()) != std::string::npos
+            || path.size() <= prefix.size() + 4
+            || path.substr(path.size() - 4) != ".dll")
+            return failure(ErrorCode::ValidationError,
+                "Managed reference path must name a .dll below Scripts/References/");
+        const auto leaf = path.substr(path.find_last_of('/') + 1);
+        if (leaf.empty() || leaf.size() > 128 || leaf == ".dll"
+            || !std::all_of(leaf.begin(), leaf.end(), [](const unsigned char ch) {
+                return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+                    || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.' || ch == '-';
+            }))
+            return failure(ErrorCode::ValidationError, "Managed reference filename is invalid");
+        auto foldedLeaf = leaf;
+        std::transform(foldedLeaf.begin(), foldedLeaf.end(), foldedLeaf.begin(), [](const unsigned char ch) {
+            return static_cast<char>(std::tolower(ch));
+        });
+        if (!uniqueReferences.insert(foldedLeaf).second)
+            return failure(ErrorCode::AlreadyExists, "Managed reference filenames must be unique");
+        if (reference.sha256.size() != 64 || !std::all_of(reference.sha256.begin(), reference.sha256.end(), [](const unsigned char ch) {
+                return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+            }))
+            return failure(ErrorCode::ValidationError, "Managed reference sha256 must be 64 lowercase hexadecimal characters");
+    }
     return astro::core::Result<void>::success();
 }
 
@@ -389,7 +422,7 @@ astro::core::Result<CSharpBuildManifest> CSharpBuildManifestFile::parse(const st
     {
         (void)value;
         if (key != "schemaVersion" && key != "sdkVersion" && key != "targetFramework"
-            && key != "assemblyName" && key != "scriptBindings")
+            && key != "assemblyName" && key != "scriptBindings" && key != "managedReferences")
             return astro::core::Result<CSharpBuildManifest>::failure({ErrorCode::ValidationError, "Unknown C# build manifest field: " + key});
     }
     CSharpBuildManifest manifest;
@@ -427,6 +460,26 @@ astro::core::Result<CSharpBuildManifest> CSharpBuildManifestFile::parse(const st
             manifest.scriptBindings.push_back({*sourceText, *typeText});
         }
     }
+    if (const auto* references = get("managedReferences"))
+    {
+        const auto* array = std::get_if<JsonValue::Array>(&references->value);
+        if (!array) return astro::core::Result<CSharpBuildManifest>::failure(
+            {ErrorCode::ValidationError, "managedReferences must be an array"});
+        for (const auto& item : *array)
+        {
+            const auto* object = std::get_if<JsonValue::Object>(&item.value);
+            if (!object || object->size() != 2) return astro::core::Result<CSharpBuildManifest>::failure(
+                {ErrorCode::ValidationError, "Each managedReferences entry must contain only path and sha256"});
+            const auto pathIt = object->find("path"), hashIt = object->find("sha256");
+            if (pathIt == object->end() || hashIt == object->end()) return astro::core::Result<CSharpBuildManifest>::failure(
+                {ErrorCode::ValidationError, "Each managed reference requires path and sha256"});
+            const auto* pathText = std::get_if<std::string>(&pathIt->second.value);
+            const auto* hashText = std::get_if<std::string>(&hashIt->second.value);
+            if (!pathText || !hashText) return astro::core::Result<CSharpBuildManifest>::failure(
+                {ErrorCode::ValidationError, "Managed reference path and sha256 must be strings"});
+            manifest.managedReferences.push_back({*pathText, *hashText});
+        }
+    }
     auto valid = validate(manifest);
     if (!valid) return astro::core::Result<CSharpBuildManifest>::failure(valid.error());
     return astro::core::Result<CSharpBuildManifest>::success(std::move(manifest));
@@ -447,6 +500,15 @@ std::string CSharpBuildManifestFile::serialize(const CSharpBuildManifest& manife
         output += "}";
     }
     if (!manifest.scriptBindings.empty()) output += '\n';
+    output += "  ],\n  \"managedReferences\": [";
+    for (std::size_t i = 0; i < manifest.managedReferences.size(); ++i)
+    {
+        const auto& reference = manifest.managedReferences[i];
+        output += i == 0 ? "\n    {\"path\": " : ",\n    {\"path\": ";
+        appendEscaped(output, reference.path); output += ", \"sha256\": "; appendEscaped(output, reference.sha256);
+        output += "}";
+    }
+    if (!manifest.managedReferences.empty()) output += '\n';
     output += "  ]\n}\n";
     return output;
 }

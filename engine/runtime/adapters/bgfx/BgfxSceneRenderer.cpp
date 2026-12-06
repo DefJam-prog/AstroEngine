@@ -373,6 +373,8 @@ core::Result<std::uint32_t> BgfxSceneRenderer::render(const render3d::SceneRende
             "BGFX scene renderer requires a valid host shader program"});
     if (width == 0 || height == 0)
         return core::Result<std::uint32_t>::failure(invalid("BGFX scene viewport dimensions must be non-zero"));
+    frameLitMaskColorSubmissions_ = 0;
+    frameLitMaskTexturedSubmissions_ = 0;
     const auto cameraView = packet.camera.viewMatrix();
     const auto projection = packet.camera.projectionMatrix(static_cast<float>(width) / height);
     if (!cameraView) return core::Result<std::uint32_t>::failure(cameraView.error());
@@ -457,6 +459,12 @@ core::Result<std::uint32_t> BgfxSceneRenderer::render(const render3d::SceneRende
         {
             const auto normalMatrix = render3d::inverseTransposeNormalMatrix(item.worldTransform);
             const bool canLight = item.geometry->hasNormals() && normalMatrix;
+            if (canLight && (!packet.directionalLights.empty() || !packet.pointLights.empty())
+                && item.material && item.material->alphaMode == assets::MaterialAlphaMode::Mask)
+            {
+                if (bgfx::isValid(resolved.texture.texture)) ++frameLitMaskTexturedSubmissions_;
+                else ++frameLitMaskColorSubmissions_;
+            }
             const float params[4]{canLight ? static_cast<float>(lightCount) : 0.0f,
                 canLight ? static_cast<float>(pointCount) : 0.0f, 0.0f, 0.0f};
             // Base-color textures already contain their linear factor after CPU preparation.

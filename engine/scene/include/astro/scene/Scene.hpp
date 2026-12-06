@@ -44,6 +44,7 @@ struct TransformComponent
     ComponentId id = 0;
     std::uint32_t schemaVersion = 1;
     Transform value{};
+    friend bool operator==(const TransformComponent&, const TransformComponent&) = default;
 };
 
 struct SpriteRendererComponent
@@ -52,6 +53,7 @@ struct SpriteRendererComponent
     std::uint32_t schemaVersion = 1;
     assets::AssetId texture{};
     bool visible = true;
+    friend bool operator==(const SpriteRendererComponent&, const SpriteRendererComponent&) = default;
 };
 
 // Persistent reference to one imported primitive. Rendering is provided by a
@@ -67,6 +69,7 @@ struct MeshRendererComponent
     // Optional project material override for this selected primitive. A zero
     // AssetId means the imported primitive material remains authoritative.
     assets::AssetId materialOverride{};
+    friend bool operator==(const MeshRendererComponent&, const MeshRendererComponent&) = default;
 };
 
 enum class Primitive3D : std::uint8_t { Cube = 1, Plane = 2, Sphere = 3, Cylinder = 4 };
@@ -79,6 +82,7 @@ struct PrimitiveRendererComponent
     Primitive3D primitive = Primitive3D::Cube;
     bool visible = true;
     assets::AssetId materialOverride{};
+    friend bool operator==(const PrimitiveRendererComponent&, const PrimitiveRendererComponent&) = default;
 };
 
 // Persisted perspective-camera lens settings. The owning entity Transform is
@@ -91,6 +95,7 @@ struct Camera3DComponent
     double nearPlane = 0.1;
     double farPlane = 1000.0;
     bool active = false;
+    friend bool operator==(const Camera3DComponent&, const Camera3DComponent&) = default;
 };
 
 // Backend-neutral directional light authoring data. Color is linear RGB in
@@ -102,6 +107,7 @@ struct DirectionalLight3DComponent
     bool enabled = true;
     std::array<float, 3> color{1.0f, 1.0f, 1.0f};
     float intensity = 1.0f;
+    friend bool operator==(const DirectionalLight3DComponent&, const DirectionalLight3DComponent&) = default;
 };
 
 // Bounded point light: color is linear RGB, range is in scene units, and
@@ -114,6 +120,7 @@ struct PointLight3DComponent
     std::array<float, 3> color{1.0f, 1.0f, 1.0f};
     float intensity = 1.0f;
     float range = 10.0f;
+    friend bool operator==(const PointLight3DComponent&, const PointLight3DComponent&) = default;
 };
 
 // Persistent authoring reference to a managed script type. Runtime execution is
@@ -125,6 +132,7 @@ struct ScriptBehaviorComponent
     assets::AssetId scriptAsset{};
     std::string managedTypeName;
     bool enabled = true;
+    friend bool operator==(const ScriptBehaviorComponent&, const ScriptBehaviorComponent&) = default;
 };
 
 struct PrefabSpriteValue
@@ -142,6 +150,7 @@ struct PrefabOverride
     std::string sourceKey;
     PrefabOverrideProperty property = PrefabOverrideProperty::Name;
     PrefabOverrideValue value;
+    friend bool operator==(const PrefabOverride&, const PrefabOverride&) = default;
 };
 
 struct PrefabInstanceInfo
@@ -150,6 +159,7 @@ struct PrefabInstanceInfo
     PrefabId prefab = 0;
     std::map<std::string, EntityId> sourceToEntity;
     std::vector<PrefabOverride> overrides;
+    friend bool operator==(const PrefabInstanceInfo&, const PrefabInstanceInfo&) = default;
 };
 
 enum class PropertyType
@@ -186,6 +196,7 @@ struct Entity
     std::optional<DirectionalLight3DComponent> directionalLight3d;
     std::optional<PointLight3DComponent> pointLight3d;
     std::vector<ScriptBehaviorComponent> scriptBehaviors;
+    friend bool operator==(const Entity&, const Entity&) = default;
 };
 
 // Scene and component IDs are stable across save/load. Entity IDs are unique in
@@ -216,6 +227,7 @@ public:
     [[nodiscard]] ScriptBehaviorComponent* findScriptBehavior(ComponentId id) noexcept;
     [[nodiscard]] const ScriptBehaviorComponent* findScriptBehavior(ComponentId id) const noexcept;
     core::Result<void> setSpriteRenderer(EntityId entity, assets::AssetId texture, bool visible = true);
+    core::Result<void> restoreSpriteRenderer(EntityId entity, const SpriteRendererComponent& component);
     core::Result<void> removeSpriteRenderer(EntityId entity);
     core::Result<void> setMeshRenderer(EntityId entity, assets::AssetId model,
         std::uint32_t meshIndex = 0, std::uint32_t primitiveIndex = 0, bool visible = true);
@@ -261,6 +273,10 @@ public:
         std::vector<PrefabInstanceInfo> prefabInstances);
     core::Result<void> reparent(EntityId id, std::optional<EntityId> parent);
     core::Result<void> erase(EntityId id, bool recursive = false);
+
+    // Full value comparison used to reject stale Editor previews. Includes the
+    // next-ID counters as well as serialized Scene data.
+    friend bool operator==(const Scene&, const Scene&) = default;
 
 private:
     friend core::Result<Scene> restoreScene(SceneId id, std::string name, std::vector<Entity> entities,

@@ -1,7 +1,9 @@
 #include "astro/ai/CodexProjectAdapter.hpp"
 
 #include <algorithm>
+#include <array>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -51,6 +53,90 @@ void appendComponent(SceneEntitySnapshot& entity, std::string typeId,
 {
     entity.components.push_back({std::move(typeId), componentId, schemaVersion});
 }
+
+std::string_view commandForPayload(const std::variant<scene::SetScenePropertyPayload,
+    scene::SetTransformPayload, scene::SetEntityParentPayload, scene::SetSpriteRendererPayload,
+    scene::CreatePrimitiveEntityPayload, scene::AddCamera3DPayload,
+    scene::SetCamera3DLensPayload, scene::SetActiveCamera3DPayload,
+    scene::SetPrimitiveRendererPayload>& payload)
+{
+    return std::visit([](const auto& typed) -> std::string_view {
+        using Payload = std::decay_t<decltype(typed)>;
+        if constexpr (std::is_same_v<Payload, scene::SetScenePropertyPayload>) return "entity.set_property";
+        else if constexpr (std::is_same_v<Payload, scene::SetTransformPayload>) return "entity.set_transform";
+        else if constexpr (std::is_same_v<Payload, scene::SetEntityParentPayload>) return "entity.reparent";
+        else if constexpr (std::is_same_v<Payload, scene::SetSpriteRendererPayload>) return "entity.set_sprite_renderer";
+        else if constexpr (std::is_same_v<Payload, scene::CreatePrimitiveEntityPayload>) return "entity.create_primitive";
+        else if constexpr (std::is_same_v<Payload, scene::AddCamera3DPayload>) return "camera3d.add";
+        else if constexpr (std::is_same_v<Payload, scene::SetCamera3DLensPayload>) return "camera3d.set_lens";
+        else if constexpr (std::is_same_v<Payload, scene::SetPrimitiveRendererPayload>) return "entity.set_primitive_renderer";
+        else return "camera3d.set_active";
+    }, payload);
+}
+
+core::Result<std::optional<scene::EntityId>> executePreviewStep(core::AIEditorApi& api,
+    const CodexPlanStep& step)
+{
+    if (!step.payload)
+        return core::Result<std::optional<scene::EntityId>>::failure({core::ErrorCode::InvalidArgument,
+            "Codex dry-run requires a typed payload for every step"});
+
+    return std::visit([&](const auto& payload) -> core::Result<std::optional<scene::EntityId>> {
+        using Payload = std::decay_t<decltype(payload)>;
+        if constexpr (std::is_same_v<Payload, scene::CreatePrimitiveEntityPayload>)
+        {
+            auto result = api.execute<Payload, scene::EntityId>(step.commandId, step.commandSchemaVersion, payload);
+            if (!result) return core::Result<std::optional<scene::EntityId>>::failure(result.error());
+            return core::Result<std::optional<scene::EntityId>>::success(result.value());
+        }
+        else
+        {
+            auto result = api.execute<Payload, void>(step.commandId, step.commandSchemaVersion, payload);
+            if (!result) return core::Result<std::optional<scene::EntityId>>::failure(result.error());
+            return core::Result<std::optional<scene::EntityId>>::success(std::nullopt);
+        }
+    }, *step.payload);
+}
+
+core::Result<std::optional<scene::EntityId>> stagePlanStep(core::AIEditorApi& api,
+    const CodexPlanStep& step, core::CommandTransaction& transaction)
+{
+    if (!step.payload)
+        return core::Result<std::optional<scene::EntityId>>::failure({core::ErrorCode::InvalidArgument,
+            "Codex plan apply requires a typed payload for every step"});
+    return std::visit([&](const auto& payload) -> core::Result<std::optional<scene::EntityId>> {
+        using Payload = std::decay_t<decltype(payload)>;
+        if constexpr (std::is_same_v<Payload, scene::CreatePrimitiveEntityPayload>)
+        {
+            auto result = api.stageTransactionalCommand<Payload, scene::EntityId>(step.commandId,
+                step.commandSchemaVersion, payload, transaction);
+            if (!result) return core::Result<std::optional<scene::EntityId>>::failure(result.error());
+            return core::Result<std::optional<scene::EntityId>>::success(result.value());
+        }
+        else
+        {
+            auto result = api.stageTransactionalCommand<Payload, void>(step.commandId,
+                step.commandSchemaVersion, payload, transaction);
+            if (!result) return core::Result<std::optional<scene::EntityId>>::failure(result.error());
+            return core::Result<std::optional<scene::EntityId>>::success(std::nullopt);
+        }
+    }, *step.payload);
+}
+
+core::Error appendRollbackFailure(core::Error primary, const core::Result<void>& rolledBack)
+{
+    if (!rolledBack) primary.message += "\nPlan rollback also failed: " + rolledBack.error().message;
+    return primary;
+}
+}
+
+bool CodexCommandPolicy::permitsReview(const std::string_view commandId) const noexcept
+{
+    static constexpr std::array<std::string_view, 9> reviewableCommands{
+        "camera3d.add", "camera3d.set_active", "camera3d.set_lens", "entity.create_primitive",
+        "entity.reparent", "entity.set_property", "entity.set_primitive_renderer",
+        "entity.set_sprite_renderer", "entity.set_transform"};
+    return std::find(reviewableCommands.begin(), reviewableCommands.end(), commandId) != reviewableCommands.end();
 }
 
 core::Result<CodexProjectContext> CodexProjectAdapter::readContext(
@@ -64,7 +150,8 @@ core::Result<CodexProjectContext> CodexProjectAdapter::readContext(
     context.projectLabel = std::move(projectLabel);
     context.sceneId = activeScene.id();
     context.sceneName = activeScene.name();
-    context.commands = api_.commandCatalog();
+    for (const auto& command : api_.commandCatalog())
+        if (policy_.permitsReview(command.schema.id)) context.commands.push_back(command);
     context.entities.reserve(activeScene.entities().size());
 
     for (const auto& source : activeScene.entities())
@@ -138,8 +225,103 @@ core::Result<void> CodexProjectAdapter::validatePlan(const CodexChangePlan& plan
         if (step.commandSchemaVersion != command->schema.version)
             return core::Result<void>::failure({core::ErrorCode::VersionMismatch,
                 "Plan command schema version is stale: " + step.commandId});
+        if (!policy_.permitsReview(step.commandId))
+            return core::Result<void>::failure({core::ErrorCode::PermissionDenied,
+                "Plan command is registered but not available through Codex review: " + step.commandId});
+        if (!command->transactional)
+            return core::Result<void>::failure({core::ErrorCode::InvalidState,
+                "Codex review requires a transactional command: " + step.commandId});
+        if (step.payload && commandForPayload(*step.payload) != step.commandId)
+            return core::Result<void>::failure({core::ErrorCode::TypeMismatch,
+                "Plan command ID does not match its typed payload: " + step.commandId});
     }
     return core::Result<void>::success();
+}
+
+core::Result<CodexChangePlanPreview> CodexProjectAdapter::dryRunPlan(
+    const scene::Scene& activeScene, const CodexChangePlan& plan) const
+{
+    const auto planValidation = validatePlan(plan);
+    if (!planValidation) return core::Result<CodexChangePlanPreview>::failure(planValidation.error());
+    if (std::any_of(plan.steps.begin(), plan.steps.end(), [](const auto& step) { return !step.payload.has_value(); }))
+        return core::Result<CodexChangePlanPreview>::failure({core::ErrorCode::InvalidArgument,
+            "Codex dry-run requires a typed payload for every step"});
+
+    scene::Scene previewScene = activeScene;
+    core::EngineContext previewContext;
+    core::CommandRegistry previewCommands(previewContext);
+    auto registered = scene::registerSceneCommands(previewCommands, previewScene);
+    if (!registered) return core::Result<CodexChangePlanPreview>::failure(registered.error());
+    core::AIEditorApi previewApi(previewCommands);
+
+    CodexChangePlanPreview preview;
+    preview.sceneId = activeScene.id();
+    preview.summary = plan.summary;
+    preview.plan = plan;
+    preview.authoringSceneSnapshot.emplace(activeScene);
+    preview.steps.reserve(plan.steps.size());
+    for (const auto& step : plan.steps)
+    {
+        auto result = executePreviewStep(previewApi, step);
+        if (!result) return core::Result<CodexChangePlanPreview>::failure(result.error());
+        preview.steps.push_back({step.id, step.commandId, result.value()});
+    }
+    preview.resultingScene.emplace(std::move(previewScene));
+    return core::Result<CodexChangePlanPreview>::success(std::move(preview));
+}
+
+core::Result<void> CodexProjectAdapter::confirmAndApplyPlan(
+    scene::Scene& activeScene, const CodexChangePlanPreview& preview) const
+{
+    if (preview.sceneId != activeScene.id() || !preview.plan || !preview.authoringSceneSnapshot
+        || !preview.resultingScene || preview.summary != preview.plan->summary)
+        return core::Result<void>::failure({core::ErrorCode::InvalidState,
+            "Codex plan preview is incomplete or belongs to a different Scene"});
+    if (activeScene != *preview.authoringSceneSnapshot)
+        return core::Result<void>::failure({core::ErrorCode::InvalidState,
+            "Authoring Scene changed after the Codex plan preview; prepare a new preview"});
+
+    const auto freshPreview = dryRunPlan(activeScene, *preview.plan);
+    if (!freshPreview) return core::Result<void>::failure(freshPreview.error());
+    if (freshPreview.value().steps != preview.steps
+        || freshPreview.value().resultingScene != preview.resultingScene)
+        return core::Result<void>::failure({core::ErrorCode::InvalidState,
+            "Codex plan preview no longer matches the current command results"});
+
+    core::CommandTransaction transaction("Codex plan: " + preview.summary, "codex.plan", preview.plan->schemaVersion);
+    for (std::size_t index = 0; index < preview.plan->steps.size(); ++index)
+    {
+        const auto& step = preview.plan->steps[index];
+        auto staged = stagePlanStep(api_, step, transaction);
+        if (!staged)
+        {
+            const auto rollback = api_.rollbackTransaction(transaction);
+            return core::Result<void>::failure(appendRollbackFailure(staged.error(), rollback));
+        }
+        if (staged.value() != preview.steps[index].createdEntity)
+        {
+            const core::Error primary{core::ErrorCode::InvalidState,
+                "Codex plan step output changed since preview: " + step.id};
+            const auto rollback = api_.rollbackTransaction(transaction);
+            return core::Result<void>::failure(appendRollbackFailure(primary, rollback));
+        }
+        auto applied = api_.applyTransactionSteps(transaction);
+        if (!applied)
+        {
+            const auto rollback = api_.rollbackTransaction(transaction);
+            return core::Result<void>::failure(appendRollbackFailure(applied.error(), rollback));
+        }
+    }
+
+    if (activeScene != *preview.resultingScene)
+    {
+        const core::Error primary{core::ErrorCode::InternalError,
+            "Applied Codex plan did not produce the dry-run Scene snapshot"};
+        const auto rollback = api_.rollbackTransaction(transaction);
+        return core::Result<void>::failure(appendRollbackFailure(primary, rollback));
+    }
+
+    return api_.commitTransaction(std::move(transaction));
 }
 
 core::Result<PropertyChangePreview> CodexProjectAdapter::previewSetProperty(

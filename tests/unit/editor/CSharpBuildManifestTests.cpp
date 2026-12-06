@@ -32,6 +32,7 @@ int main()
     manifest.scriptBindings = {{"Scripts/Игрок.cs", "Игра.Игрок"}};
     check(!CSharpBuildManifestFile::validate(manifest), "assembly name validator rejects Unicode/pathless assembly names");
     manifest.assemblyName = "GameScripts";
+    manifest.managedReferences = {{"Scripts/References/GameSupport.dll", std::string(64, 'a')}};
     const auto json = CSharpBuildManifestFile::serialize(manifest);
     const auto parsed = CSharpBuildManifestFile::parse(json);
     check(parsed && parsed.value() == manifest, "manifest JSON round-trips UTF-8 binding data");
@@ -63,6 +64,12 @@ int main()
     auto absent = manifest;
     absent.scriptBindings[0].sourcePath = "Scripts/Missing.cs";
     check(!CSharpBuildManifestFile::write(root, absent), "rejects a binding whose script source does not exist");
+    auto invalidReference = manifest;
+    invalidReference.managedReferences[0].path = "Scripts/References/../outside.dll";
+    check(!CSharpBuildManifestFile::validate(invalidReference), "rejects traversal in managed reference paths");
+    auto duplicateReference = manifest;
+    duplicateReference.managedReferences.push_back({"Scripts/References/gameSupport.dll", std::string(64, 'b')});
+    check(!CSharpBuildManifestFile::validate(duplicateReference), "rejects case-insensitive duplicate managed DLL names");
     const auto preserved = CSharpBuildManifestFile::read(root);
     check(preserved && preserved.value() == manifest, "failed validation preserves the prior manifest");
 

@@ -77,14 +77,14 @@ function Get-AstroScriptBuildSnapshot([string] $ProjectRoot, [string] $DotnetRoo
     $manifestText = [System.Text.UTF8Encoding]::new($false, $true).GetString($manifestBytes)
     try { $manifest = ConvertFrom-Json -InputObject $manifestText -AsHashtable -ErrorAction Stop }
     catch { throw "Invalid UTF-8 JSON in C# build manifest: $($_.Exception.Message)" }
-    $allowedKeys = @('schemaVersion', 'sdkVersion', 'targetFramework', 'assemblyName', 'scriptBindings')
+    $allowedKeys = @('schemaVersion', 'sdkVersion', 'targetFramework', 'assemblyName', 'scriptBindings', 'managedReferences')
     foreach ($key in $manifest.Keys)
     {
         if ($key -notin $allowedKeys) { throw "Unknown C# build manifest field: $key" }
     }
     foreach ($key in $allowedKeys)
     {
-        if ($key -eq 'scriptBindings') { continue }
+        if ($key -in @('scriptBindings', 'managedReferences')) { continue }
         if (-not $manifest.ContainsKey($key)) { throw "Missing C# build manifest field: $key" }
     }
     if ($manifest.schemaVersion -ne 1) { throw 'Only C# build manifest schemaVersion 1 is supported.' }
@@ -176,6 +176,47 @@ function Get-AstroScriptBuildSnapshot([string] $ProjectRoot, [string] $DotnetRoo
         if ($scriptBindings.Count -gt 4096) { throw 'The project contains more than 4096 selected C# types.' }
     }
 
+    $managedReferences = [System.Collections.Generic.List[object]]::new()
+    $referenceNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    [long] $referenceBytes = 0
+    if ($manifest.ContainsKey('managedReferences'))
+    {
+        $configuredReferences = $manifest.managedReferences
+        if ($null -eq $configuredReferences -or $configuredReferences -is [string] -or
+            $configuredReferences -is [System.Collections.IDictionary] -or $configuredReferences -isnot [System.Collections.IEnumerable])
+        { throw 'managedReferences must be an array of path/sha256 objects.' }
+        foreach ($reference in $configuredReferences)
+        {
+            if ($reference -isnot [System.Collections.IDictionary]) { throw 'Each managedReferences entry must be a JSON object.' }
+            $unknownKeys = @($reference.Keys | Where-Object { $_ -notin @('path', 'sha256') })
+            if ($unknownKeys.Count -gt 0) { throw "Unknown managed reference field: $($unknownKeys[0])" }
+            if (-not $reference.ContainsKey('path') -or -not $reference.ContainsKey('sha256'))
+            { throw 'Each managed reference requires path and sha256.' }
+            $relative = [string]$reference.path
+            $expectedHash = [string]$reference.sha256
+            if (-not $relative.StartsWith('Scripts/References/', [System.StringComparison]::Ordinal) -or
+                $relative.Contains('..') -or $relative.Contains('\') -or $relative.Contains(':') -or
+                $relative -notmatch '^Scripts/References/[A-Za-z0-9_.-]{1,120}\.dll$')
+            { throw "Managed reference must be a plain .dll directly under Scripts/References/: $relative" }
+            if ($expectedHash -notmatch '^[0-9a-f]{64}$') { throw "Managed reference sha256 is invalid: $relative" }
+            $leaf = [System.IO.Path]::GetFileName($relative)
+            if (-not $referenceNames.Add($leaf)) { throw "Managed reference filename is duplicated: $leaf" }
+            $referencePath = Join-Path $root $relative.Replace('/', '\')
+            Assert-AstroNoReparsePathSegments $root $referencePath
+            if (-not (Test-Path -LiteralPath $referencePath -PathType Leaf)) { throw "Managed reference is missing: $relative" }
+            Assert-AstroNoReparsePoint $referencePath
+            $referenceItem = Get-Item -LiteralPath $referencePath -Force
+            if ($referenceItem.Length -le 0 -or $referenceItem.Length -gt 67108864)
+            { throw "Managed reference is empty or exceeds 64 MiB: $relative" }
+            $referenceBytes += $referenceItem.Length
+            if ($referenceBytes -gt 134217728) { throw 'Managed references exceed the 128 MiB aggregate limit.' }
+            $actualHash = Get-AstroFileSha256 $referencePath
+            if ($actualHash -ne $expectedHash) { throw "Managed reference hash does not match the manifest: $relative" }
+            $managedReferences.Add([pscustomobject]@{ RelativePath = $relative; FullName = $referencePath; Sha256 = $actualHash; FileName = $leaf })
+        }
+        if ($managedReferences.Count -gt 16) { throw 'At most 16 project-local managed references are supported.' }
+    }
+
     $snapshotData = [ordered]@{
         schemaVersion = 1
         sdkVersion = $sdkVersion
@@ -196,6 +237,7 @@ function Get-AstroScriptBuildSnapshot([string] $ProjectRoot, [string] $DotnetRoo
         AssemblyName = [string]$manifest.assemblyName
         Sources = @($sources | ForEach-Object { [pscustomobject]@{ FullName = (Join-Path $root $_.path.Replace('/', '\')); RelativePath = [string]$_.path; Sha256 = [string]$_.sha256 } })
         ScriptBindings = @($scriptBindings | ForEach-Object { [pscustomobject]@{ SourceRelativePath = [string]$_.sourcePath; ManagedTypeName = [string]$_.managedTypeName } })
+        ManagedReferences = @($managedReferences)
         Fingerprint = $fingerprint
     }
 }
@@ -254,6 +296,19 @@ function Test-AstroCSharpProjectBuild([string] $ProjectRoot, [string] $DotnetRoo
             @{ Relative = [string]$state.runtimeConfigPath; Hash = [string]$state.runtimeConfigSha256 },
             @{ Relative = [string]$state.assetStatePath; Hash = [string]$state.assetStateSha256 }
         )
+        $stateDependencies = @()
+        if ($state.ContainsKey('managedDependencies'))
+        {
+            if ($state.managedDependencies -isnot [System.Collections.IEnumerable] -or $state.managedDependencies.Count -gt 16)
+            { return [pscustomobject]@{ Fresh = $false; Reason = 'Build state managed dependency list is invalid.'; Snapshot = $snapshot; State = $state; Invalid = $false } }
+            $stateDependencies = @($state.managedDependencies)
+        }
+        foreach ($dependency in $stateDependencies)
+        {
+            if ($null -eq $dependency -or -not $dependency.path -or $dependency.sha256 -notmatch '^[0-9a-f]{64}$')
+            { return [pscustomobject]@{ Fresh = $false; Reason = 'Build state contains an invalid managed dependency record.'; Snapshot = $snapshot; State = $state; Invalid = $false } }
+            $outputs += @{ Relative = [string]$dependency.path; Hash = [string]$dependency.sha256 }
+        }
         foreach ($output in $outputs)
         {
             $path = [System.IO.Path]::GetFullPath((Join-Path $snapshot.ProjectRoot $output.Relative.Replace('/', '\')))
@@ -321,7 +376,18 @@ function Invoke-AstroCSharpProjectBuild([string] $ProjectRoot, [string] $DotnetR
                 throw "C# source changed during build snapshot copy: $($source.RelativePath)"
             }
         }
+        foreach ($reference in $snapshot.ManagedReferences)
+        {
+            $destination = Join-Path $sourceCopyRoot ('References\' + $reference.FileName)
+            [System.IO.Directory]::CreateDirectory((Split-Path -Parent $destination)) | Out-Null
+            [System.IO.File]::Copy($reference.FullName, $destination, $false)
+            if ((Get-AstroFileSha256 $destination) -ne $reference.Sha256)
+            { throw "Managed reference changed during build snapshot copy: $($reference.RelativePath)" }
+        }
 
+        $referenceItems = ($snapshot.ManagedReferences | ForEach-Object {
+            '<Reference Include="' + [System.IO.Path]::GetFileNameWithoutExtension($_.FileName) + '"><HintPath>src\References\' + $_.FileName + '</HintPath><Private>true</Private></Reference>'
+        }) -join "`n    "
         $project = @"
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -339,6 +405,7 @@ function Invoke-AstroCSharpProjectBuild([string] $ProjectRoot, [string] $DotnetR
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="src\**\*.cs" />
+    $referenceItems
   </ItemGroup>
 </Project>
 "@
@@ -377,11 +444,28 @@ function Invoke-AstroCSharpProjectBuild([string] $ProjectRoot, [string] $DotnetR
         $runtimeConfigName = $snapshot.AssemblyName + '.runtimeconfig.json'
         [System.IO.File]::Copy($assemblySource, (Join-Path $generation $assemblyName), $false)
         [System.IO.File]::Copy($runtimeConfigSource, (Join-Path $generation $runtimeConfigName), $false)
+        $managedDependencies = [System.Collections.Generic.List[object]]::new()
+        foreach ($reference in $snapshot.ManagedReferences)
+        {
+            $outputDependency = Join-Path $outputPath $reference.FileName
+            if (-not (Test-Path -LiteralPath $outputDependency -PathType Leaf))
+            { throw "Compiler did not produce the declared managed reference output: $($reference.FileName)" }
+            Assert-AstroNoReparsePoint $outputDependency
+            if ((Get-AstroFileSha256 $outputDependency) -ne $reference.Sha256)
+            { throw "Compiler output for managed reference differs from the declared file: $($reference.FileName)" }
+            $generationDependency = Join-Path $generation $reference.FileName
+            [System.IO.File]::Copy($outputDependency, $generationDependency, $false)
+            $managedDependencies.Add([pscustomobject]@{
+                RelativePath = Get-AstroRelativePath $snapshot.ProjectRoot $generationDependency
+                Sha256 = Get-AstroFileSha256 $generationDependency
+                FileName = $reference.FileName
+            })
+        }
         $assemblyRelative = Get-AstroRelativePath $snapshot.ProjectRoot (Join-Path $generation $assemblyName)
         $runtimeConfigRelative = Get-AstroRelativePath $snapshot.ProjectRoot (Join-Path $generation $runtimeConfigName)
         $scriptStatePath = Join-Path $libraryRoot 'asset-bindings.state'
         $scriptStateLines = [System.Collections.Generic.List[string]]::new()
-        $scriptStateLines.Add('ASTRO_CSHARP_PROJECT_BUILD 1')
+        $scriptStateLines.Add('ASTRO_CSHARP_PROJECT_BUILD 2')
         $scriptStateLines.Add("FINGERPRINT $($snapshot.Fingerprint)")
         $scriptStateLines.Add("MANIFEST_SHA256 $((Get-AstroFileSha256 $snapshot.ManifestPath))")
         $scriptStateLines.Add("SDK_VERSION $(ConvertTo-AstroQuoted $snapshot.SdkVersion)")
@@ -391,6 +475,9 @@ function Invoke-AstroCSharpProjectBuild([string] $ProjectRoot, [string] $DotnetR
         $scriptStateLines.Add("ASSEMBLY_SHA256 $((Get-AstroFileSha256 (Join-Path $generation $assemblyName)))")
         $scriptStateLines.Add("RUNTIME_CONFIG_PATH $(ConvertTo-AstroQuoted $runtimeConfigRelative)")
         $scriptStateLines.Add("RUNTIME_CONFIG_SHA256 $((Get-AstroFileSha256 (Join-Path $generation $runtimeConfigName)))")
+        $scriptStateLines.Add("MANAGED_DEPENDENCY_COUNT $($managedDependencies.Count)")
+        foreach ($dependency in $managedDependencies)
+            { $scriptStateLines.Add("MANAGED_DEPENDENCY $(ConvertTo-AstroQuoted $dependency.RelativePath) $($dependency.Sha256)") }
         $scriptStateLines.Add("SOURCE_COUNT $($snapshot.Sources.Count)")
         foreach ($source in $snapshot.Sources)
             { $scriptStateLines.Add("SOURCE $(ConvertTo-AstroQuoted $source.RelativePath) $($source.Sha256)") }
@@ -415,6 +502,7 @@ function Invoke-AstroCSharpProjectBuild([string] $ProjectRoot, [string] $DotnetR
             runtimeConfigPath = $runtimeConfigRelative
             assemblySha256 = Get-AstroFileSha256 (Join-Path $generation $assemblyName)
             runtimeConfigSha256 = Get-AstroFileSha256 (Join-Path $generation $runtimeConfigName)
+            managedDependencies = @($managedDependencies | ForEach-Object { [ordered]@{ path = $_.RelativePath; sha256 = $_.Sha256 } })
             assetStatePath = (Get-AstroRelativePath $snapshot.ProjectRoot $scriptStatePath)
             assetStateSha256 = $scriptStateHash
         }

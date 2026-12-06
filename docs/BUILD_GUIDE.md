@@ -1,5 +1,71 @@
 # Сборка минимального приложения
 
+## Linux Vulkan Editor shader CMake target (09.116)
+
+With the already prepared local Linux BGFX/shaderc cache, configure, build and test only the shader-generation CMake fixture:
+
+```bash
+cmake -S tests/platform/editor_shader_cmake -B build/09.116-editor-shader-cmake -G Ninja -DBUILD_TESTING=ON
+cmake --build build/09.116-editor-shader-cmake --parallel 4
+ctest --test-dir build/09.116-editor-shader-cmake --output-on-failure
+```
+
+This compiles ten Linux SPIR-V shaders and checks that every output exists and is non-empty. It does not configure or build `astro_editor`; the platform gate and Windows-only Editor services remain. No downloads are performed. See [09.116 report](reports/09.116-linux-editor-shader-cmake.md).
+
+## SDL Vulkan surface-format diagnostic (09.115)
+
+The same standalone WSL target now exercises the production Vulkan surface diagnostic in addition to the X11 window bridge. It requires the already prepared local Linux SDL3/BGFX/Vulkan cache and active WSLg X11 display; it performs no dependency downloads:
+
+```bash
+cmake --build build/09.114-sdl-bgfx-window --parallel 4
+ctest --test-dir build/09.114-sdl-bgfx-window --output-on-failure --verbose
+```
+
+Expected evidence includes the BGFX Vulkan renderer, SDL-derived X11 window ID, two submitted frames, selected device name, and a BGRA8/RGBA8 surface format. The Windows Editor still needs the ordinary x64 MSVC Release build; this standalone fixture does not enable Linux Editor. See [09.115 report](reports/09.115-sdl-vulkan-surface-diagnostic.md).
+
+## SDL→BGFX native window bridge checks (09.114)
+
+The production Editor build uses the SDL native-window adapter for Win32 HWND and X11 `Display*`/`Window` handles. Windows validation from an x64 Visual Studio Developer shell:
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_editor astro_sdl_bgfx_window_context_tests --parallel 8
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(editor\.sdl_bgfx_window_context\.unit|editor\.bgfx\.backend\.default\.smoke|editor\.bgfx\.backend\.vulkan\.smoke|editor\.window_geometry\.sdl\.smoke)$"
+```
+
+With the already prepared WSL SDL3 and BGFX/BX/BIMG cache, build and run the isolated X11/Vulkan integration:
+
+```bash
+cmake -S tests/platform/sdl_bgfx_window -B build/09.114-sdl-bgfx-window -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build/09.114-sdl-bgfx-window --parallel 4
+ctest --test-dir build/09.114-sdl-bgfx-window --output-on-failure
+```
+
+The WSL smoke needs an active WSLg X11 display and does not compile or launch `astro_editor`. Neither path enables Wayland or general Linux Editor support. See [09.114 report](reports/09.114-sdl-bgfx-window-bridge.md).
+
+## SDL/BGFX Editor platform boundary (09.113)
+
+The current Windows Editor target is not a Linux build recipe: `samples/stack_spike` imports Win64 `.lib` files and rejects non-Windows/MSVC, while Editor links Windows system libraries and emits Windows BGFX shader binaries. The cached Linux SDL/BGFX Vulkan probes are standalone artifacts only. Keep `ASTRO_BUILD_EDITOR` gated until CMake has platform-specific dependency targets, shader outputs, and an SDL→BGFX native window/display adapter covered by a platform test. See [09.113 audit](reports/09.113-sdl-bgfx-bootstrap-portability-audit.md).
+
+## C# code workspace on Linux (09.112)
+
+The portable workspace file-I/O code can be checked without building the Windows-only Editor target. From WSL in the checkout, build and run `editor.csharp_code_workspace.unit` using the commands under [09.112 in TESTING.md](TESTING.md#09112--posix-c-source-workspace-writes). This covers file editing persistence only; it does not build or execute scripts or establish Linux Editor support. See [09.112 report](reports/09.112-posix-csharp-workspace-writes.md).
+
+## Project-file integration on Linux (09.111)
+
+The project-file integration test can now be compiled with GCC in WSL even though `ASTRO_BUILD_EDITOR` remains unsupported there. From WSL, use the `build/09.111-linux-project-file-wsl` commands in [TESTING.md](TESTING.md#09111--posix-project-file-persistence). The Windows Editor remains built with the normal MSVC Release tree. This change only covers project creation and Puzzle project settings, not Linux Editor startup or arbitrary project-file operations. See [09.111 report](reports/09.111-posix-project-file-persistence.md).
+
+## WSL graphics dependency smoke (09.110)
+
+The existing local SDL3/BGFX source cache was built for Linux x64 after installing a narrow X11/Vulkan header set in Ubuntu WSL. SDL/X11 window creation, BGFX Vulkan init/clear/shutdown, and all current Editor SPIR-V shaders passed isolated build probes. Build artifacts remain in ignored `build/`. This does not build the Editor; the main target and Win32 service files are still Windows-only. Repro steps and the exact apt/GENie commands are in [09.110 report](reports/09.110-linux-sdl-bgfx-vulkan-probe.md).
+
+## WSL SDL dependency probe (09.109)
+
+The cached SDL3 source cannot configure a standard Linux desktop video backend in the current WSL image: it reports missing X11/Wayland development libraries and retains only dummy/offscreen video. WSLg runtime variables alone do not provide the required development headers. Do not treat a headless SDL build as Editor support. A broad SDL/X11/Wayland/Vulkan/Mesa graphics development package set was simulated only and would install 51 packages plus upgrade 18; no `apt` mutation was performed. See [09.109 report](reports/09.109-linux-graphics-dependency-readiness.md).
+
+## Platform support status (09.108)
+
+Linux WSL currently builds portable core/importer configurations only. `ASTRO_BUILD_EDITOR=ON` fails at the explicit Windows x64 MSVC guard in `samples/stack_spike/CMakeLists.txt`; the local BGFX binary cache contains only Win64 libraries and `shaderc.exe`. Do not remove this guard to imply Linux support. A Linux Editor port still needs platform-specific SDL3/BGFX targets, native window/display handles, Vulkan/SPIR-V shader compilation, and explicit handling for Win32 filesystem and AppContainer C# services. See [09.108 report](reports/09.108-linux-editor-portability-map.md) and [09.107 probe](reports/09.107-linux-editor-feasibility.md).
+
 ## Опциональный 3D BGFX Runtime adapter (Windows x64)
 
 Использует локальные SDL/BGFX/BX файлы в `build/spike-deps`; сеть и автоматическая загрузка зависимостей не используются. Из Developer PowerShell x64:

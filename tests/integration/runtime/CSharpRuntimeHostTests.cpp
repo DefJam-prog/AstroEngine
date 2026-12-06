@@ -207,7 +207,7 @@ int wmain(int argc, wchar_t** argv)
         if (!end || *end != L'\0' || id == 0) return 2;
         return runManagedHostChecks(argv[2], argv[3], argv[5], {id});
     }
-    if (argc != 5) return 2;
+    if (argc != 6) return 2;
 
     const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto root = std::filesystem::temp_directory_path()
@@ -220,12 +220,21 @@ int wmain(int argc, wchar_t** argv)
     if (error) { std::filesystem::remove_all(root, error); return 1; }
     const auto assembly = output / "AstroEngine.CSharpSample.dll";
     const auto runtimeConfig = output / "AstroEngine.CSharpSample.runtimeconfig.json";
+    const auto sidecar = output / "AstroEngine.CSharpSample.Dependency.dll";
     const auto source = root / "Scripts" / "SceneMotion.cs";
     std::filesystem::copy_file(argv[3], assembly, std::filesystem::copy_options::overwrite_existing, error);
     if (!error)
         std::filesystem::copy_file(argv[2], runtimeConfig, std::filesystem::copy_options::overwrite_existing, error);
     if (!error)
         std::filesystem::copy_file(argv[4], source, std::filesystem::copy_options::overwrite_existing, error);
+    if (!error)
+        std::filesystem::copy_file(argv[5], sidecar, std::filesystem::copy_options::overwrite_existing, error);
+    if (!error)
+    {
+        std::filesystem::create_directories(root / "Scripts" / "References", error);
+        if (!error) std::filesystem::copy_file(argv[5], root / "Scripts" / "References" / sidecar.filename(),
+            std::filesystem::copy_options::overwrite_existing, error);
+    }
     if (error) { std::filesystem::remove_all(root, error); return 1; }
 
     astro::assets::AssetId scriptAssetId;
@@ -237,7 +246,10 @@ int wmain(int argc, wchar_t** argv)
             return 1;
         }
         auto registry = std::move(registryResult).value();
-        const std::string manifest = R"({"schemaVersion":1,"sdkVersion":"10.0.404","targetFramework":"net10.0","assemblyName":"AstroEngine.CSharpSample","scriptBindings":[{"sourcePath":"Scripts/SceneMotion.cs","managedTypeName":"AstroEngine.CSharpSample.SceneMotion"}]})";
+        const auto sidecarBytes = readBytes(sidecar);
+        const auto sidecarHash = astro::assets::sha256Hex(sidecarBytes);
+        const std::string manifest = std::string(R"({"schemaVersion":1,"sdkVersion":"10.0.404","targetFramework":"net10.0","assemblyName":"AstroEngine.CSharpSample","scriptBindings":[{"sourcePath":"Scripts/SceneMotion.cs","managedTypeName":"AstroEngine.CSharpSample.SceneMotion"}],"managedReferences":[{"path":"Scripts/References/AstroEngine.CSharpSample.Dependency.dll","sha256":")")
+            + sidecarHash + R"("}]})";
         {
             std::ofstream output(root / ".astro" / "csharp-build.json", std::ios::binary | std::ios::trunc);
             output.write(manifest.data(), static_cast<std::streamsize>(manifest.size()));
@@ -249,12 +261,13 @@ int wmain(int argc, wchar_t** argv)
         const auto manifestHash = astro::assets::sha256Hex(std::span<const std::uint8_t>(
             reinterpret_cast<const std::uint8_t*>(manifest.data()), manifest.size()));
         std::ostringstream state;
-        state << "ASTRO_CSHARP_PROJECT_BUILD 1\nFINGERPRINT " << std::string(64, 'b')
+        state << "ASTRO_CSHARP_PROJECT_BUILD 2\nFINGERPRINT " << std::string(64, 'b')
             << "\nMANIFEST_SHA256 " << manifestHash << "\nSDK_VERSION \"10.0.404\"\n"
             << "TARGET_FRAMEWORK \"net10.0\"\nASSEMBLY_NAME \"AstroEngine.CSharpSample\"\n"
             << "ASSEMBLY_PATH \"Library/Scripts/AstroEngine.CSharpSample.dll\"\nASSEMBLY_SHA256 "
             << astro::assets::sha256Hex(assemblyBytes) << "\nRUNTIME_CONFIG_PATH \"Library/Scripts/AstroEngine.CSharpSample.runtimeconfig.json\"\n"
             << "RUNTIME_CONFIG_SHA256 " << astro::assets::sha256Hex(runtimeConfigBytes)
+            << "\nMANAGED_DEPENDENCY_COUNT 1\nMANAGED_DEPENDENCY \"Library/Scripts/AstroEngine.CSharpSample.Dependency.dll\" " << sidecarHash
             << "\nSOURCE_COUNT 1\nSOURCE \"Scripts/SceneMotion.cs\" " << sourceHash
             << "\nBINDING_COUNT 1\nBINDING \"Scripts/SceneMotion.cs\" \"AstroEngine.CSharpSample.SceneMotion\"\nEND\n";
         {

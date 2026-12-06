@@ -7,9 +7,16 @@
 #include <iomanip>
 #include <limits>
 #include <sstream>
+#include <system_error>
 
+#if defined(_WIN32)
 #define NOMINMAX
 #include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace astro::editor
 {
@@ -35,10 +42,94 @@ std::string serialize(const std::string& name)
     return output.str();
 }
 
+#if defined(_WIN32)
 std::string winError(const char* action, const DWORD code)
 {
     return std::string(action) + " failed (Windows error " + std::to_string(code) + ")";
 }
+#else
+std::string posixError(const char* action, const int code)
+{
+    return std::string(action) + " failed (" + std::error_code(code, std::generic_category()).message() + ")";
+}
+
+Result<void> writePosixAtomically(const std::filesystem::path& destination, const std::string& contents,
+    const bool replaceExisting, const char* action)
+{
+    static std::atomic<unsigned long long> sequence{0};
+    std::filesystem::path temporary;
+    int file = -1;
+    for (int attempt = 0; attempt < 16; ++attempt)
+    {
+        temporary = destination.parent_path() / (destination.filename().string() + ".tmp."
+            + std::to_string(static_cast<unsigned long long>(::getpid())) + "."
+            + std::to_string(sequence.fetch_add(1, std::memory_order_relaxed)));
+        file = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, S_IRUSR | S_IWUSR);
+        if (file >= 0) break;
+        if (errno != EEXIST)
+            return Result<void>::failure({ErrorCode::IoError, posixError("Creating temporary file", errno)});
+    }
+    if (file < 0)
+        return Result<void>::failure({ErrorCode::IoError, "Could not reserve a unique temporary file"});
+
+    std::size_t offset = 0;
+    int writeError = 0;
+    while (offset < contents.size())
+    {
+        const auto written = ::write(file, contents.data() + offset, contents.size() - offset);
+        if (written > 0) offset += static_cast<std::size_t>(written);
+        else if (written < 0 && errno == EINTR) continue;
+        else
+        {
+            writeError = written == 0 ? EIO : errno;
+            break;
+        }
+    }
+    if (writeError == 0 && ::fsync(file) != 0) writeError = errno;
+    if (::close(file) != 0 && writeError == 0) writeError = errno;
+    if (writeError != 0)
+    {
+        (void)::unlink(temporary.c_str());
+        return Result<void>::failure({ErrorCode::IoError, posixError(action, writeError)});
+    }
+
+    if (replaceExisting)
+    {
+        if (::rename(temporary.c_str(), destination.c_str()) != 0)
+        {
+            const auto publishError = errno;
+            (void)::unlink(temporary.c_str());
+            return Result<void>::failure({ErrorCode::IoError, posixError(action, publishError)});
+        }
+    }
+    else
+    {
+        // link() publishes the complete inode atomically and fails if the destination exists.
+        if (::link(temporary.c_str(), destination.c_str()) != 0)
+        {
+            const auto publishError = errno;
+            (void)::unlink(temporary.c_str());
+            return Result<void>::failure({ErrorCode::IoError, posixError(action, publishError)});
+        }
+        (void)::unlink(temporary.c_str());
+    }
+
+    const auto parent = destination.parent_path().empty() ? std::filesystem::path(".") : destination.parent_path();
+    const int directory = ::open(parent.c_str(), O_RDONLY | O_CLOEXEC
+#ifdef O_DIRECTORY
+        | O_DIRECTORY
+#endif
+    );
+    if (directory < 0)
+        return Result<void>::failure({ErrorCode::IoError, posixError("Opening parent directory for sync", errno)});
+    const int syncError = ::fsync(directory) == 0 ? 0 : errno;
+    const int closeError = ::close(directory) == 0 ? 0 : errno;
+    if (syncError != 0 || closeError != 0)
+        return Result<void>::failure({ErrorCode::IoError,
+            posixError("Syncing parent directory", syncError != 0 ? syncError : closeError)});
+    return Result<void>::success();
+}
+#endif
 
 void removeEmptyDirectory(const std::filesystem::path& directory) noexcept
 {
@@ -54,7 +145,7 @@ std::string pathUtf8(const std::filesystem::path& path)
 
 std::filesystem::path settingsFilePath(const std::filesystem::path& root)
 {
-    return root / L".astro" / L"puzzle-save.settings";
+    return root / ".astro" / "puzzle-save.settings";
 }
 
 bool validSettings(const PuzzleSaveProjectSettings& settings, std::string& error)
@@ -146,7 +237,8 @@ Result<ProjectInfo> createProject(const std::filesystem::path& directory, const 
         return failure(ErrorCode::AlreadyExists, "Project directory already exists; it was not modified");
     }
 
-    const auto destination = directory / L"project.astro";
+    const auto destination = directory / "project.astro";
+#if defined(_WIN32)
     static std::atomic<unsigned long> sequence{0};
     std::filesystem::path temporary;
     HANDLE file = INVALID_HANDLE_VALUE;
@@ -192,6 +284,15 @@ Result<ProjectInfo> createProject(const std::filesystem::path& directory, const 
         return failure(ErrorCode::IoError, message);
     }
     return Result<ProjectInfo>::success({name});
+#else
+    const auto written = writePosixAtomically(destination, serialize(name), false, "Writing project file");
+    if (!written)
+    {
+        removeEmptyDirectory(directory);
+        return failure(written.error().code, written.error().message);
+    }
+    return Result<ProjectInfo>::success({name});
+#endif
 }
 
 PuzzleSaveProjectSettings defaultPuzzleSaveProjectSettings(const std::filesystem::path& projectRoot)
@@ -315,8 +416,9 @@ Result<void> writePuzzleSaveProjectSettings(const std::filesystem::path& project
     if (fsError) return Result<void>::failure({ErrorCode::IoError,
         "Cannot create project settings directory: " + fsError.message()});
 
-    static std::atomic<unsigned long> sequence{0};
     const auto destination = settingsFilePath(projectRoot);
+#if defined(_WIN32)
+    static std::atomic<unsigned long> sequence{0};
     std::filesystem::path temporary;
     HANDLE file = INVALID_HANDLE_VALUE;
     for (int attempt = 0; attempt < 16; ++attempt)
@@ -352,5 +454,9 @@ Result<void> writePuzzleSaveProjectSettings(const std::filesystem::path& project
         return Result<void>::failure({ErrorCode::IoError, message});
     }
     return Result<void>::success();
+#else
+    return writePosixAtomically(destination, serializePuzzleSettings(settings), true,
+        "Publishing Puzzle settings");
+#endif
 }
 }

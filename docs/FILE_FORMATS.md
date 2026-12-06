@@ -1,5 +1,41 @@
 # Формат файлов сцен AstroEngine
 
+## Native optimization change proposal v2 (09.89)
+
+`AI/Plans/<id>.astro-native-optimization-change` keeps the v1 envelope for existing runtime/scene replacements. Version 2 uses the same ID/SUMMARY/FILE/EXPECTED_SHA256 header, but `FILE` must equal `editor/main.cpp`; the payload contains `EDIT_OLD_BYTES <n>`, exactly n UTF-8 bytes, `EDIT_NEW_BYTES <m>`, exactly m UTF-8 bytes and `END`. Both fragments are nonempty, no larger than 128 KiB and distinct. The entire current source is read as strict UTF-8, no larger than 2 MiB, and must match the declared SHA-256; the old fragment must occur exactly once. The C++ reader expands the edit in memory for preview. Snapshot/provenance validation reverses the unique new fragment and verifies the reconstructed base hash. This is unsigned inert proposal data, not a patch authorization or execution sandbox. See D373 and [09.89](reports/09.89-editor-native-patch-proposals.md).
+
+## Native candidate build result v1 (09.86)
+
+On a successful fixture or candidate build, the runner creates a new-only `candidate-build-result.json` with `format: astro-native-candidate-build-result`, `version: 1`, `status: built-not-executed`, proposal ID, candidate tree and manifest SHA-256, executable path/hash, provenance path/hash, compiler, Ninja/Release identity, separate SHA-256 values for configure/build stdout/stderr logs, `candidateWasExecuted: false`, a timestamp, and a note that FetchContent was disconnected but OS network isolation was not enforced. The result is an unsigned local record, not an authenticated attestation or approval. Failed builds leave `BUILD-INCOMPLETE.txt` in the unique output directory and do not produce a success result. See D370 and [09.86](reports/09.86-isolated-native-candidate-build.md).
+
+## Candidate snapshot build provenance extension (09.85)
+
+For snapshot builds, `ASTRO_EDITOR_BUILD_PROVENANCE` v1 retains the existing envelope and adds `sourceKind: native-candidate-snapshot`; `sourceInputs` records `kind: candidate-snapshot-full-tree`, the recomputed candidate tree SHA-256/file count, exact manifest file SHA-256, base-tree SHA-256 and proposal ID/SHA-256. `git.head` is empty and `git.snapshotHasNoGitMetadata` is true; `git.dirty` is true to avoid treating the `.git`-free candidate as clean. The consumer verifies all fields against on-disk files before emitting the sidecar. It remains unsigned. See D369 and [09.85](reports/09.85-snapshot-build-provenance.md).
+
+## Native candidate snapshot manifest v1 (09.84)
+
+`candidate-manifest.json` identifies a snapshot as `astro-native-candidate-snapshot`, version 1, with completion state, proposal ID/digest, replacement digest, target source path, expected base and resulting source hashes, canonical base/candidate tree digests, file count, `baseTotalBytes`, candidate `totalBytes`, UTC creation time, and `buildOrExecutionPerformed: false`. `baseTotalBytes` records the enumerated worktree before replacement; `totalBytes` records the candidate tree after replacement. Tree digest input is ordinal-sorted UTF-8 relative paths separated by NUL, lowercase file SHA-256, and LF. The manifest is unsigned. The 09.85 provenance consumer rehashes the complete candidate tree before consuming it. Incomplete directories have `INCOMPLETE.txt` and must not be built. See D368, D369, and [09.84](reports/09.84-native-candidate-snapshot.md).
+
+## Native proposal preview data
+
+Результат `readNativeOptimizationProposal` содержит `baseSource` только в памяти после повторной сверки SHA текущего файла; это поле не сериализуется в proposal. Editor показывает его рядом с replacement bytes. Cancel не записывает ни proposal, ни исходник.
+
+MCP writer 09.76 emits the same v1 envelope and uses UTF-8 byte count for `SOURCE_BYTES`. Draft IDs are create-new; existing proposal files are never replaced. Optional `expectedBaseSha256` is request metadata and is not duplicated into the file because the version-1 envelope already records the SHA computed from the current source.
+
+## Native optimization change proposal v1 (09.74)
+
+`AI/Plans/<id>.astro-native-optimization-change` — bounded UTF-8 proposal одного исходника. Структура: `ASTRO_NATIVE_OPTIMIZATION_CHANGE 1`, quoted `ID`, `SUMMARY`, `FILE`, `EXPECTED_SHA256`, `SOURCE_BYTES`, точные replacement bytes, затем `END`. Proposal ограничен 256 KiB (исходник до 220 KiB), файл — `.cpp` или `.hpp` под `engine/runtime/` либо `engine/scene/`, summary до 512 bytes. Parser rejects no-op replacement; reader сверяет filename ID и текущую базу. Формат inert/read-only и не означает, что proposal создан AI или принят. См. D358 и [09.74](reports/09.74-native-optimization-proposal-format.md).
+
+## C# application receipt v1 (09.71)
+
+`AI/Plans/<id>.astro-csharp-applied` — строгая UTF-8 запись подтверждённого Editor-применения ограниченного C# proposal. Содержит `ID`, относительный `FILE`, `PROPOSAL_CANONICAL_SHA256`, `BASE_SOURCE_SHA256`, `APPLIED_SOURCE_SHA256` и terminal `END`; лимит 4 KiB, без NUL/trailing bytes. Reader требует ID в имени файла и использует allowlist `AI/Plans`. Writer создаёт новый путь эксклюзивно, не заменяя существующую запись. Поля дают сопоставление хэшей, но формат не подписан и не аутентифицирует человека/процесс. См. D355 и [09.71](reports/09.71-csharp-application-receipts.md).
+
+## Optimization pair report v2 and build provenance (09.70)
+
+On Windows builds configured while PowerShell 7 and Git are available, a post-link task writes `astro_editor.exe.provenance.json` next to the executable. Its UTF-8 JSON has format `ASTRO_EDITOR_BUILD_PROVENANCE` version 1 and includes binary SHA-256/size, configuration, compiler and CMake identities, cache/build-rules SHA-256, Git HEAD/dirty marker, and a digest/count for source inputs. If either optional tool is missing, the Editor still builds; the pair benchmark CTest is not registered. The sidecar is generated build output, not a signed attestation.
+
+`scripts/run-optimization-pair.ps1` now emits `ASTRO_OPTIMIZATION_PAIR` version 2. Each `baseline` and `candidate` entry embeds the exact provenance snapshot and both canonical-object and original-file digests. The verifier checks the snapshot structure and digest along with the executable, scene, sample, and screenshot evidence. Historical version 1 pair reports remain readable; version 1 does not contain build provenance. Report SHA-256 sidecars remain unsigned and do not authenticate the producer. See D354 and [09.70 report](reports/09.70-optimization-build-provenance.md).
+
 ## Astro Scene v11
 
 `*.astro-scene` — UTF-8 текстовый формат редакторской Scene/Entity модели.
@@ -121,7 +157,9 @@ Project-owned UTF-8 JSON at `.astro/csharp-build.json`:
 
 On success, ignored `Library/Scripts/build-state.json` schema v2 contains the input fingerprint, pinned SDK/framework/assembly name, output paths/hashes and the relative path/hash of `asset-bindings.state`. Outputs are published into a new immutable `Library/Scripts/<assemblyName>/<fingerprint>-<generation-id>/` directory; earlier generations are retained. The state file is written through a sibling temporary and replace only after both required outputs exist.
 
-`Library/Scripts/asset-bindings.state` is a UTF-8 line format, header `ASTRO_CSHARP_PROJECT_BUILD 1`; it records fingerprint, manifest/output hashes, SDK/framework/assembly metadata, complete source path/hash set, selected binding count and quoted `BINDING "<sourcePath>" "<managedTypeName>"` records, then `END`. It is generated by the builder and must match the sidecar hash in build-state schema v2. AssetRegistry validates exact source set and hashes plus contained output paths and hashes. `inspectScriptBuild()` reports `Missing`, `Current`, `Stale`, or `Invalid` and registry sync diagnostics. `registerScriptsFromBuild()` is an explicit transaction that updates the Asset index only after every record validates; existing source paths retain their AssetId. This is derived local cache/handoff, not game save data. It validates type-name structure but does not load the assembly to confirm that a CLR type exists; that happens only on explicit host load. Failed restore/compile does not publish a new successful state. Source/config changes, changed SDK, missing output, or output hash mismatch make `-Check` report stale.
+`Library/Scripts/asset-bindings.state` is UTF-8 line data. Version 1 records the fingerprint, manifest/output hashes, SDK/framework/assembly metadata, complete source path/hash set and selected `BINDING "<sourcePath>" "<managedTypeName>"` records. Version 2 adds `MANAGED_DEPENDENCY_COUNT` and records `MANAGED_DEPENDENCY "<Library/Scripts generation path>" <sha256>` before the source list; v1 remains readable as a build with zero sidecars. It is generated by the builder and must match the `assetStateSha256` in build-state schema v2. AssetRegistry validates the exact source set, output path/hash and every sidecar's regular-file status, generation containment and SHA-256. `inspectScriptBuild()` reports `Missing`, `Current`, `Stale`, or `Invalid` and registry sync diagnostics. `registerScriptsFromBuild()` is an explicit transaction that updates the Asset index only after every record validates; existing source paths retain their AssetId. This is derived local cache/handoff, not game save data. It validates type-name structure but does not load the assembly to confirm that a CLR type exists; that happens only on explicit host load. Failed restore/compile does not publish a new successful state. Source/config changes, changed SDK, missing output, or output hash mismatch make `-Check` report stale.
+
+Optional `managedReferences` in `.astro/csharp-build.json` is an array of exactly `{ "path", "sha256" }` objects. `path` must be a plain `.dll` filename immediately under `Scripts/References/`; filenames are unique case-insensitively. Limit: 16 files, 64 MiB each, 128 MiB total. The referenced bytes must match the lowercase SHA-256 supplied in the manifest. Builder copies these inputs into its private compile snapshot and publishes the compiler-verified copies next to the primary assembly in a new generation. Only the C# AI Game Tester stages these records into its disposable worker directory; packages, native DLLs and arbitrary runtime files are not allowed by this contract.
 
 Кэшированный image находится в `Library/Assets/<sha256>.v1.<png|jpg>`. Сейчас он побайтно равен encoded source и восстанавливается через импорт; старые хэш-версии не удаляются. Managed `.dll`, `.runtimeconfig.json`, `build-state.json` и `asset-bindings.state` — производные build outputs/cache и не добавляются как игровые ассеты; `.astro/assets.index` хранит выбранные Script AssetIds. `CSharpScriptHost::loadScriptAsset` использует resolved assembly/type и ожидает managed entry point `FixedUpdate`; host остаётся optional Windows x64 prototype.
 
@@ -215,6 +253,25 @@ The underlying slot remains `ASTRO_SAVE 2` containing the selected Puzzle snapsh
 ## Puzzle level catalog operations (06.20)
 
 The catalog is derived from `<project>/Puzzle/Levels`; it is not a separate manifest and introduces no serialized project setting. Enumeration considers only `.astro-puzzle-level` entries, returns a bounded sorted list, and attaches a diagnostic to malformed, unsafe, or non-regular entries. New/duplicate destinations use create-only publication and fail if the ID is already present. Rename publishes a new v1 file and then removes the old ID path after a source consistency check. Existing slots under the old `PuzzleLevels/<ID>` user-data folder stay there; no slot copy, deletion, or migration occurs.
+
+## Game-test evidence v1 and v2 (09.58)
+
+Game-test evidence is a UTF-8 line-oriented file written only after the user explicitly selects **Save latest report to project**. It is stored as `report.astro-ai-report` under a unique `<project>/.astro/AIReports/report-*` directory. The entire text report is limited to 1 MiB; screenshots, when separately requested, remain adjacent TGA files and are not encoded as text metrics.
+
+```text
+ASTRO_AI_GAME_TEST_REPORT 1|2
+```
+
+Version 1 is retained for every provider report and every regression suite that has no per-case visual result. A regression suite containing at least one visual comparison uses version 2. For each compared case, version 2 appends the following lines after that case's ordinary fields:
+
+```text
+case_visual <safe-scenario-id> <passed:true|false> <different-pixels:u64> <compared-pixels:u64> <max-channel-difference:0..255>
+case_visual_diagnostic <escaped UTF-8 diagnostic>
+```
+
+The visual line identifies its case by the same safe scenario ID already present in the suite. Only Puzzle cases may carry these records. `different-pixels` cannot exceed `compared-pixels`; a passing result requires at least one compared pixel. A failed capture/comparison may record zero compared pixels and must include a failed result/diagnostic. Comparison records update the aggregate suite pass/fail before serialization. No pixel buffer, source baseline, or Puzzle snapshot is copied into the report.
+
+The writer accepts both envelope versions, validates the header, UTF-8, canonical control-character escaping, and overall size, then publishes a new report directory without replacing previous reports or authored assets. `parseGameTestEvidence` reads bounded v1/v2 text and returns the version plus ordered decoded key/value fields; duplicate rows remain ordered and unknown keys are preserved. It rejects malformed UTF-8, unsupported versions, malformed escapes, raw controls, empty/truncated rows, and input above 1 MiB. `readGameTestEvidence(projectRoot, evidenceFile)` adds read-only project containment: the canonical target must be exactly `.astro/AIReports/report-<ticks>-<sequence>/report.astro-ai-report`, must be a regular non-symlink file, and must remain within the 1 MiB bound. Relative and absolute project-local paths are accepted. It does not follow a final file symlink or accept arbitrary files elsewhere in the project. This is a generic evidence envelope parser: it does not rebuild provider-specific report objects, enforce every provider field schema, verify attachment contents, or migrate older schemas. Existing v1 files remain unchanged. Visual results exist only for Puzzle providers and currently reflect the Editor's explicit comparison, not an automatic assertion for every provider.
 
 ## Puzzle campaign (06.22, parser and project-file API)
 

@@ -254,6 +254,22 @@ void testAssetRegistryAndSceneReference()
         && !resolvedGeometry.value().sourceMaterialIndex && resolvedGeometry.value().materialOverride.value == 0,
         "resolve a Scene MeshRenderer to its current primitive geometry and visibility state");
 
+    auto reusableModel = render3d::resolveModelGeometry(registry, modelId);
+    expect(reusableModel.hasValue(), "validate and import one reusable model context");
+    if (reusableModel)
+    {
+        const auto firstReuse = render3d::resolveMeshRenderer(registry, *loadedMesh, reusableModel.value());
+        const auto secondReuse = render3d::resolveMeshRenderer(registry, *loadedMesh, reusableModel.value());
+        expect(firstReuse && secondReuse && firstReuse.value().geometry.vertices().size() == 3
+            && secondReuse.value().geometry.triangleIndices() == std::vector<std::uint32_t>{0, 1, 2}
+            && reusableModel.value().imported().meshes[0].primitives[0].vertices().size() == 3,
+            "reuse one validated import for multiple entities without consuming shared source geometry");
+        auto wrongModelSelection = *loadedMesh;
+        wrongModelSelection.model = {999999};
+        expect(!render3d::resolveMeshRenderer(registry, wrongModelSelection, reusableModel.value()),
+            "reject a cached model context used with a different AssetId");
+    }
+
     std::filesystem::create_directories(project.root / "Assets" / "Materials");
     const auto materialText = assets::serializeMaterialAsset(assets::MaterialAssetData{});
     expect(materialText.hasValue(), "serialize a valid project material fixture");
@@ -301,6 +317,15 @@ void testAssetRegistryAndSceneReference()
     auto reopenedRegistry = assets::AssetRegistry::open(project.root);
     expect(reopenedRegistry && reopenedRegistry.value().findModel(modelId)
         && reopenedRegistry.value().resolveModel(modelId), "round-trip model record in Asset index v3");
+    auto changedDigestRegistry = registry;
+    std::string changedImportDigest(64, 'f');
+    if (changedImportDigest == imported.value().contentHash) changedImportDigest.front() = 'e';
+    const auto changedDigestRegistration = changedDigestRegistry.registerModel(
+        std::filesystem::path("Models/scene-mesh.gltf"), changedImportDigest);
+    expect(changedDigestRegistration.hasValue(), "prepare a registry with a newer model import digest");
+    if (changedDigestRegistration)
+        expect(!render3d::resolveMeshRenderer(changedDigestRegistry, *loadedMesh, reusableModel.value()),
+            "reject reusable geometry after the registered import digest changes");
 
     auto changedSource = sourceText;
     replaceOnce(changedSource, "Triangle Ω", "Triangle Changed");

@@ -59,6 +59,8 @@ public:
     [[nodiscard]] std::size_t cachedMeshCount() const noexcept { return meshes_.size(); }
     [[nodiscard]] std::size_t cachedTextureCount() const noexcept { return textures_.size(); }
     [[nodiscard]] std::size_t cachedMipTextureCount() const noexcept;
+    [[nodiscard]] std::uint32_t frameLitMaskColorSubmissions() const noexcept { return frameLitMaskColorSubmissions_; }
+    [[nodiscard]] std::uint32_t frameLitMaskTexturedSubmissions() const noexcept { return frameLitMaskTexturedSubmissions_; }
 
 private:
     struct CacheKey final
@@ -110,5 +112,7 @@ private:
     std::unordered_map<CacheKey, CachedMesh, CacheKeyHash> meshes_;
     std::unordered_map<std::string, CachedTexture> textures_;
     std::uint64_t cachedTextureBytes_ = 0;
+    std::uint32_t frameLitMaskColorSubmissions_ = 0;
+    std::uint32_t frameLitMaskTexturedSubmissions_ = 0;
 };
 }

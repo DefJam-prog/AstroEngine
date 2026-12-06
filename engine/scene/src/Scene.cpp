@@ -440,6 +440,40 @@ core::Result<void> Scene::setSpriteRenderer(const EntityId entityId, const asset
     return core::Result<void>::success();
 }
 
+core::Result<void> Scene::restoreSpriteRenderer(const EntityId entityId,
+    const SpriteRendererComponent& component)
+{
+    auto* owner = find(entityId);
+    if (!owner) return core::Result<void>::failure({core::ErrorCode::NotFound, "Entity does not exist"});
+    if (component.id == 0 || component.id == std::numeric_limits<ComponentId>::max()
+        || component.schemaVersion != 1 || component.texture.value == 0)
+        return core::Result<void>::failure({core::ErrorCode::ValidationError,
+            "SpriteRenderer restore record is invalid"});
+
+    for (const auto& entity : entities_)
+    {
+        const auto duplicateInList = std::any_of(entity.components.begin(), entity.components.end(),
+            [&](const auto& item) { return item.id == component.id; });
+        const bool duplicateSprite = entity.id != entityId && entity.spriteRenderer
+            && entity.spriteRenderer->id == component.id;
+        const bool duplicateMesh = entity.meshRenderer && entity.meshRenderer->id == component.id;
+        const bool duplicatePrimitive = entity.primitiveRenderer && entity.primitiveRenderer->id == component.id;
+        const bool duplicateCamera = entity.camera3d && entity.camera3d->id == component.id;
+        const bool duplicateDirectional = entity.directionalLight3d && entity.directionalLight3d->id == component.id;
+        const bool duplicatePoint = entity.pointLight3d && entity.pointLight3d->id == component.id;
+        const auto duplicateScript = std::any_of(entity.scriptBehaviors.begin(), entity.scriptBehaviors.end(),
+            [&](const auto& item) { return item.id == component.id; });
+        if (duplicateInList || duplicateSprite || duplicateMesh || duplicatePrimitive || duplicateCamera
+            || duplicateDirectional || duplicatePoint || duplicateScript)
+            return core::Result<void>::failure({core::ErrorCode::AlreadyExists,
+                "Component ID is already in use"});
+    }
+
+    owner->spriteRenderer = component;
+    nextComponentId_ = std::max(nextComponentId_, component.id + 1);
+    return core::Result<void>::success();
+}
+
 core::Result<void> Scene::removeSpriteRenderer(const EntityId entityId)
 {
     auto* entity = find(entityId);

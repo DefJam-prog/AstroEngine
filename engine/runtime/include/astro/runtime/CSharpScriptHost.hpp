@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <memory>
 #include <span>
+#include <string_view>
 
 namespace astro::runtime
 {
@@ -84,6 +85,12 @@ public:
         const wchar_t* methodName);
     static core::Result<std::unique_ptr<CSharpScriptHost>> loadScriptAsset(
         const std::filesystem::path& dotnetRoot, const assets::AssetRegistry& registry, assets::AssetId scriptAsset);
+    // Load a previously validated project build by its managed type name. This
+    // entry point is intended for isolated workers that receive staged files;
+    // it does not replace AssetRegistry validation in Editor Play.
+    static core::Result<std::unique_ptr<CSharpScriptHost>> loadManagedComponent(
+        const std::filesystem::path& dotnetRoot, const std::filesystem::path& runtimeConfigPath,
+        const std::filesystem::path& assemblyPath, std::string_view managedTypeName);
 
     ~CSharpScriptHost();
     CSharpScriptHost(const CSharpScriptHost&) = delete;

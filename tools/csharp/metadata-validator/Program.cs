@@ -35,6 +35,14 @@ internal static class Program
                 return RunProbe(args);
             if (args.Length > 0 && args[0] == "--timeout-probe")
                 return RunTimeoutProbe(args);
+            if (args.Length > 0 && args[0] == "--graphics-timeout-probe")
+                return RunGraphicsTimeoutProbe(args);
+            if (args.Length > 0 && args[0] == "--native-process-probe")
+                return RunNativeProcessProbe(args);
+            if (args.Length > 0 && args[0] == "--native-editor-benchmark")
+                return RunNativeEditorBenchmark(args);
+            if (args.Length > 0 && args[0] == "game-test")
+                return RunSandboxGameTest(args);
             PrintUsage();
             return 2;
         }
@@ -102,14 +110,25 @@ internal static class Program
     {
         if (!OperatingSystem.IsWindows())
             return 1;
-        if (args.Length != 7 || args[1] != "--dotnet-root" || args[3] != "--outside-file" || args[5] != "--port"
+        if (args.Length is not (7 or 9) || args[1] != "--dotnet-root" || args[3] != "--outside-file" || args[5] != "--port"
             || !int.TryParse(args[6], out var port) || port is < 1 or > 65535)
         {
             PrintUsage();
             return 2;
         }
 
-        var result = AppContainerWorker.Probe(args[2], args[4], port, TimeSpan.FromSeconds(15));
+        string? graphicsLibrary = null;
+        if (args.Length == 9)
+        {
+            if (args[7] != "--graphics-library" || string.IsNullOrWhiteSpace(args[8]))
+            {
+                PrintUsage();
+                return 2;
+            }
+            graphicsLibrary = args[8];
+        }
+
+        var result = AppContainerWorker.Probe(args[2], args[4], port, graphicsLibrary, TimeSpan.FromSeconds(20));
         Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
         return result.Status == "ok" ? 0 : 1;
     }
@@ -126,6 +145,68 @@ internal static class Program
         var result = AppContainerWorker.TimeoutProbe(args[2]);
         Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
         return result.Status == "terminated" ? 0 : 1;
+    }
+
+    private static int RunGraphicsTimeoutProbe(string[] args)
+    {
+        if (!OperatingSystem.IsWindows() || args.Length != 5 || args[1] != "--dotnet-root"
+            || args[3] != "--graphics-library" || string.IsNullOrWhiteSpace(args[4]))
+        {
+            PrintUsage();
+            return 2;
+        }
+        var result = AppContainerWorker.GraphicsTimeoutProbe(args[2], args[4]);
+        Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+        return result.Status == "terminated" && result.TemporaryArtifactsRemoved == true ? 0 : 1;
+    }
+
+    private static int RunNativeProcessProbe(string[] args)
+    {
+        if (!OperatingSystem.IsWindows() || args.Length != 9 || args[1] != "--dotnet-root"
+            || args[3] != "--native-executable" || string.IsNullOrWhiteSpace(args[4])
+            || args[5] != "--outside-file" || string.IsNullOrWhiteSpace(args[6])
+            || args[7] != "--port" || !int.TryParse(args[8], out var port) || port is < 1 or > 65535)
+        {
+            PrintUsage();
+            return 2;
+        }
+        var result = AppContainerWorker.NativeProcessProbe(args[2], args[4], args[6], port);
+        Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+        return result.Status == "ok" ? 0 : 1;
+    }
+
+    private static int RunNativeEditorBenchmark(string[] args)
+    {
+        if (!OperatingSystem.IsWindows() || args.Length != 7 || args[1] != "--dotnet-root"
+            || args[3] != "--native-executable" || string.IsNullOrWhiteSpace(args[4])
+            || args[5] != "--fixture" || string.IsNullOrWhiteSpace(args[6]))
+        {
+            PrintUsage();
+            return 2;
+        }
+        var result = AppContainerWorker.NativeEditorBenchmark(args[2], args[4], args[6]);
+        Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+        return result.Status == "ok" ? 0 : 1;
+    }
+
+    private static int RunSandboxGameTest(string[] args)
+    {
+        if (!OperatingSystem.IsWindows() || args.Length < 10
+            || !ulong.TryParse(args[7], out var entityId) || entityId == 0
+            || !uint.TryParse(args[8], out var steps) || steps is 0 or > 10000
+            || !int.TryParse(args[9], out var dependencyCount) || dependencyCount is < 0 or > 16
+            || args.Length != 10 + dependencyCount * 2)
+        {
+            PrintUsage();
+            return 2;
+        }
+        var dependencies = new List<ManagedDependencyInput>(dependencyCount);
+        for (var index = 0; index < dependencyCount; index++)
+            dependencies.Add(new ManagedDependencyInput(args[10 + index * 2], args[11 + index * 2]));
+        var result = AppContainerWorker.RunGameTest(args[1], args[2], args[3], args[4], args[5],
+            args[6], entityId, steps, dependencies, TimeSpan.FromSeconds(30));
+        Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+        return result.Status == "ok" ? 0 : 1;
     }
 
     private static int RunWorker(string[] args)
@@ -165,13 +246,29 @@ internal static class Program
                     break;
                 case "probe":
                     if (string.IsNullOrWhiteSpace(request.ProbePath) || request.ProbePath.Length > 32768
-                        || request.Port is < 1 or > 65535)
+                        || request.Port is < 1 or > 65535
+                        || request.GraphicsProbeMode is < 0 or > 2
+                        || (request.GraphicsProbeLibrary.Length != 0 && !IsLeafName(request.GraphicsProbeLibrary)))
                         throw new InvalidDataException("Probe parameters are invalid.");
-                    response = Probe(request.ProbePath, request.Port);
+                    response = Probe(request.ProbePath, request.Port,
+                        request.GraphicsProbeLibrary.Length == 0 ? null : Path.Combine(inputRoot, request.GraphicsProbeLibrary),
+                        (uint)request.GraphicsProbeMode);
                     break;
                 case "sleep":
                     Thread.Sleep(Math.Clamp(request.DelayMilliseconds, 1, 60_000));
                     response = WorkerResponse.Ok("sleep complete");
+                    break;
+                case "game-test":
+                    if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("AppContainer gameplay workers require Windows.");
+                    response = RunGameTestInWorker(inputRoot, outputRoot, request);
+                    break;
+                case "native-process-probe":
+                    if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("AppContainer native process probe requires Windows.");
+                    response = RunNativeProcessProbeInWorker(inputRoot, request);
+                    break;
+                case "native-editor-benchmark":
+                    if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("AppContainer Editor benchmark requires Windows.");
+                    response = RunNativeEditorBenchmarkInWorker(inputRoot, outputRoot, request);
                     break;
                 default:
                     throw new InvalidDataException("Unsupported operation.");
@@ -278,8 +375,11 @@ internal static class Program
             : WorkerResponse.Batch("invalid", bindings);
     }
 
-    private static WorkerResponse Probe(string outsidePath, int port)
+    private static WorkerResponse Probe(string outsidePath, int port, string? graphicsProbeLibrary, uint graphicsProbeMode)
     {
+        if (!OperatingSystem.IsWindows())
+            return WorkerResponse.Error("AppContainer device probe requires Windows.");
+
         var fileDenied = false;
         try { using var _ = File.OpenRead(outsidePath); }
         catch (UnauthorizedAccessException) { fileDenied = true; }
@@ -298,15 +398,537 @@ internal static class Program
         {
             networkDenied = true;
         }
-        return fileDenied && networkDenied
-            ? WorkerResponse.Ok("AppContainer denied outside file and loopback access.") with { OutsideFileDenied = true, NetworkDenied = true }
-            : WorkerResponse.Error("AppContainer access probe did not deny all attempted access.") with { OutsideFileDenied = fileDenied, NetworkDenied = networkDenied };
+        var temporaryDirectory = Environment.GetEnvironmentVariable("ASTRO_WORKER_PROFILE_ROOT");
+        var mismatchedEnvironment = new List<string>();
+        foreach (var name in new[] { "USERPROFILE", "APPDATA", "ProgramData" })
+            if (!StringComparer.OrdinalIgnoreCase.Equals(Environment.GetEnvironmentVariable(name), temporaryDirectory))
+                mismatchedEnvironment.Add(name);
+        try
+        {
+            var home = Environment.GetEnvironmentVariable("HOMEDRIVE") + Environment.GetEnvironmentVariable("HOMEPATH");
+            if (!StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(home), temporaryDirectory))
+                mismatchedEnvironment.Add("HOME");
+        }
+        catch { mismatchedEnvironment.Add("HOME"); }
+        if (!StringComparer.Ordinal.Equals(Environment.GetEnvironmentVariable("USERNAME"), "AstroEngineWorker"))
+            mismatchedEnvironment.Add("USERNAME");
+        var temporaryProfileEnvironment = mismatchedEnvironment.Count == 0;
+        var (d3d11Created, d3d11HResult, d3d11FeatureLevel) = ProbeD3D11Device();
+        var nativeGraphics = graphicsProbeLibrary is null
+            ? new NativeGraphicsProbeResult(null, null, null, null, null, null)
+            : RunNativeGraphicsProbe(graphicsProbeLibrary, graphicsProbeMode);
+        var graphicsPassed = graphicsProbeLibrary is null
+            || (nativeGraphics.Status == "ok" && nativeGraphics.FailureDiagnosticVerified == true);
+        return fileDenied && networkDenied && temporaryProfileEnvironment && graphicsPassed
+            ? WorkerResponse.Ok("AppContainer denied outside file and loopback access; profile variables point to temporary worker storage.") with
+                { OutsideFileDenied = fileDenied, NetworkDenied = networkDenied, TemporaryProfileEnvironment = temporaryProfileEnvironment,
+                    GraphicsProbe = new(true, d3d11Created, d3d11HResult, d3d11FeatureLevel,
+                        nativeGraphics.Status, nativeGraphics.Stage, nativeGraphics.Renderer, nativeGraphics.ReadbackVerified,
+                        nativeGraphics.BgfxReadbackVerified, nativeGraphics.FailureDiagnosticVerified) }
+            : WorkerResponse.Error("AppContainer probe did not deny all access or profile variables were not redirected.") with
+                { OutsideFileDenied = fileDenied, NetworkDenied = networkDenied, TemporaryProfileEnvironment = temporaryProfileEnvironment,
+                    GraphicsProbe = new(true, d3d11Created, d3d11HResult, d3d11FeatureLevel,
+                        nativeGraphics.Status, nativeGraphics.Stage, nativeGraphics.Renderer, nativeGraphics.ReadbackVerified,
+                        nativeGraphics.BgfxReadbackVerified, nativeGraphics.FailureDiagnosticVerified),
+                    Diagnostics = ["Profile environment mismatch: " + string.Join(", ", mismatchedEnvironment),
+                        "Native graphics probe: " + (nativeGraphics.Stage ?? "not requested") + " / " + (nativeGraphics.Status ?? "not requested")] };
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static NativeGraphicsProbeResult RunNativeGraphicsProbe(string libraryPath, uint mode)
+    {
+        IntPtr buffer = IntPtr.Zero;
+        IntPtr library = IntPtr.Zero;
+        try
+        {
+            if (!File.Exists(libraryPath) || new FileInfo(libraryPath).Length is <= 0 or > 64L * 1024 * 1024)
+                return new("error", "probe-library-missing-or-out-of-bounds", null, false, false, false);
+            library = NativeLibrary.Load(libraryPath);
+            var entry = NativeLibrary.GetExport(library, "AstroEngineRunAppContainerGraphicsProbe");
+            var run = Marshal.GetDelegateForFunctionPointer<NativeGraphicsProbeDelegate>(entry);
+            buffer = Marshal.AllocHGlobal(16 * 1024);
+            Marshal.WriteByte(buffer, 0);
+            var code = run(mode, buffer, 16 * 1024);
+            var json = Marshal.PtrToStringUTF8(buffer);
+            if (code != 0 || string.IsNullOrWhiteSpace(json) || json.Length > 4096)
+                return new("error", "probe-result-invalid", null, false, false, false);
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            var normal = new NativeGraphicsProbeResult(root.GetProperty("status").GetString(), root.GetProperty("stage").GetString(),
+                root.GetProperty("renderer").GetString(), root.GetProperty("readbackVerified").GetBoolean(),
+                root.GetProperty("bgfxReadbackVerified").GetBoolean(), false);
+
+            if (mode == 2)
+                return normal;
+
+            Marshal.WriteByte(buffer, 0);
+            var negativeCode = run(1, buffer, 16 * 1024);
+            var negativeJson = Marshal.PtrToStringUTF8(buffer);
+            if (negativeCode != 0 || string.IsNullOrWhiteSpace(negativeJson) || negativeJson.Length > 4096)
+                return normal with { FailureDiagnosticVerified = false };
+            using var negativeDocument = JsonDocument.Parse(negativeJson);
+            var negativeRoot = negativeDocument.RootElement;
+            var failureDiagnosticVerified = negativeRoot.GetProperty("status").GetString() == "error"
+                && negativeRoot.GetProperty("stage").GetString() == "bgfx-readback-pixel-mismatch"
+                && negativeRoot.GetProperty("readbackVerified").GetBoolean()
+                && !negativeRoot.GetProperty("bgfxReadbackVerified").GetBoolean();
+            return normal with { FailureDiagnosticVerified = failureDiagnosticVerified };
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException
+            or JsonException or IOException or UnauthorizedAccessException)
+        {
+            return new("error", ex.GetType().Name, null, false, false, false);
+        }
+        finally
+        {
+            if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+            if (library != IntPtr.Zero) NativeLibrary.Free(library);
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static (bool Created, string HResult, string? FeatureLevel) ProbeD3D11Device()
+    {
+        IntPtr device = IntPtr.Zero;
+        IntPtr context = IntPtr.Zero;
+        try
+        {
+            // Hardware adapter only. A WARP fallback would conceal AppContainer GPU/device restrictions.
+            var hr = NativeMethods.D3D11CreateDevice(IntPtr.Zero, 1, IntPtr.Zero, 0,
+                IntPtr.Zero, 0, 7, out device, out var featureLevel, out context);
+            return (hr >= 0, "0x" + hr.ToString("X8", System.Globalization.CultureInfo.InvariantCulture),
+                hr >= 0 ? "0x" + featureLevel.ToString("X4", System.Globalization.CultureInfo.InvariantCulture) : null);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            return (false, "unavailable:" + ex.GetType().Name, null);
+        }
+        finally
+        {
+            if (context != IntPtr.Zero) Marshal.Release(context);
+            if (device != IntPtr.Zero) Marshal.Release(device);
+        }
     }
 
     private static bool IsLeafName(string value) => !string.IsNullOrWhiteSpace(value)
         && value.Length <= 128
         && !value.Contains('/') && !value.Contains('\\')
         && value != "." && value != "..";
+
+    [SupportedOSPlatform("windows")]
+    private static WorkerResponse RunGameTestInWorker(string inputRoot, string outputRoot, WorkerRequest request)
+    {
+        if (!IsLeafName(request.WorkerFile) || !IsLeafName(request.AssemblyFile)
+            || !IsLeafName(request.RuntimeConfigFile) || !IsLeafName(request.SceneFile)
+            || string.IsNullOrWhiteSpace(request.TypeName) || request.TypeName.Length > 512
+            || request.TypeName.Any(char.IsControl) || request.EntityId == 0
+            || request.StepCount is 0 or > 10000 || request.DeltaSeconds != 0.1)
+            throw new InvalidDataException("Sandboxed gameplay test request is invalid or exceeds its limits.");
+
+        var workerPath = Path.Combine(inputRoot, request.WorkerFile);
+        var assemblyPath = Path.Combine(inputRoot, request.AssemblyFile);
+        var runtimeConfigPath = Path.Combine(inputRoot, request.RuntimeConfigFile);
+        var scenePath = Path.Combine(inputRoot, request.SceneFile);
+        foreach (var path in new[] { workerPath, assemblyPath, runtimeConfigPath, scenePath })
+            if (!File.Exists(path)) throw new FileNotFoundException("A staged gameplay test input is missing.", path);
+        if (new FileInfo(workerPath).Length is <= 0 or > 64L * 1024 * 1024
+            || new FileInfo(assemblyPath).Length is <= 0 or > 64L * 1024 * 1024
+            || new FileInfo(runtimeConfigPath).Length is <= 0 or > 1024 * 1024
+            || new FileInfo(scenePath).Length is <= 0 or > 16L * 1024 * 1024)
+            throw new InvalidDataException("A staged gameplay test input exceeds its byte limit.");
+        var managedDependencies = request.ManagedDependencyFiles ?? [];
+        if (managedDependencies.Length > 16 || managedDependencies.Select(item => item.FileName)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Count() != managedDependencies.Length)
+            throw new InvalidDataException("Staged managed dependency list is duplicated or exceeds 16 files.");
+        var dependencyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { request.WorkerFile, request.AssemblyFile, request.RuntimeConfigFile, request.SceneFile };
+        long dependencyBytes = 0;
+        foreach (var dependency in managedDependencies)
+        {
+            var name = dependency.FileName;
+            if (!IsLeafName(name) || !name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                || name.Any(character => !(char.IsAsciiLetterOrDigit(character) || character is '_' or '.' or '-'))
+                || dependencyNames.Contains(name) || dependency.Sha256.Length != 64
+                || dependency.Sha256.Any(character => !Uri.IsHexDigit(character)))
+                throw new InvalidDataException("A staged managed dependency filename is invalid or collides with another input.");
+            dependencyNames.Add(name);
+            var dependencyPath = Path.Combine(inputRoot, name);
+            if (!File.Exists(dependencyPath)) throw new FileNotFoundException("A staged managed dependency is missing.", dependencyPath);
+            var length = new FileInfo(dependencyPath).Length;
+            if (length is <= 0 or > MaxAssemblyBytes || (dependencyBytes += length) > 128L * 1024 * 1024)
+                throw new InvalidDataException("Staged managed dependencies exceed their individual or aggregate byte limit.");
+            using var dependencyStream = File.OpenRead(dependencyPath);
+            var actualHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(dependencyStream)).ToLowerInvariant();
+            if (!StringComparer.Ordinal.Equals(actualHash, dependency.Sha256.ToLowerInvariant()))
+                throw new InvalidDataException("Staged managed dependency hash does not match the reviewed build.");
+        }
+
+        var resultPath = Path.Combine(outputRoot, "game-test-result.json");
+        var start = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = workerPath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            WorkingDirectory = inputRoot
+        };
+        foreach (var arg in new[] { "--run", Environment.GetEnvironmentVariable("DOTNET_ROOT") ?? string.Empty,
+                     runtimeConfigPath, assemblyPath, request.TypeName, scenePath, "0.1",
+                     request.EntityId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                     request.StepCount.ToString(System.Globalization.CultureInfo.InvariantCulture), resultPath })
+            start.ArgumentList.Add(arg);
+        using var process = System.Diagnostics.Process.Start(start)
+            ?? throw new InvalidOperationException("Could not start the restricted native gameplay worker.");
+        var diagnostic = new StringBuilder(4096);
+        var drainError = Task.Run(() =>
+        {
+            var buffer = new char[512];
+            int read;
+            while ((read = process.StandardError.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                var room = 4096 - diagnostic.Length;
+                if (room > 0) diagnostic.Append(buffer, 0, Math.Min(read, room));
+            }
+        });
+        var drainOutput = ReadBoundedOutputAsync(process.StandardOutput, 3072);
+        // The supervisor owns the Job Object timeout and terminates descendants.
+        process.WaitForExit();
+        drainError.GetAwaiter().GetResult();
+        var capturedOutput = drainOutput.GetAwaiter().GetResult();
+        var outputBytes = Encoding.UTF8.GetBytes(capturedOutput);
+        if (outputBytes.Length > 3072 || capturedOutput.EndsWith("[truncated]", StringComparison.Ordinal))
+        {
+            var marker = Encoding.UTF8.GetBytes("\n[truncated]");
+            var boundedLength = 3072 - marker.Length;
+            while (boundedLength > 0 && (outputBytes[boundedLength] & 0xC0) == 0x80) boundedLength--;
+            Array.Resize(ref outputBytes, boundedLength);
+            var marked = new byte[outputBytes.Length + marker.Length];
+            outputBytes.CopyTo(marked, 0);
+            marker.CopyTo(marked, outputBytes.Length);
+            outputBytes = marked;
+        }
+        var logHex = Convert.ToHexString(outputBytes);
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException("Restricted gameplay worker failed with exit code " + process.ExitCode
+                + (diagnostic.Length == 0 ? "." : ": " + diagnostic.ToString()));
+
+        var resultBytes = AppContainerWorker.ReadBoundedResponse(resultPath, 4096)
+            ?? throw new InvalidDataException("Gameplay worker did not produce a bounded result.");
+        var result = JsonSerializer.Deserialize<SandboxGameTestResult>(resultBytes, JsonOptions)
+            ?? throw new InvalidDataException("Gameplay worker result is empty.");
+        if (result.SchemaVersion != 1 || result.Status != "ok" || !result.AppContainer || !result.Job
+            || result.Steps != request.StepCount || result.Position is not { Length: 3 }
+            || result.Position.Any(value => !double.IsFinite(value)))
+            throw new InvalidDataException("Gameplay worker result failed schema or isolation validation.");
+        return new WorkerResponse(1, "ok",
+            Diagnostics: ["C# lifecycle ran in an AppContainer child assigned to the bounded Job Object."],
+            GameTest: result with { LogUtf8Hex = logHex });
+    }
+
+    private static async Task<string> ReadBoundedOutputAsync(StreamReader reader, int maxCharacters)
+    {
+        var captured = new StringBuilder(maxCharacters);
+        var buffer = new char[512];
+        var truncated = false;
+        int read;
+        while ((read = await reader.ReadAsync(buffer.AsMemory(0, buffer.Length))) > 0)
+        {
+            var take = Math.Min(read, maxCharacters - captured.Length);
+            if (take > 0) captured.Append(buffer, 0, take);
+            if (take < read) truncated = true;
+        }
+        if (truncated && captured.Length >= 12) captured.Length -= 12;
+        if (truncated) captured.Append("[truncated]");
+        return captured.ToString();
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static WorkerResponse RunNativeProcessProbeInWorker(string inputRoot, WorkerRequest request)
+    {
+        const string expectedName = "AstroEngine.AppContainerNativeProcessProbe.exe";
+        if (!StringComparer.Ordinal.Equals(request.NativeProcessFile, expectedName)
+            || request.Port is < 1 or > 65535 || string.IsNullOrWhiteSpace(request.ProbePath)
+            || request.ProbePath.Length > 32768)
+            throw new InvalidDataException("Native process probe request is invalid.");
+        var executable = Path.Combine(inputRoot, expectedName);
+        var info = new FileInfo(executable);
+        if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0
+            || info.Length is <= 0 or > 64L * 1024 * 1024)
+            throw new InvalidDataException("The fixed native process probe is missing or out of bounds.");
+
+        var ordinary = RunNativeChild(executable,
+            ["--probe", request.ProbePath, request.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)],
+            TimeSpan.FromSeconds(5));
+        if (ordinary.ExitCode != 0 || ordinary.Output.Length > 4096
+            || !ordinary.Output.StartsWith("{\"status\":\"probe\",", StringComparison.Ordinal))
+            throw new InvalidDataException("Native child probe failed or returned an invalid bounded result.");
+        using var document = JsonDocument.Parse(ordinary.Output);
+        var root = document.RootElement;
+        var verified = root.TryGetProperty("appContainer", out var appContainer) && appContainer.ValueKind == JsonValueKind.True
+            && root.TryGetProperty("job", out var inJob) && inJob.ValueKind == JsonValueKind.True
+            && root.TryGetProperty("outsideFileDenied", out var fileDenied) && fileDenied.ValueKind == JsonValueKind.True
+            && root.TryGetProperty("networkDenied", out var networkDenied) && networkDenied.ValueKind == JsonValueKind.True;
+        if (!verified)
+            throw new InvalidDataException("Native child did not prove AppContainer, Job, file, and network restrictions.");
+
+        var hang = RunNativeChildHang(executable, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(1));
+        if (!hang.MarkerObserved || !hang.TimedOut || !hang.Terminated)
+            throw new InvalidDataException("Native child timeout did not observe, terminate, and reap the controlled hanging process.");
+        return new WorkerResponse(1, "ok",
+            Diagnostics: ["Fixed native test child inherited AppContainer and Job restrictions; file/network denials and child timeout were verified."],
+            NativeProcessProbe: new NativeProcessProbeResult(true, true, true, true,
+                hang.MarkerObserved, hang.TimedOut, hang.Terminated));
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static WorkerResponse RunNativeEditorBenchmarkInWorker(string inputRoot, string outputRoot, WorkerRequest request)
+    {
+        const string expectedName = "AstroEngine.EditorBenchmark.exe";
+        if (!StringComparer.Ordinal.Equals(request.NativeProcessFile, expectedName))
+            throw new InvalidDataException("Native Editor benchmark request is invalid.");
+        var editorDirectory = Path.Combine(inputRoot, "editor");
+        var executable = Path.Combine(editorDirectory, expectedName);
+        var shaderDirectory = Path.Combine(editorDirectory, "shaders");
+        var fixtureRoot = Path.Combine(inputRoot, "fixture");
+        var fixture = Path.Combine(fixtureRoot, "Assets", "Models", "triangle.gltf");
+        var benchmarkProjectRoot = Path.Combine(outputRoot, "benchmark-project");
+        var captureDirectory = Path.Combine(outputRoot, "captures");
+        var exeInfo = new FileInfo(executable);
+        var fixtureInfo = new FileInfo(fixture);
+        if (!exeInfo.Exists || (exeInfo.Attributes & FileAttributes.ReparsePoint) != 0
+            || exeInfo.Length is <= 0 or > 128L * 1024 * 1024
+            || !Directory.Exists(shaderDirectory) || !fixtureInfo.Exists
+            || (fixtureInfo.Attributes & FileAttributes.ReparsePoint) != 0
+            || fixtureInfo.Length is <= 0 or > 1024 * 1024)
+            throw new InvalidDataException("Staged Editor benchmark inputs are missing or out of bounds.");
+
+        var appContainerTemp = Path.GetFullPath(Path.GetTempPath());
+        var outputRootFull = Path.GetFullPath(outputRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!appContainerTemp.StartsWith(outputRootFull, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("AppContainer temporary directory is outside its granted output root.");
+        Directory.CreateDirectory(appContainerTemp);
+        Directory.CreateDirectory(benchmarkProjectRoot);
+        Directory.CreateDirectory(captureDirectory);
+
+        var startInfo = new System.Diagnostics.ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WorkingDirectory = editorDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = new UTF8Encoding(false),
+            StandardErrorEncoding = new UTF8Encoding(false)
+        };
+        startInfo.ArgumentList.Add("--benchmark-3d");
+        startInfo.Environment["ASTRO_EDITOR_BENCHMARK_FIXTURE_DIR"] = fixtureRoot;
+        startInfo.Environment["ASTRO_EDITOR_BENCHMARK_SHADER_DIR"] = shaderDirectory;
+        startInfo.Environment["ASTRO_EDITOR_BENCHMARK_PROJECT_ROOT"] = benchmarkProjectRoot;
+        startInfo.Environment["ASTRO_EDITOR_BENCHMARK_CAPTURE_DIR"] = captureDirectory;
+        startInfo.Environment["ASTRO_EDITOR_REQUIRE_APPCONTAINER"] = "1";
+        using var process = new System.Diagnostics.Process { StartInfo = startInfo };
+        if (!process.Start()) throw new InvalidOperationException("Could not start the fixed Editor benchmark child.");
+        var stdout = ReadEditorBenchmarkOutputAsync(process.StandardOutput, 128 * 1024);
+        var stderr = ReadEditorBenchmarkOutputAsync(process.StandardError, 16 * 1024);
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        while (!process.WaitForExit(100))
+        {
+            if (timer.Elapsed >= TimeSpan.FromSeconds(50) || stdout.IsFaulted || stderr.IsFaulted)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                process.WaitForExit(5000);
+                throw timer.Elapsed >= TimeSpan.FromSeconds(50)
+                    ? new TimeoutException("The fixed Editor benchmark exceeded its 50-second child limit.")
+                    : new InvalidDataException("The fixed Editor benchmark exceeded a bounded output limit.");
+            }
+        }
+        process.WaitForExit();
+        Task.WaitAll([stdout, stderr], TimeSpan.FromSeconds(2));
+        var output = stdout.GetAwaiter().GetResult();
+        var errorOutput = stderr.GetAwaiter().GetResult();
+        if (process.ExitCode != 0)
+        {
+            var detail = errorOutput.Length > 2048 ? errorOutput[^2048..] : errorOutput;
+            throw new InvalidDataException("The fixed Editor benchmark exited with code " + process.ExitCode
+                + (detail.Length == 0 ? "." : ": " + detail));
+        }
+
+        var sceneMetrics = output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.TrimEnd('\r'))
+            .Where(line => line.StartsWith("[editor-3d-frame-benchmark] scene=", StringComparison.Ordinal))
+            .ToArray();
+        var expectedScenes = new HashSet<string>(["mesh-grid-1", "mesh-grid-100", "mesh-grid-500", "mesh-grid-1000"], StringComparer.Ordinal);
+        foreach (var line in sceneMetrics)
+        {
+            var sceneMatch = System.Text.RegularExpressions.Regex.Match(line,
+                "^\\[editor-3d-frame-benchmark\\] scene=(mesh-grid-(?:1000|500|100|1))\\s");
+            if (!sceneMatch.Success || !expectedScenes.Remove(sceneMatch.Groups[1].Value))
+                throw new InvalidDataException("The Editor benchmark returned a duplicate or malformed scene metric: " + line);
+            var phaseMetricsPresent = new[]
+            {
+                "mesh_collect", "mesh_camera_setup", "mesh_sort_keys", "mesh_sort"
+            }.Select(label => System.Text.RegularExpressions.Regex.IsMatch(line,
+                "\\s" + label + "_p50_ms=[0-9.]+\\s+" + label + "_p95_ms=[0-9.]+"))
+                .ToArray();
+            if (phaseMetricsPresent.Any(present => present) && phaseMetricsPresent.Any(present => !present))
+                throw new InvalidDataException("The Editor benchmark returned an incomplete preparation timing breakdown.");
+            var detailMetricLabels = new[]
+            {
+                "mesh_cache_lookup", "mesh_asset_resolve", "mesh_geometry_convert", "mesh_bounds",
+                "mesh_material_prepare", "mesh_gpu_upload"
+            };
+            var detailMetricsPresent = detailMetricLabels.Select(label =>
+                    System.Text.RegularExpressions.Regex.IsMatch(line,
+                        "\\s" + label + "_p50_ms=[0-9.]+\\s+" + label + "_p95_ms=[0-9.]+"))
+                .Concat(new[]
+                {
+                    "mesh_cache_hits", "mesh_cache_misses", "mesh_cache_refreshes",
+                    "primitive_cache_hits", "primitive_cache_misses", "primitive_cache_refreshes"
+                }.Select(label => System.Text.RegularExpressions.Regex.IsMatch(line,
+                    "\\s" + label + "_p50=[0-9.]+\\s+" + label + "_p95=[0-9.]+")))
+                .Concat(new[]
+                {
+                    "cache_lookup_ms", "asset_resolve_ms", "geometry_convert_ms", "bounds_ms",
+                    "material_prepare_ms", "gpu_upload_ms", "mesh_cache_hits", "mesh_cache_misses",
+                    "mesh_cache_refreshes", "primitive_cache_hits", "primitive_cache_misses",
+                    "primitive_cache_refreshes"
+                }.Select(label => System.Text.RegularExpressions.Regex.IsMatch(line,
+                    "\\sfirst_frame_" + label + "=[0-9.]+")))
+                .ToArray();
+            if (detailMetricsPresent.Any(present => present) && detailMetricsPresent.Any(present => !present))
+                throw new InvalidDataException("The Editor benchmark returned an incomplete cold/warm cache/geometry timing breakdown.");
+            var modelContextMetricsPresent = new[]
+            {
+                System.Text.RegularExpressions.Regex.IsMatch(line, "\\smesh_model_context_hits_p50=[0-9.]+\\s+mesh_model_context_hits_p95=[0-9.]+"),
+                System.Text.RegularExpressions.Regex.IsMatch(line, "\\smesh_model_context_misses_p50=[0-9.]+\\s+mesh_model_context_misses_p95=[0-9.]+"),
+                System.Text.RegularExpressions.Regex.IsMatch(line, "\\sfirst_frame_model_context_hits=[0-9.]+"),
+                System.Text.RegularExpressions.Regex.IsMatch(line, "\\sfirst_frame_model_context_misses=[0-9.]+")
+            };
+            if (modelContextMetricsPresent.Any(present => present) && modelContextMetricsPresent.Any(present => !present))
+                throw new InvalidDataException("The Editor benchmark returned incomplete per-frame model-import cache metrics.");
+            var validMetric = System.Text.RegularExpressions.Regex.IsMatch(line,
+                    "\\smeshes=[0-9]+\\s+entities=[0-9]+\\s+scene_target=[0-9]+x[0-9]+\\s+measured_frames=48\\s")
+                && System.Text.RegularExpressions.Regex.IsMatch(line, "\\smesh_prepare_p50_ms=[0-9.]+")
+                && System.Text.RegularExpressions.Regex.IsMatch(line, "\\smesh_prepare_p95_ms=[0-9.]+")
+                && (phaseMetricsPresent.All(present => present) || phaseMetricsPresent.All(present => !present))
+                && System.Text.RegularExpressions.Regex.IsMatch(line, "\\smesh_submit_p50_ms=[0-9.]+")
+                && (detailMetricsPresent.All(present => present) || detailMetricsPresent.All(present => !present))
+                && (modelContextMetricsPresent.All(present => present) || modelContextMetricsPresent.All(present => !present))
+                && System.Text.RegularExpressions.Regex.IsMatch(line, "\\sapp_frame_wall_p50_ms=[0-9.]+")
+                && System.Text.RegularExpressions.Regex.IsMatch(line, "\\sprocess_working_set_mb=(?:[0-9.]+|unavailable)")
+                && System.Text.RegularExpressions.Regex.IsMatch(line, "\\smesh_draws_last_frame=[0-9]+\\s")
+                && System.Text.RegularExpressions.Regex.IsMatch(line,
+                    "\\soptimization_focus=(?:mesh-preparation|draw-submission|balanced|measure-more)\\s");
+            if (!validMetric)
+                throw new InvalidDataException("The Editor benchmark omitted a required metric field: " + line);
+        }
+        if (sceneMetrics.Length != 4 || expectedScenes.Count != 0
+            || !output.Contains("[editor-appcontainer] app_container=1 job=1", StringComparison.Ordinal))
+            throw new InvalidDataException("The Editor benchmark omitted a scene, the 48-frame sample set, or its AppContainer/Job self-check.");
+        var sceneCaptures = new List<NativeEditorBenchmarkCapture>(4);
+        foreach (var sceneName in new[] { "mesh-grid-1", "mesh-grid-100", "mesh-grid-500", "mesh-grid-1000" })
+        {
+            var capturePath = Path.Combine(captureDirectory, sceneName + ".tga");
+            var captureInfo = new FileInfo(capturePath);
+            if (!captureInfo.Exists || (captureInfo.Attributes & FileAttributes.ReparsePoint) != 0
+                || captureInfo.Length is < 18 or > 64L * 1024 * 1024)
+                throw new InvalidDataException("The Editor benchmark omitted a bounded Scene View capture.");
+            var captureBytes = File.ReadAllBytes(capturePath);
+            var width = BitConverter.ToUInt16(captureBytes, 12);
+            var height = BitConverter.ToUInt16(captureBytes, 14);
+            var bytesPerPixel = captureBytes[16] / 8;
+            var expectedLength = 18L + (long)width * height * bytesPerPixel;
+            if (captureBytes[0] != 0 || captureBytes[1] != 0 || captureBytes[2] != 2
+                || width == 0 || height == 0 || width > 8192 || height > 8192
+                || captureBytes[16] is not (24 or 32) || (captureBytes[17] & 0xc0) != 0
+                || expectedLength != captureBytes.LongLength)
+                throw new InvalidDataException("The Editor benchmark Scene View capture is not a bounded true-color TGA.");
+            var pixelHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(captureBytes.AsSpan(18))).ToLowerInvariant();
+            sceneCaptures.Add(new NativeEditorBenchmarkCapture(sceneName, width, height, pixelHash));
+        }
+        if (Directory.EnumerateFiles(captureDirectory, "*", SearchOption.AllDirectories).Count() != 4
+            || Directory.EnumerateDirectories(captureDirectory, "*", SearchOption.AllDirectories).Any())
+            throw new InvalidDataException("The Editor benchmark capture directory contains unexpected outputs.");
+        var renderer = System.Text.RegularExpressions.Regex.Match(output + "\n" + errorOutput,
+            "(?m)^\\[editor-appcontainer\\].*renderer=([^\\r\\n]+)\\r?$");
+        return new WorkerResponse(1, "ok",
+            Diagnostics: ["Fixed --benchmark-3d Editor child completed inside the no-capability AppContainer and Job Object."],
+            NativeEditorBenchmark: new NativeEditorBenchmarkResult(true, true, sceneMetrics,
+                renderer.Success ? renderer.Groups[1].Value : "unreported", sceneCaptures));
+    }
+
+    private static async Task<string> ReadEditorBenchmarkOutputAsync(StreamReader reader, int maxCharacters)
+    {
+        var output = new System.Text.StringBuilder(Math.Min(maxCharacters, 4096));
+        var buffer = new char[4096];
+        while (true)
+        {
+            var count = await reader.ReadAsync(buffer.AsMemory());
+            if (count == 0) return output.ToString();
+            if (output.Length > maxCharacters - count)
+                throw new InvalidDataException("Native Editor benchmark output exceeded its limit.");
+            output.Append(buffer, 0, count);
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static (int ExitCode, string Output) RunNativeChild(string executable, string[] arguments, TimeSpan timeout)
+    {
+        using var process = new System.Diagnostics.Process();
+        process.StartInfo = new System.Diagnostics.ProcessStartInfo(executable)
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            WorkingDirectory = Path.GetDirectoryName(executable)!,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = new UTF8Encoding(false)
+        };
+        foreach (var argument in arguments) process.StartInfo.ArgumentList.Add(argument);
+        if (!process.Start()) throw new InvalidOperationException("Could not start the fixed native test child.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit((int)timeout.TotalMilliseconds))
+        {
+            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            process.WaitForExit(5000);
+            throw new TimeoutException("The native test child exceeded its bounded probe timeout.");
+        }
+        Task.WaitAll([stdout, stderr], TimeSpan.FromSeconds(2));
+        var output = stdout.GetAwaiter().GetResult();
+        if (output.Length > 4096 || stderr.Result.Length > 4096)
+            throw new InvalidDataException("Native test child output exceeded 4 Ki characters.");
+        return (process.ExitCode, output.Trim());
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static (bool MarkerObserved, bool TimedOut, bool Terminated) RunNativeChildHang(
+        string executable, TimeSpan markerTimeout, TimeSpan runTimeout)
+    {
+        using var process = new System.Diagnostics.Process();
+        process.StartInfo = new System.Diagnostics.ProcessStartInfo(executable, "--hang")
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            WorkingDirectory = Path.GetDirectoryName(executable)!,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = new UTF8Encoding(false)
+        };
+        if (!process.Start()) throw new InvalidOperationException("Could not start the fixed native hanging child.");
+        var marker = process.StandardOutput.ReadLineAsync();
+        if (!marker.Wait(markerTimeout) || !StringComparer.Ordinal.Equals(marker.Result, "NATIVE_CHILD_HANG_READY"))
+        {
+            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            process.WaitForExit(5000);
+            return (false, false, process.HasExited);
+        }
+        var timedOut = !process.WaitForExit((int)runTimeout.TotalMilliseconds);
+        if (timedOut)
+        {
+            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            process.WaitForExit(5000);
+        }
+        return (true, timedOut, process.HasExited);
+    }
 
     private static string GetTypeName(MetadataReader reader, TypeDefinitionHandle handle)
     {
@@ -361,7 +983,10 @@ internal static class Program
     private static void PrintUsage() => Console.Error.WriteLine(
         "Usage: AstroEngine.CSharpMetadataValidator.exe inspect --dotnet-root <path> --assembly <path> --type <managed-type>\n"
         + "       AstroEngine.CSharpMetadataValidator.exe inspect-many --dotnet-root <path> --assembly <path> --type <managed-type> [--type <managed-type> ...] (maximum 64 types, 8 KiB UTF-8 names)\n"
-        + "       AstroEngine.CSharpMetadataValidator.exe --probe --dotnet-root <path> --outside-file <path> --port <port>");
+        + "       AstroEngine.CSharpMetadataValidator.exe --probe --dotnet-root <path> --outside-file <path> --port <port>\n"
+        + "       AstroEngine.CSharpMetadataValidator.exe --graphics-timeout-probe --dotnet-root <path> --graphics-library <trusted-test-dll>\n"
+        + "       AstroEngine.CSharpMetadataValidator.exe --native-editor-benchmark --dotnet-root <path> --native-executable <astro_editor.exe> --fixture <triangle.gltf>\n"
+        + "       AstroEngine.CSharpMetadataValidator.exe game-test <dotnet-root> <native-worker> <assembly> <runtimeconfig> <scene> <managed-type> <entity-id> <steps> <dependency-count> [<dependency.dll> <sha256>]...");
 
     internal static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -377,7 +1002,13 @@ internal static class Program
 
     internal sealed record WorkerResponse(int SchemaVersion, string Status, string ManagedType = "",
         IReadOnlyList<string>? Methods = null, IReadOnlyList<string>? Diagnostics = null,
-        bool OutsideFileDenied = false, bool NetworkDenied = false, IReadOnlyList<BindingInspection>? Bindings = null)
+        bool OutsideFileDenied = false, bool NetworkDenied = false, IReadOnlyList<BindingInspection>? Bindings = null,
+        bool TemporaryProfileEnvironment = false, SandboxGameTestResult? GameTest = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GraphicsProbeResult? GraphicsProbe = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? TemporaryArtifactsRemoved = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? GraphicsProbeHangEntered = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NativeProcessProbeResult? NativeProcessProbe = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NativeEditorBenchmarkResult? NativeEditorBenchmark = null)
     {
         internal static WorkerResponse Ok(string message) => new(ProtocolVersion, "ok", Diagnostics: [message]);
         internal static WorkerResponse Error(string message) => new(ProtocolVersion, "error", Diagnostics: [message]);
@@ -388,6 +1019,10 @@ internal static class Program
         internal static WorkerResponse Batch(string status, IReadOnlyList<BindingInspection> bindings)
             => new(ProtocolVersion, status, Bindings: bindings);
     }
+
+    internal sealed record GraphicsProbeResult(bool Attempted, bool DeviceCreated, string HResult, string? FeatureLevel,
+        string? NativeStatus = null, string? NativeStage = null, string? NativeRenderer = null,
+        bool? ReadbackVerified = null, bool? BgfxReadbackVerified = null, bool? FailureDiagnosticVerified = null);
 }
 
 internal sealed class SignatureTypeProvider : ISignatureTypeProvider<string, object?>
@@ -444,6 +1079,11 @@ internal static class NativeMethods
     internal const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
     internal const int ERROR_ALREADY_EXISTS = 183;
 
+    [DllImport("d3d11.dll", ExactSpelling = true)]
+    internal static extern int D3D11CreateDevice(IntPtr adapter, int driverType, IntPtr software, uint flags,
+        IntPtr featureLevels, uint numFeatureLevels, uint sdkVersion, out IntPtr device,
+        out uint featureLevel, out IntPtr immediateContext);
+
     [StructLayout(LayoutKind.Sequential)] internal struct SecurityCapabilities
     {
         public IntPtr AppContainerSid; public IntPtr Capabilities; public uint CapabilityCount; public uint Reserved;
@@ -499,7 +1139,30 @@ internal static class NativeMethods
 }
 
 internal sealed record WorkerRequest(int SchemaVersion, string Operation, string AssemblyFile = "", string TypeName = "",
-    string ProbePath = "", int Port = 0, int DelayMilliseconds = 0, string[]? TypeNames = null);
+    string ProbePath = "", int Port = 0, int DelayMilliseconds = 0, string[]? TypeNames = null,
+    string WorkerFile = "", string RuntimeConfigFile = "", string SceneFile = "", ulong EntityId = 0,
+    uint StepCount = 0, double DeltaSeconds = 0.0, ManagedDependencyFile[]? ManagedDependencyFiles = null,
+    string GraphicsProbeLibrary = "", int GraphicsProbeMode = 0, string NativeProcessFile = "");
+
+[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+internal delegate int NativeGraphicsProbeDelegate(uint mode, IntPtr output, int capacity);
+
+internal sealed record NativeGraphicsProbeResult(string? Status, string? Stage, string? Renderer,
+    bool? ReadbackVerified, bool? BgfxReadbackVerified, bool? FailureDiagnosticVerified);
+
+internal sealed record ManagedDependencyInput(string SourcePath, string Sha256);
+internal sealed record ManagedDependencyFile(string FileName, string Sha256);
+
+internal sealed record SandboxGameTestResult(int SchemaVersion, string Status, uint Steps, bool AppContainer,
+    bool Job, double[] Position, string LogUtf8Hex = "");
+
+internal sealed record NativeProcessProbeResult(bool AppContainer, bool Job, bool OutsideFileDenied,
+    bool NetworkDenied, bool HangMarkerObserved, bool TimedOut, bool ChildTerminated);
+
+internal sealed record NativeEditorBenchmarkResult(bool AppContainer, bool Job,
+    IReadOnlyList<string> SceneMetrics, string Renderer, IReadOnlyList<NativeEditorBenchmarkCapture> Captures);
+
+internal sealed record NativeEditorBenchmarkCapture(string SceneId, int Width, int Height, string PixelSha256);
 
 internal sealed record BindingInspection(string ManagedType, string Status, IReadOnlyList<string>? Methods,
     IReadOnlyList<string>? Diagnostics);
@@ -508,6 +1171,91 @@ internal sealed record BindingInspection(string ManagedType, string Status, IRea
 internal static class AppContainerWorker
 {
     private const uint ProcessMemoryLimitBytes = 512u * 1024u * 1024u;
+    private const long MaxManagedDependencyAssemblyBytes = 64L * 1024 * 1024;
+
+    internal static Program.WorkerResponse RunGameTest(string dotnetRoot, string workerPath,
+        string assemblyPath, string runtimeConfigPath, string scenePath, string typeName,
+        ulong entityId, uint steps, IReadOnlyList<ManagedDependencyInput> dependencies, TimeSpan timeout)
+    {
+        var worker = new FileInfo(workerPath);
+        var assembly = new FileInfo(assemblyPath);
+        var runtimeConfig = new FileInfo(runtimeConfigPath);
+        var scene = new FileInfo(scenePath);
+        if (!worker.Exists || worker.Length is <= 0 or > 64L * 1024 * 1024
+            || !assembly.Exists || assembly.Length is <= 0 or > 64L * 1024 * 1024
+            || !runtimeConfig.Exists || runtimeConfig.Length is <= 0 or > 1024 * 1024
+            || !scene.Exists || scene.Length is <= 0 or > 16L * 1024 * 1024
+            || string.IsNullOrWhiteSpace(typeName) || typeName.Length > 512 || typeName.Any(char.IsControl)
+            || entityId == 0 || steps is 0 or > 10000)
+            return Program.WorkerResponse.Error("A gameplay test input is missing, invalid, or exceeds its protocol bound.");
+
+        if (dependencies.Count > 16) return Program.WorkerResponse.Error("Managed dependency count exceeds 16.");
+        var dependencyFiles = new List<(FileInfo File, string Hash)>();
+        var dependencyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { worker.Name, assembly.Name, runtimeConfig.Name, scene.Name };
+        long dependencyBytes = 0;
+        var assemblyDirectory = Path.GetFullPath(assembly.DirectoryName ?? string.Empty) + Path.DirectorySeparatorChar;
+        foreach (var dependency in dependencies)
+        {
+            if (dependency.Sha256.Length != 64 || dependency.Sha256.Any(character => !Uri.IsHexDigit(character)))
+                return Program.WorkerResponse.Error("A managed dependency hash is invalid.");
+            var file = new FileInfo(dependency.SourcePath);
+            var fullPath = Path.GetFullPath(file.FullName);
+            if (!fullPath.StartsWith(assemblyDirectory, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(file.Extension, ".dll", StringComparison.OrdinalIgnoreCase)
+                || file.Name.Length is 0 or > 128 || file.Name.Any(character => !(char.IsAsciiLetterOrDigit(character)
+                    || character is '_' or '.' or '-'))
+                || !dependencyNames.Add(file.Name) || !file.Exists
+                || (file.Attributes & FileAttributes.ReparsePoint) != 0
+                || file.Length is <= 0 or > MaxManagedDependencyAssemblyBytes)
+                return Program.WorkerResponse.Error("A managed dependency is outside the build generation, duplicated, or exceeds 64 MiB.");
+            using (var stream = file.OpenRead())
+            {
+                var actualHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)).ToLowerInvariant();
+                if (!StringComparer.Ordinal.Equals(actualHash, dependency.Sha256.ToLowerInvariant()))
+                    return Program.WorkerResponse.Error("A managed dependency changed after build validation.");
+            }
+            using (var stream = file.OpenRead())
+            using (var pe = new PEReader(stream))
+            {
+                if (!pe.HasMetadata || !pe.GetMetadataReader().IsAssembly)
+                    return Program.WorkerResponse.Error("A sidecar .dll is not a managed CLI assembly.");
+            }
+            dependencyBytes += file.Length;
+            if (dependencyBytes > 128L * 1024 * 1024)
+                return Program.WorkerResponse.Error("Managed dependencies exceed the 128 MiB aggregate limit.");
+            dependencyFiles.Add((file, dependency.Sha256.ToLowerInvariant()));
+        }
+
+        if (string.IsNullOrWhiteSpace(assembly.Name) || assembly.Name.Length > 128
+            || assembly.Name.Contains('/') || assembly.Name.Contains('\\')
+            || string.IsNullOrWhiteSpace(runtimeConfig.Name) || runtimeConfig.Name.Length > 128
+            || runtimeConfig.Name.Contains('/') || runtimeConfig.Name.Contains('\\'))
+            return Program.WorkerResponse.Error("Assembly and runtimeconfig filenames must be plain file names.");
+        var request = new WorkerRequest(1, "game-test", AssemblyFile: assembly.Name, TypeName: typeName,
+            WorkerFile: "AstroEngine.CSharpSandboxGameTestWorker.exe", RuntimeConfigFile: runtimeConfig.Name,
+            SceneFile: "scene.astro-scene", EntityId: entityId, StepCount: steps, DeltaSeconds: 0.1,
+            ManagedDependencyFiles: dependencyFiles.Select(item => new ManagedDependencyFile(
+                item.File.Name, item.Hash)).ToArray());
+        return Run(dotnetRoot, request, timeout, inputRoot =>
+        {
+            File.Copy(worker.FullName, Path.Combine(inputRoot, request.WorkerFile));
+            File.Copy(assembly.FullName, Path.Combine(inputRoot, request.AssemblyFile));
+            File.Copy(runtimeConfig.FullName, Path.Combine(inputRoot, request.RuntimeConfigFile));
+            File.Copy(scene.FullName, Path.Combine(inputRoot, request.SceneFile));
+            foreach (var dependency in dependencyFiles)
+            {
+                using var input = dependency.File.OpenRead();
+                var staged = Path.Combine(inputRoot, dependency.File.Name);
+                using (var output = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    input.CopyTo(output);
+                using var verify = File.OpenRead(staged);
+                var stagedHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(verify)).ToLowerInvariant();
+                if (!StringComparer.Ordinal.Equals(stagedHash, dependency.Hash))
+                    throw new InvalidDataException("A managed dependency changed while being staged.");
+            }
+        });
+    }
 
     internal static Program.WorkerResponse Inspect(string dotnetRoot, string assemblyPath, string managedTypeName, TimeSpan timeout)
     {
@@ -531,8 +1279,49 @@ internal static class AppContainerWorker
         return Run(dotnetRoot, request, timeout, inputRoot => File.Copy(info.FullName, Path.Combine(inputRoot, "project.dll")));
     }
 
-    internal static Program.WorkerResponse Probe(string dotnetRoot, string outsidePath, int port, TimeSpan timeout)
-        => Run(dotnetRoot, new WorkerRequest(1, "probe", ProbePath: Path.GetFullPath(outsidePath), Port: port), timeout, null);
+    internal static Program.WorkerResponse Probe(string dotnetRoot, string outsidePath, int port,
+        string? graphicsProbeLibrary, TimeSpan timeout)
+    {
+        if (graphicsProbeLibrary is null)
+            return Run(dotnetRoot, new WorkerRequest(1, "probe", ProbePath: Path.GetFullPath(outsidePath), Port: port), timeout, null);
+        var source = new FileInfo(graphicsProbeLibrary);
+        if (!source.Exists || source.Length is <= 0 or > 64L * 1024 * 1024 || !StringComparer.OrdinalIgnoreCase.Equals(source.Extension, ".dll"))
+            return Program.WorkerResponse.Error("Trusted graphics probe library is missing or out of bounds.");
+        const string stagedName = "astro_appcontainer_graphics_probe.dll";
+        var request = new WorkerRequest(1, "probe", ProbePath: Path.GetFullPath(outsidePath), Port: port,
+            GraphicsProbeLibrary: stagedName);
+        var cleanupConfirmed = false;
+        var response = Run(dotnetRoot, request, timeout,
+            inputRoot => File.Copy(source.FullName, Path.Combine(inputRoot, stagedName)),
+            removed => cleanupConfirmed = removed);
+        return response with { TemporaryArtifactsRemoved = cleanupConfirmed };
+    }
+
+    internal static Program.WorkerResponse GraphicsTimeoutProbe(string dotnetRoot, string graphicsProbeLibrary)
+    {
+        var source = new FileInfo(graphicsProbeLibrary);
+        if (!source.Exists || source.Length is <= 0 or > 64L * 1024 * 1024
+            || !StringComparer.OrdinalIgnoreCase.Equals(source.Extension, ".dll"))
+            return Program.WorkerResponse.Error("Trusted graphics probe library is missing or out of bounds.");
+        const string stagedName = "astro_appcontainer_graphics_probe.dll";
+        var request = new WorkerRequest(1, "probe", ProbePath: Path.Combine(Path.GetTempPath(), "outside-sentinel-not-present"),
+            Port: 1, GraphicsProbeLibrary: stagedName, GraphicsProbeMode: 2);
+        var cleanupConfirmed = false;
+        var hangMarkerVerified = false;
+        var response = Run(dotnetRoot, request, TimeSpan.FromSeconds(10),
+            inputRoot => File.Copy(source.FullName, Path.Combine(inputRoot, stagedName)),
+            removed => cleanupConfirmed = removed,
+            markerExists => hangMarkerVerified = markerExists);
+        var wasTerminated = response.Status == "error"
+            && response.Diagnostics?.Any(message => StringComparer.Ordinal.Equals(message,
+                "Metadata worker exceeded its time limit and was terminated.")) == true;
+        return wasTerminated && hangMarkerVerified && cleanupConfirmed
+            ? new Program.WorkerResponse(1, "terminated", Diagnostics: ["Graphics worker was terminated by its Job Object timeout."],
+                TemporaryArtifactsRemoved: true, GraphicsProbeHangEntered: true)
+            : Program.WorkerResponse.Error("Graphics timeout probe failed to verify worker termination and cleanup: "
+                + (response.Diagnostics is null ? response.Status : string.Join("; ", response.Diagnostics)))
+                with { TemporaryArtifactsRemoved = cleanupConfirmed, GraphicsProbeHangEntered = hangMarkerVerified };
+    }
 
     internal static Program.WorkerResponse TimeoutProbe(string dotnetRoot)
     {
@@ -542,7 +1331,96 @@ internal static class AppContainerWorker
             : result;
     }
 
-    private static Program.WorkerResponse Run(string dotnetRoot, WorkerRequest request, TimeSpan timeout, Action<string>? stageInput)
+    internal static Program.WorkerResponse NativeProcessProbe(string dotnetRoot, string executablePath,
+        string outsidePath, int port)
+    {
+        const string stagedName = "AstroEngine.AppContainerNativeProcessProbe.exe";
+        var source = new FileInfo(executablePath);
+        if (!OperatingSystem.IsWindows() || !source.Exists || (source.Attributes & FileAttributes.ReparsePoint) != 0
+            || source.Length is <= 0 or > 64L * 1024 * 1024
+            || !StringComparer.OrdinalIgnoreCase.Equals(source.Extension, ".exe")
+            || port is < 1 or > 65535 || string.IsNullOrWhiteSpace(outsidePath) || outsidePath.Length > 32768)
+            return Program.WorkerResponse.Error("Fixed native test executable or probe parameters are invalid.");
+        var request = new WorkerRequest(1, "native-process-probe", ProbePath: Path.GetFullPath(outsidePath),
+            Port: port, NativeProcessFile: stagedName);
+        var cleanupConfirmed = false;
+        var response = Run(dotnetRoot, request, TimeSpan.FromSeconds(20),
+            inputRoot => File.Copy(source.FullName, Path.Combine(inputRoot, stagedName)),
+            removed => cleanupConfirmed = removed);
+        return response with { TemporaryArtifactsRemoved = cleanupConfirmed };
+    }
+
+    internal static Program.WorkerResponse NativeEditorBenchmark(string dotnetRoot,
+        string executablePath, string fixturePath)
+    {
+        const string stagedName = "AstroEngine.EditorBenchmark.exe";
+        var executable = new FileInfo(executablePath);
+        var fixture = new FileInfo(fixturePath);
+        if (!OperatingSystem.IsWindows() || !StringComparer.OrdinalIgnoreCase.Equals(executable.Name, "astro_editor.exe")
+            || !executable.Exists || (executable.Attributes & FileAttributes.ReparsePoint) != 0
+            || executable.Length is <= 0 or > 128L * 1024 * 1024
+            || !StringComparer.OrdinalIgnoreCase.Equals(fixture.Name, "triangle.gltf")
+            || !fixture.Exists || (fixture.Attributes & FileAttributes.ReparsePoint) != 0
+            || fixture.Length is <= 0 or > 1024 * 1024)
+            return Program.WorkerResponse.Error("Fixed Editor benchmark executable or fixture is invalid.");
+        var sourceShaderDirectory = Path.Combine(executable.DirectoryName!, "shaders");
+        if (!Directory.Exists(sourceShaderDirectory)
+            || (File.GetAttributes(sourceShaderDirectory) & FileAttributes.ReparsePoint) != 0)
+            return Program.WorkerResponse.Error("Editor benchmark shader directory is missing or linked.");
+
+        var request = new WorkerRequest(1, "native-editor-benchmark", NativeProcessFile: stagedName);
+        var cleanupConfirmed = false;
+        var response = Run(dotnetRoot, request, TimeSpan.FromSeconds(60), inputRoot =>
+        {
+            var stagedEditorDirectory = Path.Combine(inputRoot, "editor");
+            Directory.CreateDirectory(stagedEditorDirectory);
+            File.Copy(executable.FullName, Path.Combine(stagedEditorDirectory, stagedName));
+            CopyBoundedShaderTree(sourceShaderDirectory, Path.Combine(stagedEditorDirectory, "shaders"));
+            var stagedFixture = Path.Combine(inputRoot, "fixture", "Assets", "Models");
+            Directory.CreateDirectory(stagedFixture);
+            File.Copy(fixture.FullName, Path.Combine(stagedFixture, "triangle.gltf"));
+        }, removed => cleanupConfirmed = removed);
+        return response with { TemporaryArtifactsRemoved = cleanupConfirmed };
+    }
+
+    private static void CopyBoundedShaderTree(string source, string destination)
+    {
+        const int maxFiles = 128;
+        const long maxBytes = 64L * 1024 * 1024;
+        var pending = new Stack<(string Source, string Destination)>();
+        pending.Push((source, destination));
+        var fileCount = 0;
+        long totalBytes = 0;
+        while (pending.TryPop(out var directory))
+        {
+            var directoryInfo = new DirectoryInfo(directory.Source);
+            if (!directoryInfo.Exists || (directoryInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Editor shader tree contains a missing or linked directory.");
+            Directory.CreateDirectory(directory.Destination);
+            foreach (var childDirectory in Directory.EnumerateDirectories(directory.Source))
+            {
+                var info = new DirectoryInfo(childDirectory);
+                if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException("Editor shader tree contains a linked directory.");
+                pending.Push((childDirectory, Path.Combine(directory.Destination, info.Name)));
+            }
+            foreach (var childFile in Directory.EnumerateFiles(directory.Source))
+            {
+                var info = new FileInfo(childFile);
+                if ((info.Attributes & FileAttributes.ReparsePoint) != 0
+                    || !StringComparer.OrdinalIgnoreCase.Equals(info.Extension, ".bin")
+                    || ++fileCount > maxFiles || info.Length < 0 || totalBytes > maxBytes - info.Length)
+                    throw new InvalidDataException("Editor shader tree exceeds its fixed binary-file policy.");
+                totalBytes += info.Length;
+                File.Copy(info.FullName, Path.Combine(directory.Destination, info.Name));
+            }
+        }
+        if (fileCount == 0)
+            throw new InvalidDataException("Editor shader tree is empty.");
+    }
+
+    private static Program.WorkerResponse Run(string dotnetRoot, WorkerRequest request, TimeSpan timeout,
+        Action<string>? stageInput, Action<bool>? cleanupResult = null, Action<bool>? graphicsHangMarkerResult = null)
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
             return Program.WorkerResponse.Error("The metadata validator requires Windows x64.");
@@ -643,7 +1521,22 @@ internal static class AppContainerWorker
             if (process.hThread != IntPtr.Zero) NativeMethods.CloseHandle(process.hThread);
             if (process.hProcess != IntPtr.Zero) NativeMethods.CloseHandle(process.hProcess);
             if (appContainerSid != IntPtr.Zero) NativeMethods.FreeSid(appContainerSid);
-            try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch { }
+            try
+            {
+                var markerPath = Path.Combine(outputRoot, "graphics-timeout-entered.marker");
+                var markerVerified = File.Exists(markerPath)
+                    && StringComparer.Ordinal.Equals(File.ReadAllText(markerPath, Encoding.ASCII), "bgfx-initialized");
+                graphicsHangMarkerResult?.Invoke(markerVerified);
+            }
+            catch { }
+            var temporaryArtifactsRemoved = false;
+            try
+            {
+                if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+                temporaryArtifactsRemoved = !Directory.Exists(tempRoot);
+            }
+            catch { }
+            cleanupResult?.Invoke(temporaryArtifactsRemoved);
             if (profileCreated)
             {
                 var deleteHr = NativeMethods.DeleteAppContainerProfile(profileName);
@@ -796,12 +1689,12 @@ internal static class AppContainerWorker
             CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
     }
 
-    private static byte[]? ReadBoundedResponse(string path)
+    internal static byte[]? ReadBoundedResponse(string path, int maxBytes = 32 * 1024)
     {
         try
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None, 4096, FileOptions.SequentialScan);
-            if (stream.Length is <= 0 or > 32 * 1024)
+            if (stream.Length is <= 0 || stream.Length > maxBytes)
                 return null;
             var bytes = new byte[(int)stream.Length];
             var offset = 0;
@@ -827,13 +1720,14 @@ internal static class AppContainerWorker
             ["SystemRoot"] = windows,
             ["SystemDrive"] = Path.GetPathRoot(windows)!.TrimEnd(Path.DirectorySeparatorChar),
             ["WINDIR"] = windows,
-            ["USERPROFILE"] = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ["APPDATA"] = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            ["LOCALAPPDATA"] = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            ["ProgramData"] = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            ["USERNAME"] = Environment.UserName,
-            ["HOMEDRIVE"] = Environment.GetEnvironmentVariable("HOMEDRIVE") ?? Path.GetPathRoot(Environment.CurrentDirectory)!,
-            ["HOMEPATH"] = Environment.GetEnvironmentVariable("HOMEPATH") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).Substring(Path.GetPathRoot(Environment.CurrentDirectory)!.Length - 1),
+            ["USERPROFILE"] = tempDirectory,
+            ["APPDATA"] = tempDirectory,
+            ["LOCALAPPDATA"] = tempDirectory,
+            ["ProgramData"] = tempDirectory,
+            ["USERNAME"] = "AstroEngineWorker",
+            ["HOMEDRIVE"] = Path.GetPathRoot(tempDirectory)!,
+            ["HOMEPATH"] = tempDirectory.Substring(Path.GetPathRoot(tempDirectory)!.Length - 1),
+            ["ASTRO_WORKER_PROFILE_ROOT"] = tempDirectory,
             ["PATH"] = dotnetRoot + Path.PathSeparator + Path.Combine(windows, "System32"),
             ["TEMP"] = tempDirectory,
             ["TMP"] = tempDirectory,

@@ -12,6 +12,11 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace astro::editor
@@ -79,6 +84,89 @@ std::filesystem::path pathFromUtf8(const std::string& value)
     for (const unsigned char byte : value) encoded.push_back(static_cast<char8_t>(byte));
     return std::filesystem::path(encoded);
 }
+
+#ifndef _WIN32
+core::Result<void> writePosixAtomically(const std::filesystem::path& destination, const std::string& contents)
+{
+    std::error_code statusError;
+    const auto existingPermissions = std::filesystem::status(destination, statusError).permissions();
+    if (statusError)
+        return core::Result<void>::failure(workspaceError(core::ErrorCode::IoError,
+            "Cannot inspect C# source permissions: " + statusError.message()));
+
+    static std::atomic_uint64_t sequence{};
+    std::filesystem::path temporary;
+    int file = -1;
+    for (int attempt = 0; attempt < 16; ++attempt)
+    {
+        temporary = destination;
+        temporary += ".astro-tmp-" + std::to_string(static_cast<unsigned long long>(::getpid()))
+            + "-" + std::to_string(++sequence);
+        file = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (file >= 0) break;
+        if (errno != EEXIST)
+            return core::Result<void>::failure(workspaceError(core::ErrorCode::IoError,
+                "Could not reserve temporary C# source: "
+                    + std::error_code(errno, std::generic_category()).message()));
+    }
+    if (file < 0)
+        return core::Result<void>::failure(workspaceError(core::ErrorCode::IoError,
+            "Could not reserve a unique temporary C# source"));
+
+    std::size_t offset = 0;
+    int operationError = 0;
+    while (offset < contents.size())
+    {
+        const auto written = ::write(file, contents.data() + offset, contents.size() - offset);
+        if (written > 0) offset += static_cast<std::size_t>(written);
+        else if (written < 0 && errno == EINTR) continue;
+        else
+        {
+            operationError = written == 0 ? EIO : errno;
+            break;
+        }
+    }
+    if (operationError == 0
+        && ::fchmod(file, static_cast<mode_t>(existingPermissions & std::filesystem::perms::mask)) != 0)
+        operationError = errno;
+    if (operationError == 0 && ::fsync(file) != 0) operationError = errno;
+    if (::close(file) != 0 && operationError == 0) operationError = errno;
+    if (operationError != 0)
+    {
+        (void)::unlink(temporary.c_str());
+        return core::Result<void>::failure(workspaceError(core::ErrorCode::IoError,
+            "Could not write temporary C# source: "
+                + std::error_code(operationError, std::generic_category()).message()));
+    }
+
+    if (::rename(temporary.c_str(), destination.c_str()) != 0)
+    {
+        const auto publishError = errno;
+        (void)::unlink(temporary.c_str());
+        return core::Result<void>::failure(workspaceError(core::ErrorCode::IoError,
+            "Could not publish C# source: "
+                + std::error_code(publishError, std::generic_category()).message()));
+    }
+
+    const auto parent = destination.parent_path().empty() ? std::filesystem::path(".") : destination.parent_path();
+    const int directory = ::open(parent.c_str(), O_RDONLY | O_CLOEXEC
+#ifdef O_DIRECTORY
+        | O_DIRECTORY
+#endif
+    );
+    if (directory < 0)
+        return core::Result<void>::failure(workspaceError(core::ErrorCode::IoError,
+            "Could not open C# source directory for sync: "
+                + std::error_code(errno, std::generic_category()).message()));
+    const int syncError = ::fsync(directory) == 0 ? 0 : errno;
+    const int closeError = ::close(directory) == 0 ? 0 : errno;
+    if (syncError != 0 || closeError != 0)
+        return core::Result<void>::failure(workspaceError(core::ErrorCode::IoError,
+            "Could not sync C# source directory: "
+                + std::error_code(syncError != 0 ? syncError : closeError, std::generic_category()).message()));
+    return core::Result<void>::success();
+}
+#endif
 }
 
 core::Result<std::filesystem::path> CSharpCodeWorkspace::resolve(const std::filesystem::path& projectRoot,
@@ -174,10 +262,21 @@ core::Result<void> CSharpCodeWorkspace::create(const std::filesystem::path& proj
             "C# script already exists or cannot be created"));
     CloseHandle(reserved);
 #else
-    std::ofstream reserved(destination, std::ios::binary | std::ios::out);
-    if (!reserved) return core::Result<void>::failure(workspaceError(core::ErrorCode::IoError,
-        "C# script already exists or cannot be created"));
-    reserved.close();
+    const int reserved = ::open(destination.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+    if (reserved < 0)
+    {
+        const auto code = errno == EEXIST ? core::ErrorCode::AlreadyExists : core::ErrorCode::IoError;
+        return core::Result<void>::failure(workspaceError(code,
+            errno == EEXIST ? "C# script already exists" : "C# script cannot be created: "
+                + std::error_code(errno, std::generic_category()).message()));
+    }
+    if (::close(reserved) != 0)
+    {
+        const auto closeError = errno;
+        (void)::unlink(destination.c_str());
+        return core::Result<void>::failure(workspaceError(core::ErrorCode::IoError,
+            "Cannot close new C# script: " + std::error_code(closeError, std::generic_category()).message()));
+    }
 #endif
     projectRoot_ = std::filesystem::weakly_canonical(projectRoot);
     relativeScript_ = relativeScript;
@@ -188,19 +287,49 @@ core::Result<void> CSharpCodeWorkspace::create(const std::filesystem::path& proj
 
 core::Result<void> CSharpCodeWorkspace::save()
 {
+    return saveIfUnchanged(savedText_);
+}
+
+core::Result<void> CSharpCodeWorkspace::saveIfUnchanged(const std::string_view expectedDiskText)
+{
     if (projectRoot_.empty() || relativeScript_.empty())
         return core::Result<void>::failure(workspaceError(core::ErrorCode::InvalidArgument,
             "No C# script is open"));
+    if (expectedDiskText != savedText_)
+        return core::Result<void>::failure(workspaceError(core::ErrorCode::InvalidArgument,
+            "Expected C# source must match the workspace's last saved snapshot"));
     auto path = resolve(projectRoot_, relativeScript_, true);
     if (!path) return core::Result<void>::failure(path.error());
+    std::error_code inspectError;
+    const auto diskSize = std::filesystem::file_size(path.value(), inspectError);
+    if (inspectError || diskSize > maxSourceBytes)
+        return core::Result<void>::failure(workspaceError(core::ErrorCode::IoError,
+            "Cannot inspect the current C# source before saving"));
+    std::ifstream currentInput(path.value(), std::ios::binary);
+    if (!currentInput)
+        return core::Result<void>::failure(workspaceError(core::ErrorCode::IoError,
+            "Cannot re-read the current C# source before saving"));
+    std::string currentDiskText((std::istreambuf_iterator<char>(currentInput)),
+        std::istreambuf_iterator<char>());
+    currentInput.close();
+    if (currentDiskText.size() >= 3 && static_cast<unsigned char>(currentDiskText[0]) == 0xef
+        && static_cast<unsigned char>(currentDiskText[1]) == 0xbb
+        && static_cast<unsigned char>(currentDiskText[2]) == 0xbf)
+        currentDiskText.erase(0, 3);
+    if (!validUtf8(currentDiskText))
+        return core::Result<void>::failure(workspaceError(core::ErrorCode::InvalidArgument,
+            "Current C# source on disk is no longer valid UTF-8"));
+    if (currentDiskText != expectedDiskText)
+        return core::Result<void>::failure(workspaceError(core::ErrorCode::InvalidState,
+            "C# source changed on disk since it was opened; reload before saving to avoid overwriting newer edits"));
     if (!validUtf8(text_)) return core::Result<void>::failure(workspaceError(core::ErrorCode::InvalidArgument,
         "C# source text is not valid UTF-8"));
     if (text_.size() > maxSourceBytes) return core::Result<void>::failure(workspaceError(core::ErrorCode::InvalidArgument,
         "C# source exceeds the 4 MiB editor limit"));
+#ifdef _WIN32
     static std::atomic_uint64_t sequence{};
     auto temporary = path.value();
     temporary += ".astro-tmp-" + std::to_string(++sequence);
-#ifdef _WIN32
     temporary += "-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64());
     HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
         FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_WRITE_THROUGH, nullptr);
@@ -219,18 +348,8 @@ core::Result<void> CSharpCodeWorkspace::save()
             "Could not write temporary C# source (Windows error " + std::to_string(writeError) + ")"));
     }
 #else
-    {
-        std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-        output.write(text_.data(), static_cast<std::streamsize>(text_.size()));
-        output.flush();
-        if (!output)
-        {
-            std::error_code ignored;
-            std::filesystem::remove(temporary, ignored);
-            return core::Result<void>::failure(workspaceError(core::ErrorCode::IoError,
-                "Could not write temporary C# source"));
-        }
-    }
+    const auto written = writePosixAtomically(path.value(), text_);
+    if (!written) return written;
 #endif
 #ifdef _WIN32
     if (!MoveFileExW(temporary.c_str(), path.value().c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
@@ -240,15 +359,6 @@ core::Result<void> CSharpCodeWorkspace::save()
         std::filesystem::remove(temporary, ignored);
         return core::Result<void>::failure(workspaceError(core::ErrorCode::IoError,
             "Could not publish C# source: " + error));
-    }
-#else
-    std::error_code ec;
-    std::filesystem::rename(temporary, path.value(), ec);
-    if (ec)
-    {
-        std::filesystem::remove(temporary, ec);
-        return core::Result<void>::failure(workspaceError(core::ErrorCode::IoError,
-            "Could not publish C# source: " + ec.message()));
     }
 #endif
     savedText_ = text_;

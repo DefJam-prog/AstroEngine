@@ -2,6 +2,7 @@
 #include "astro/core/AIEditorApi.hpp"
 #include "astro/ai/CodexProjectAdapter.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -126,8 +127,14 @@ int main()
         && contextSnapshot.value().entities.front().name == "Старое имя Ω"
         && contextSnapshot.value().entities.front().transform.has_value()
         && contextSnapshot.value().entities.front().components.size() == 1
-        && contextSnapshot.value().commands.size() == catalog.size(),
-        "Codex adapter returns a deterministic read-only snapshot of the loaded scene and available commands");
+        && contextSnapshot.value().commands.size() == 9
+        && std::any_of(contextSnapshot.value().commands.begin(), contextSnapshot.value().commands.end(),
+            [](const auto& entry) { return entry.schema.id == "entity.set_property"; })
+        && std::any_of(contextSnapshot.value().commands.begin(), contextSnapshot.value().commands.end(),
+            [](const auto& entry) { return entry.schema.id == "entity.set_primitive_renderer"; })
+        && std::none_of(contextSnapshot.value().commands.begin(), contextSnapshot.value().commands.end(),
+            [](const auto& entry) { return entry.schema.id == "script_behavior.add"; }),
+        "Codex adapter returns a deterministic read-only snapshot and only policy-approved review commands");
     check(!codexAdapter.readContext("", document), "Codex adapter rejects an empty project label");
     check(!codexAdapter.readContext(std::string{"\xC0\xAF", 2}, document),
         "Codex adapter rejects malformed UTF-8 project labels");
@@ -143,6 +150,18 @@ int main()
     auto unknownCodexPlan = codexPlan;
     unknownCodexPlan.steps.front().commandId = "entity.execute_arbitrary_code";
     check(!codexAdapter.validatePlan(unknownCodexPlan), "Codex adapter rejects an unavailable command");
+    auto destructiveCodexPlan = codexPlan;
+    destructiveCodexPlan.steps.front().commandId = "entity.delete_subtree";
+    const auto destructiveRejected = codexAdapter.validatePlan(destructiveCodexPlan);
+    check(std::any_of(catalog.begin(), catalog.end(), [](const auto& entry) {
+            return entry.schema.id == "entity.delete_subtree";
+        }) && !destructiveRejected && destructiveRejected.error().code == core::ErrorCode::PermissionDenied,
+        "Codex adapter denies a registered destructive command outside its review allowlist");
+    auto scriptCodexPlan = codexPlan;
+    scriptCodexPlan.steps.front().commandId = "script_behavior.add";
+    const auto scriptRejected = codexAdapter.validatePlan(scriptCodexPlan);
+    check(!scriptRejected && scriptRejected.error().code == core::ErrorCode::PermissionDenied,
+        "Codex adapter denies adding executable script bindings without an implemented review flow");
     auto staleCodexPlan = codexPlan;
     staleCodexPlan.steps.front().commandSchemaVersion = 999;
     check(!codexAdapter.validatePlan(staleCodexPlan), "Codex adapter rejects a stale command schema version");

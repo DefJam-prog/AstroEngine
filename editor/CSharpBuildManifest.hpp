@@ -15,6 +15,13 @@ struct CSharpScriptBinding final
     friend bool operator==(const CSharpScriptBinding&, const CSharpScriptBinding&) = default;
 };
 
+struct CSharpManagedReference final
+{
+    std::string path;
+    std::string sha256;
+    friend bool operator==(const CSharpManagedReference&, const CSharpManagedReference&) = default;
+};
+
 struct CSharpBuildManifest final
 {
     int schemaVersion{1};
@@ -22,6 +29,7 @@ struct CSharpBuildManifest final
     std::string targetFramework{"net10.0"};
     std::string assemblyName{"GameScripts"};
     std::vector<CSharpScriptBinding> scriptBindings;
+    std::vector<CSharpManagedReference> managedReferences;
     friend bool operator==(const CSharpBuildManifest&, const CSharpBuildManifest&) = default;
 };
 

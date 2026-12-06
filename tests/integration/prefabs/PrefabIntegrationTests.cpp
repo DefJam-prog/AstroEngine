@@ -138,6 +138,7 @@ int main()
     const prefabs::InstantiatePrefabPayload createPayload{10, std::nullopt};
     auto commandInstance = commands.execute<prefabs::InstantiatePrefabPayload, scene::EntityId>(
         "prefab.instantiate", 1, createPayload);
+    if (!commandInstance) std::cerr << "Prefab instantiate error: " << commandInstance.error().message << '\n';
     check(commandInstance && commandScene.prefabInstance(commandInstance.value()), "instantiate through typed command API");
     const auto commandRoot = commandInstance ? commandInstance.value() : 0;
     check(commands.undo().hasValue() && commandScene.entities().empty(), "undo prefab instantiation atomically");

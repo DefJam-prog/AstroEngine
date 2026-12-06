@@ -6,6 +6,9 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
 #include <vector>
 
 namespace astro::ai
@@ -42,6 +45,13 @@ struct CodexPlanStep
     std::string commandId;
     std::uint32_t commandSchemaVersion = 0;
     std::string intent;
+    // Omitted payload preserves legacy description-only plan validation. A dry-run
+    // requires one concrete, command-matched Scene payload for every step.
+    std::optional<std::variant<scene::SetScenePropertyPayload, scene::SetTransformPayload,
+        scene::SetEntityParentPayload, scene::SetSpriteRendererPayload,
+        scene::CreatePrimitiveEntityPayload, scene::AddCamera3DPayload,
+        scene::SetCamera3DLensPayload, scene::SetActiveCamera3DPayload,
+        scene::SetPrimitiveRendererPayload>> payload;
 };
 
 struct CodexChangePlan
@@ -49,6 +59,31 @@ struct CodexChangePlan
     std::uint32_t schemaVersion = 1;
     std::string summary;
     std::vector<CodexPlanStep> steps;
+};
+
+struct CodexPlanStepResult final
+{
+    std::string stepId;
+    std::string commandId;
+    std::optional<scene::EntityId> createdEntity;
+    friend bool operator==(const CodexPlanStepResult&, const CodexPlanStepResult&) = default;
+};
+
+struct CodexChangePlanPreview final
+{
+    scene::SceneId sceneId = 0;
+    std::string summary;
+    std::optional<CodexChangePlan> plan;
+    std::optional<scene::Scene> authoringSceneSnapshot;
+    std::vector<CodexPlanStepResult> steps;
+    std::optional<scene::Scene> resultingScene;
+};
+
+// Default-deny at the Codex bridge: only commands with an implemented typed preview
+// and explicit Editor confirmation flow are exposed as reviewable plan operations.
+struct CodexCommandPolicy final
+{
+    [[nodiscard]] bool permitsReview(std::string_view commandId) const noexcept;
 };
 
 struct PropertyChangePreview
@@ -155,11 +190,18 @@ struct EntityParentChangePreview
 class CodexProjectAdapter final
 {
 public:
-    explicit CodexProjectAdapter(core::AIEditorApi& api) noexcept : api_(api) {}
+    explicit CodexProjectAdapter(core::AIEditorApi& api, CodexCommandPolicy policy = {}) noexcept
+        : api_(api), policy_(std::move(policy)) {}
 
     [[nodiscard]] core::Result<CodexProjectContext> readContext(
         std::string projectLabel, const scene::Scene& activeScene) const;
     [[nodiscard]] core::Result<void> validatePlan(const CodexChangePlan& plan) const;
+    [[nodiscard]] core::Result<CodexChangePlanPreview> dryRunPlan(
+        const scene::Scene& activeScene, const CodexChangePlan& plan) const;
+    // Call only after the Editor has presented and the user has accepted the preview.
+    // Revalidates staleness and applies all steps as one undoable transaction.
+    [[nodiscard]] core::Result<void> confirmAndApplyPlan(
+        scene::Scene& activeScene, const CodexChangePlanPreview& preview) const;
     [[nodiscard]] core::Result<PropertyChangePreview> previewSetProperty(
         const scene::Scene& activeScene, std::uint32_t commandSchemaVersion,
         const scene::SetScenePropertyPayload& payload) const;
@@ -187,5 +229,6 @@ public:
 
 private:
     core::AIEditorApi& api_;
+    CodexCommandPolicy policy_;
 };
 }

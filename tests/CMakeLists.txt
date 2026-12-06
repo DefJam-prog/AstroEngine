@@ -43,6 +43,18 @@ endif()
 add_test(NAME editor.project_path.unit COMMAND astro_editor_project_path_tests)
 set_tests_properties(editor.project_path.unit PROPERTIES LABELS "unit;editor;project" TIMEOUT 15)
 
+add_executable(astro_editor_project_file_tests integration/editor/ProjectFileTests.cpp ../editor/ProjectFile.cpp)
+target_link_libraries(astro_editor_project_file_tests PRIVATE astro_core)
+target_include_directories(astro_editor_project_file_tests PRIVATE ../editor)
+target_compile_features(astro_editor_project_file_tests PRIVATE cxx_std_20)
+if(MSVC)
+    target_compile_options(astro_editor_project_file_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+else()
+    target_compile_options(astro_editor_project_file_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME editor.project_file.integration COMMAND astro_editor_project_file_tests)
+set_tests_properties(editor.project_file.integration PROPERTIES LABELS "integration;editor;project;filesystem" TIMEOUT 15)
+
 add_executable(astro_csharp_code_workspace_tests unit/editor/CSharpCodeWorkspaceTests.cpp ../editor/CSharpCodeWorkspace.cpp)
 target_link_libraries(astro_csharp_code_workspace_tests PRIVATE astro_core)
 target_include_directories(astro_csharp_code_workspace_tests PRIVATE ../editor)
@@ -94,6 +106,21 @@ endif()
 add_test(NAME editor.csharp_play_approval.unit COMMAND astro_editor_csharp_approval_tests)
 set_tests_properties(editor.csharp_play_approval.unit PROPERTIES LABELS "unit;editor;csharp" TIMEOUT 15)
 
+add_executable(astro_editor_csharp_change_review_tests
+    unit/editor/CSharpCodeChangeReviewTests.cpp
+    ../editor/CSharpCodeWorkspace.cpp ../editor/CSharpCodeChangeReview.cpp)
+target_link_libraries(astro_editor_csharp_change_review_tests PRIVATE astro_ai_editor astro_assets)
+target_include_directories(astro_editor_csharp_change_review_tests PRIVATE ../editor)
+target_compile_features(astro_editor_csharp_change_review_tests PRIVATE cxx_std_20)
+if(MSVC)
+    target_compile_options(astro_editor_csharp_change_review_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+else()
+    target_compile_options(astro_editor_csharp_change_review_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME editor.csharp_code_change_review.integration COMMAND astro_editor_csharp_change_review_tests)
+set_tests_properties(editor.csharp_code_change_review.integration PROPERTIES
+    LABELS "integration;editor;ai;csharp;filesystem;security" TIMEOUT 15)
+
 add_executable(astro_core_tests unit/core/CoreTests.cpp)
 target_link_libraries(astro_core_tests PRIVATE astro_core)
 target_compile_features(astro_core_tests PRIVATE cxx_std_20)
@@ -137,6 +164,249 @@ else()
 endif()
 add_test(NAME ai.codex_change_review.unit COMMAND astro_codex_change_review_tests)
 set_tests_properties(ai.codex_change_review.unit PROPERTIES LABELS "unit;ai;editor;commands" TIMEOUT 15)
+
+add_executable(astro_codex_project_files_tests integration/ai/CodexProjectFilesTests.cpp)
+target_link_libraries(astro_codex_project_files_tests PRIVATE astro_ai_editor)
+target_compile_features(astro_codex_project_files_tests PRIVATE cxx_std_20)
+if(MSVC)
+    target_compile_options(astro_codex_project_files_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+else()
+    target_compile_options(astro_codex_project_files_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME ai.codex_project_files.integration COMMAND astro_codex_project_files_tests)
+set_tests_properties(ai.codex_project_files.integration PROPERTIES
+    LABELS "integration;ai;security;filesystem" TIMEOUT 15)
+
+add_executable(astro_codex_code_change_file_tests integration/ai/CodexCodeChangeFileTests.cpp)
+target_link_libraries(astro_codex_code_change_file_tests PRIVATE astro_ai_editor astro_assets)
+target_compile_features(astro_codex_code_change_file_tests PRIVATE cxx_std_20)
+if(MSVC)
+    target_compile_options(astro_codex_code_change_file_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+else()
+    target_compile_options(astro_codex_code_change_file_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME ai.codex_code_change_file.integration COMMAND astro_codex_code_change_file_tests)
+set_tests_properties(ai.codex_code_change_file.integration PROPERTIES
+    LABELS "integration;ai;csharp;security;filesystem;serialization" TIMEOUT 15)
+
+add_executable(astro_native_optimization_proposal_tests integration/ai/NativeOptimizationProposalTests.cpp)
+target_link_libraries(astro_native_optimization_proposal_tests PRIVATE astro_ai_editor astro_assets)
+target_compile_features(astro_native_optimization_proposal_tests PRIVATE cxx_std_20)
+if(MSVC)
+    target_compile_options(astro_native_optimization_proposal_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+else()
+    target_compile_options(astro_native_optimization_proposal_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME ai.native_optimization_proposal.integration COMMAND astro_native_optimization_proposal_tests)
+set_tests_properties(ai.native_optimization_proposal.integration PROPERTIES
+    LABELS "integration;ai;optimization;security;filesystem;serialization" TIMEOUT 15)
+
+if(WIN32)
+    find_program(ASTRO_NATIVE_SNAPSHOT_PWSH_EXECUTABLE NAMES pwsh pwsh.exe)
+    find_program(ASTRO_NATIVE_SNAPSHOT_GIT_EXECUTABLE NAMES git git.exe)
+    if(ASTRO_NATIVE_SNAPSHOT_PWSH_EXECUTABLE AND ASTRO_NATIVE_SNAPSHOT_GIT_EXECUTABLE)
+        add_test(NAME ai.native_candidate_snapshot.integration
+            COMMAND "${ASTRO_NATIVE_SNAPSHOT_PWSH_EXECUTABLE}" -NoLogo -NoProfile -File
+                "${PROJECT_SOURCE_DIR}/tests/integration/runtime/NativeCandidateSnapshotTests.ps1"
+                -RepositoryRoot "${PROJECT_SOURCE_DIR}"
+                -SnapshotScript "${PROJECT_SOURCE_DIR}/scripts/New-NativeCandidateSnapshot.ps1"
+                -ProvenanceScript "${PROJECT_SOURCE_DIR}/scripts/write-optimization-build-provenance.ps1"
+                -BuildScript "${PROJECT_SOURCE_DIR}/scripts/build-native-candidate.ps1"
+                -ReferenceBuildDirectory "${PROJECT_BINARY_DIR}")
+        set_tests_properties(ai.native_candidate_snapshot.integration PROPERTIES
+            LABELS "integration;ai;optimization;security;filesystem;git" TIMEOUT 600 RUN_SERIAL TRUE)
+    endif()
+endif()
+
+add_executable(astro_codex_plan_dry_run_tests integration/ai/CodexPlanDryRunTests.cpp)
+target_link_libraries(astro_codex_plan_dry_run_tests PRIVATE astro_ai_editor)
+target_compile_features(astro_codex_plan_dry_run_tests PRIVATE cxx_std_20)
+if(MSVC)
+    target_compile_options(astro_codex_plan_dry_run_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+else()
+    target_compile_options(astro_codex_plan_dry_run_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME ai.codex_plan_dry_run.integration COMMAND astro_codex_plan_dry_run_tests)
+set_tests_properties(ai.codex_plan_dry_run.integration PROPERTIES
+    LABELS "integration;ai;commands;scene;transactions" TIMEOUT 15)
+
+add_executable(astro_codex_mcp_plan_handoff_tests integration/ai/CodexMcpPlanHandoffTests.cpp)
+target_link_libraries(astro_codex_mcp_plan_handoff_tests PRIVATE astro_ai_editor)
+target_compile_features(astro_codex_mcp_plan_handoff_tests PRIVATE cxx_std_20)
+if(MSVC)
+    target_compile_options(astro_codex_mcp_plan_handoff_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+else()
+    target_compile_options(astro_codex_mcp_plan_handoff_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+# Exercise the real .NET MCP stdio bridge, including UTF-8 reads, policy
+# refusals and new-only plan/C# proposal writes. This is intentionally opt-in
+# to hosts with the repository-local SDK; it does not install a global SDK.
+if(WIN32)
+    find_program(ASTRO_CODEX_MCP_PWSH_EXECUTABLE NAMES pwsh pwsh.exe)
+    set(ASTRO_CODEX_MCP_DOTNET_ROOT "${PROJECT_SOURCE_DIR}/build/04.5-dotnet-sdk"
+        CACHE PATH "Repository-local .NET SDK root used by the Codex MCP integration test")
+    if(ASTRO_CODEX_MCP_PWSH_EXECUTABLE AND EXISTS "${ASTRO_CODEX_MCP_DOTNET_ROOT}/dotnet.exe")
+        add_test(NAME ai.codex_mcp_stdio.integration
+            COMMAND "${ASTRO_CODEX_MCP_PWSH_EXECUTABLE}" -NoProfile -File
+                "${PROJECT_SOURCE_DIR}/tests/integration/runtime/CodexMcpBridgeTests.ps1"
+                -RepositoryRoot "${PROJECT_SOURCE_DIR}"
+                -DotnetRoot "${ASTRO_CODEX_MCP_DOTNET_ROOT}"
+                -BridgeProject "${PROJECT_SOURCE_DIR}/tools/csharp/codex-mcp/AstroEngine.CodexMcp.csproj"
+                -PlanHandoffExecutable "$<TARGET_FILE:astro_codex_mcp_plan_handoff_tests>"
+                -NativeProposalReaderExecutable "$<TARGET_FILE:astro_native_optimization_proposal_tests>"
+                -WorkParent "${CMAKE_BINARY_DIR}/tests/codex-mcp-work")
+        set_tests_properties(ai.codex_mcp_stdio.integration PROPERTIES
+            LABELS "integration;ai;codex;mcp;csharp;security;filesystem" TIMEOUT 120)
+    endif()
+endif()
+
+add_executable(astro_optimization_review_tests unit/ai/OptimizationReviewTests.cpp)
+target_link_libraries(astro_optimization_review_tests PRIVATE astro_ai_optimization_review)
+target_compile_features(astro_optimization_review_tests PRIVATE cxx_std_20)
+if(MSVC)
+    target_compile_options(astro_optimization_review_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+else()
+    target_compile_options(astro_optimization_review_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME ai.optimization_review.unit COMMAND astro_optimization_review_tests)
+set_tests_properties(ai.optimization_review.unit PROPERTIES LABELS "unit;ai;optimization" TIMEOUT 15)
+
+if(TARGET astro_ai_game_tester)
+    add_executable(astro_game_test_evidence_tests integration/ai/GameTestEvidenceTests.cpp)
+    target_link_libraries(astro_game_test_evidence_tests PRIVATE astro_ai_game_tester)
+    target_compile_features(astro_game_test_evidence_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(astro_game_test_evidence_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+    else()
+        target_compile_options(astro_game_test_evidence_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME ai.game_test_evidence.integration COMMAND astro_game_test_evidence_tests)
+    set_tests_properties(ai.game_test_evidence.integration PROPERTIES
+        LABELS "integration;ai;game-test;evidence;serialization;security" TIMEOUT 15)
+
+    add_executable(astro_game_test_runner_tests integration/ai/GameTestRunnerTests.cpp)
+    target_link_libraries(astro_game_test_runner_tests PRIVATE astro_ai_game_tester)
+    target_compile_features(astro_game_test_runner_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(astro_game_test_runner_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+    else()
+        target_compile_options(astro_game_test_runner_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME ai.game_test_runner.integration COMMAND astro_game_test_runner_tests)
+    set_tests_properties(ai.game_test_runner.integration PROPERTIES LABELS "integration;ai;game-test;puzzle" TIMEOUT 15)
+
+    add_executable(astro_puzzle_test_scenario_file_tests integration/ai/PuzzleTestScenarioFileTests.cpp)
+    target_link_libraries(astro_puzzle_test_scenario_file_tests PRIVATE astro_ai_game_tester)
+    target_compile_features(astro_puzzle_test_scenario_file_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(astro_puzzle_test_scenario_file_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+    else()
+        target_compile_options(astro_puzzle_test_scenario_file_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME ai.puzzle_test_scenario_file.integration COMMAND astro_puzzle_test_scenario_file_tests)
+    set_tests_properties(ai.puzzle_test_scenario_file.integration PROPERTIES
+        LABELS "integration;ai;game-test;puzzle;serialization;security" TIMEOUT 15)
+
+    add_executable(astro_puzzle_campaign_game_test_runner_tests integration/ai/PuzzleCampaignGameTestRunnerTests.cpp)
+    target_link_libraries(astro_puzzle_campaign_game_test_runner_tests PRIVATE astro_ai_game_tester)
+    target_compile_features(astro_puzzle_campaign_game_test_runner_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(astro_puzzle_campaign_game_test_runner_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+    else()
+        target_compile_options(astro_puzzle_campaign_game_test_runner_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME ai.puzzle_campaign_game_test_runner.integration COMMAND astro_puzzle_campaign_game_test_runner_tests)
+    set_tests_properties(ai.puzzle_campaign_game_test_runner.integration PROPERTIES
+        LABELS "integration;ai;game-test;puzzle;campaign;security" TIMEOUT 15)
+
+    add_executable(astro_puzzle_campaign_test_scenario_file_tests
+        integration/ai/PuzzleCampaignTestScenarioFileTests.cpp)
+    target_link_libraries(astro_puzzle_campaign_test_scenario_file_tests PRIVATE astro_ai_game_tester)
+    target_compile_features(astro_puzzle_campaign_test_scenario_file_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(astro_puzzle_campaign_test_scenario_file_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+    else()
+        target_compile_options(astro_puzzle_campaign_test_scenario_file_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME ai.puzzle_campaign_test_scenario_file.integration
+        COMMAND astro_puzzle_campaign_test_scenario_file_tests)
+    set_tests_properties(ai.puzzle_campaign_test_scenario_file.integration PROPERTIES
+        LABELS "integration;ai;game-test;puzzle;campaign;serialization;security" TIMEOUT 15)
+
+    add_executable(astro_physics_test_scenario_file_tests
+        integration/ai/PhysicsTestScenarioFileTests.cpp)
+    target_link_libraries(astro_physics_test_scenario_file_tests PRIVATE astro_ai_game_tester)
+    target_compile_features(astro_physics_test_scenario_file_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(astro_physics_test_scenario_file_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+    else()
+        target_compile_options(astro_physics_test_scenario_file_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME ai.physics_test_scenario_file.integration COMMAND astro_physics_test_scenario_file_tests)
+    set_tests_properties(ai.physics_test_scenario_file.integration PROPERTIES
+        LABELS "integration;ai;game-test;physics;serialization;security" TIMEOUT 15)
+
+    add_executable(astro_game_test_suite_runner_tests integration/ai/GameTestSuiteRunnerTests.cpp)
+    target_link_libraries(astro_game_test_suite_runner_tests PRIVATE astro_ai_game_tester)
+    target_compile_features(astro_game_test_suite_runner_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(astro_game_test_suite_runner_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+    else()
+        target_compile_options(astro_game_test_suite_runner_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME ai.game_test_suite_runner.integration COMMAND astro_game_test_suite_runner_tests)
+    set_tests_properties(ai.game_test_suite_runner.integration PROPERTIES
+        LABELS "integration;ai;game-test;regression;serialization;security" TIMEOUT 30)
+endif()
+
+if(TARGET astro_ai_runtime_tester)
+    add_executable(astro_runtime_frame_test_runner_tests integration/ai/RuntimeFrameTestRunnerTests.cpp)
+    target_link_libraries(astro_runtime_frame_test_runner_tests PRIVATE astro_ai_runtime_tester)
+    target_compile_features(astro_runtime_frame_test_runner_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(astro_runtime_frame_test_runner_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+    else()
+        target_compile_options(astro_runtime_frame_test_runner_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME ai.runtime_frame_test_runner.integration COMMAND astro_runtime_frame_test_runner_tests)
+    set_tests_properties(ai.runtime_frame_test_runner.integration PROPERTIES
+        LABELS "integration;ai;game-test;runtime;input;time;security" TIMEOUT 15)
+
+    add_executable(astro_runtime_input_test_file_tests integration/ai/RuntimeInputTestScenarioFileTests.cpp)
+    target_link_libraries(astro_runtime_input_test_file_tests PRIVATE astro_ai_runtime_tester)
+    target_compile_features(astro_runtime_input_test_file_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(astro_runtime_input_test_file_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+    else()
+        target_compile_options(astro_runtime_input_test_file_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME ai.runtime_input_test_file.integration COMMAND astro_runtime_input_test_file_tests)
+    set_tests_properties(ai.runtime_input_test_file.integration PROPERTIES
+        LABELS "integration;ai;game-test;runtime;input;serialization;security" TIMEOUT 15)
+endif()
+
+if(TARGET astro_ai_test_runner)
+    add_test(NAME ai.game_test_runner.cli_help COMMAND astro_ai_test_runner --help)
+    set_tests_properties(ai.game_test_runner.cli_help PROPERTIES LABELS "smoke;ai;game-test;cli" TIMEOUT 10)
+    add_test(NAME ai.game_test_runner.cli_scenario
+        COMMAND astro_ai_test_runner --project "${PROJECT_SOURCE_DIR}/samples/ПазлКампания" --scenario smoke-intro)
+    set_tests_properties(ai.game_test_runner.cli_scenario PROPERTIES LABELS "smoke;ai;game-test;cli;puzzle" TIMEOUT 10)
+endif()
+
+if(TARGET astro_ai_save_tester)
+    add_executable(astro_puzzle_save_test_runner_tests integration/ai/PuzzleSaveTestRunnerTests.cpp)
+    target_link_libraries(astro_puzzle_save_test_runner_tests PRIVATE astro_ai_save_tester)
+    target_compile_features(astro_puzzle_save_test_runner_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(astro_puzzle_save_test_runner_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+    else()
+        target_compile_options(astro_puzzle_save_test_runner_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME ai.puzzle_save_test_runner.integration COMMAND astro_puzzle_save_test_runner_tests)
+    set_tests_properties(ai.puzzle_save_test_runner.integration PROPERTIES
+        LABELS "integration;ai;game-test;puzzle;save;security" TIMEOUT 15)
+endif()
 
 add_executable(astro_scene_file_tests integration/scene/SceneFileTests.cpp)
 target_link_libraries(astro_scene_file_tests PRIVATE astro_scene)

@@ -1,5 +1,3 @@
-#define VK_USE_PLATFORM_WIN32_KHR 1
-#include <windows.h>
 #include <vulkan.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -33,13 +31,12 @@ namespace astro::editor
             bool libraryLoaded = false;
             VkInstance instance = VK_NULL_HANDLE;
             VkSurfaceKHR surface = VK_NULL_HANDLE;
-            PFN_vkDestroySurfaceKHR destroySurface = nullptr;
             PFN_vkDestroyInstance destroyInstance = nullptr;
 
             ~VulkanSurfaceLifetime()
             {
-                if (surface != VK_NULL_HANDLE && destroySurface)
-                    destroySurface(instance, surface, nullptr);
+                if (surface != VK_NULL_HANDLE)
+                    SDL_Vulkan_DestroySurface(instance, surface, nullptr);
                 if (instance != VK_NULL_HANDLE && destroyInstance)
                     destroyInstance(instance, nullptr);
                 if (libraryLoaded) SDL_Vulkan_UnloadLibrary();
@@ -109,30 +106,18 @@ namespace astro::editor
             instanceFunction("vkEnumeratePhysicalDevices"));
         const auto getPhysicalDeviceProperties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
             instanceFunction("vkGetPhysicalDeviceProperties"));
-        const auto createWin32Surface = reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>(
-            instanceFunction("vkCreateWin32SurfaceKHR"));
-        lifetime.destroySurface = reinterpret_cast<PFN_vkDestroySurfaceKHR>(instanceFunction("vkDestroySurfaceKHR"));
         lifetime.destroyInstance = destroyInstance;
         if (!destroyInstance || !enumeratePhysicalDevices || !getPhysicalDeviceProperties
-            || !createWin32Surface || !lifetime.destroySurface)
+                || !instanceFunction("vkGetPhysicalDeviceSurfaceFormatsKHR")
+                || !instanceFunction("vkGetPhysicalDeviceSurfaceCapabilitiesKHR"))
         {
             error = "Vulkan surface-query functions are unavailable from the loader";
             return std::nullopt;
         }
 
-        const auto nativeWindow = static_cast<HWND>(SDL_GetPointerProperty(
-            SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
-        if (!nativeWindow)
+            if (!SDL_Vulkan_CreateSurface(window, lifetime.instance, nullptr, &lifetime.surface))
         {
-            error = "SDL did not expose the Win32 HWND for Vulkan surface inspection";
-            return std::nullopt;
-        }
-        VkWin32SurfaceCreateInfoKHR surfaceInfo{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
-        surfaceInfo.hinstance = GetModuleHandleW(nullptr);
-        surfaceInfo.hwnd = nativeWindow;
-        if (createWin32Surface(lifetime.instance, &surfaceInfo, nullptr, &lifetime.surface) != VK_SUCCESS)
-        {
-            error = "vkCreateWin32SurfaceKHR failed for the Editor HWND";
+                error = std::string("SDL_Vulkan_CreateSurface failed: ") + SDL_GetError();
             return std::nullopt;
         }
 
@@ -165,7 +150,8 @@ namespace astro::editor
         {
             VkPhysicalDeviceProperties properties{};
             getPhysicalDeviceProperties(device, &properties);
-            if (properties.vendorID == vendorId && properties.deviceID == deviceId)
+                if (static_cast<std::uint16_t>(properties.vendorID) == vendorId
+                    && static_cast<std::uint16_t>(properties.deviceID) == deviceId)
             {
                 matchingDevice = device;
                 matchingProperties = properties;
@@ -174,7 +160,17 @@ namespace astro::editor
         }
         if (matchingDevice == VK_NULL_HANDLE)
         {
-            error = "Vulkan did not find the same vendor/device selected by BGFX";
+            std::ostringstream message;
+            message << "Vulkan did not find the same vendor/device selected by BGFX ("
+                    << vendorId << ":" << deviceId << "); available:";
+            for (const auto device : physicalDevices)
+            {
+                VkPhysicalDeviceProperties properties{};
+                getPhysicalDeviceProperties(device, &properties);
+                message << " " << properties.deviceName << "=" << properties.vendorID
+                        << ":" << properties.deviceID;
+            }
+            error = message.str();
             return std::nullopt;
         }
 

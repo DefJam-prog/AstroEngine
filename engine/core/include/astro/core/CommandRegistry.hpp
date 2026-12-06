@@ -61,7 +61,9 @@ enum class CommandAuditAction
     Validate,
     Execute,
     Undo,
-    Redo
+    Redo,
+    Stage,
+    Rollback
 };
 
 struct CommandAuditEntry
@@ -213,6 +215,102 @@ public:
                 return Result<Output>::failure(error);
             }
         }
+    }
+
+    // Validate a transactional command and append its reversible actions to a
+    // caller-owned transaction without applying them or creating history yet.
+    template <typename Payload, typename Output>
+    Result<Output> stageTransactionalCommand(const std::string& id, std::uint32_t version,
+        const Payload& payload, CommandTransaction& transaction)
+    {
+        const auto command = find(id, version, std::type_index(typeid(Payload)), std::type_index(typeid(Output)));
+        if (!command)
+        {
+            record(CommandAuditAction::Stage, id, version, command.error());
+            return Result<Output>::failure(command.error());
+        }
+        if (!command.value()->isTransactional())
+        {
+            const Error error{ErrorCode::InvalidState, "Only transactional commands may be staged: " + id};
+            record(CommandAuditAction::Stage, id, version, error);
+            return Result<Output>::failure(error);
+        }
+
+        auto validation = validateRaw(*command.value(), &payload);
+        if (!validation)
+        {
+            record(CommandAuditAction::Stage, id, version, validation.error());
+            return Result<Output>::failure(validation.error());
+        }
+
+        Result<std::any> staged = Result<std::any>::failure({ErrorCode::InternalError,
+            "Command staging executor did not return"});
+        try
+        {
+            staged = command.value()->execute(context_, &payload, &transaction);
+        }
+        catch (const std::exception& error)
+        {
+            staged = Result<std::any>::failure({ErrorCode::InternalError,
+                "Command '" + id + "' staging executor threw: " + error.what()});
+        }
+        catch (...)
+        {
+            staged = Result<std::any>::failure({ErrorCode::InternalError,
+                "Command '" + id + "' staging executor threw an unknown exception"});
+        }
+        if (!staged)
+        {
+            record(CommandAuditAction::Stage, id, version, staged.error());
+            return Result<Output>::failure(staged.error());
+        }
+
+        if constexpr (std::is_void_v<Output>)
+        {
+            record(CommandAuditAction::Stage, id, version, std::nullopt);
+            return Result<void>::success();
+        }
+        else
+        {
+            try
+            {
+                auto value = std::any_cast<Output>(std::move(staged).value());
+                record(CommandAuditAction::Stage, id, version, std::nullopt);
+                return Result<Output>::success(std::move(value));
+            }
+            catch (const std::bad_any_cast&)
+            {
+                const Error error{ErrorCode::InternalError,
+                    "Command staging executor returned a value of the wrong type: " + id};
+                record(CommandAuditAction::Stage, id, version, error);
+                return Result<Output>::failure(error);
+            }
+        }
+    }
+
+    Result<void> applyTransactionSteps(CommandTransaction& transaction)
+    {
+        auto result = history_.applyPending(transaction);
+        if (!result)
+            record(CommandAuditAction::Rollback, transaction.commandId(), transaction.commandVersion(), result.error());
+        return result;
+    }
+
+    Result<void> rollbackTransaction(CommandTransaction& transaction)
+    {
+        auto result = history_.rollback(transaction);
+        record(CommandAuditAction::Rollback, transaction.commandId(), transaction.commandVersion(),
+            result ? std::nullopt : std::optional<Error>(result.error()));
+        return result;
+    }
+
+    Result<void> commitTransaction(CommandTransaction transaction)
+    {
+        const auto id = transaction.commandId().empty() ? std::string{"transaction.commit"} : transaction.commandId();
+        const auto version = transaction.commandVersion() == 0 ? 1 : transaction.commandVersion();
+        auto result = history_.commit(std::move(transaction));
+        record(CommandAuditAction::Execute, id, version, result ? std::nullopt : std::optional<Error>(result.error()));
+        return result;
     }
 
     [[nodiscard]] std::vector<CommandAuditEntry> auditTrail() const { return audit_; }

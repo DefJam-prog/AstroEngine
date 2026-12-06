@@ -247,20 +247,28 @@ core::Result<std::unique_ptr<CSharpScriptHost>> CSharpScriptHost::loadScriptAsse
     auto resolved = registry.resolveScript(scriptAsset);
     if (!resolved)
         return core::Result<std::unique_ptr<CSharpScriptHost>>::failure(resolved.error());
-    auto managedType = utf8ToWide(resolved.value().managedTypeName);
+    return loadManagedComponent(dotnetRoot, resolved.value().runtimeConfigPath,
+        resolved.value().assemblyPath, resolved.value().managedTypeName);
+}
+
+core::Result<std::unique_ptr<CSharpScriptHost>> CSharpScriptHost::loadManagedComponent(
+    const std::filesystem::path& dotnetRoot, const std::filesystem::path& runtimeConfigPath,
+    const std::filesystem::path& assemblyPath, const std::string_view managedTypeName)
+{
+    auto managedType = utf8ToWide(managedTypeName);
     if (!managedType)
         return core::Result<std::unique_ptr<CSharpScriptHost>>::failure(managedType.error());
-    const auto assemblyName = resolved.value().assemblyPath.stem().wstring();
+    const auto assemblyName = assemblyPath.stem().wstring();
     if (assemblyName.empty())
         return core::Result<std::unique_ptr<CSharpScriptHost>>::failure(
             {core::ErrorCode::ValidationError, "Managed assembly name is empty"});
     auto qualifiedType = std::move(managedType).value();
     qualifiedType.append(L", ").append(assemblyName);
-    auto loaded = load(dotnetRoot, resolved.value().runtimeConfigPath, resolved.value().assemblyPath,
+    auto loaded = load(dotnetRoot, runtimeConfigPath, assemblyPath,
         qualifiedType.c_str(), L"FixedUpdate");
     if (!loaded) return loaded;
     auto host = std::move(loaded).value();
-    host->impl_->assemblyPath = resolved.value().assemblyPath;
+    host->impl_->assemblyPath = assemblyPath;
     auto onCreate = host->loadAdditionalEntrypoint(qualifiedType.c_str(), L"OnCreate",
         host->impl_->onCreateEntryPoint);
     if (!onCreate) return core::Result<std::unique_ptr<CSharpScriptHost>>::failure(onCreate.error());

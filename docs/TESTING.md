@@ -1,5 +1,576 @@
 # Проверки и критерии готовности функций
 
+## 09.116 — Linux Vulkan Editor shader generation
+
+Run the isolated CMake/CTest fixture inside WSL with the locally prepared BGFX Linux cache:
+
+```bash
+cmake -S tests/platform/editor_shader_cmake -B build/09.116-editor-shader-cmake -G Ninja -DBUILD_TESTING=ON
+cmake --build build/09.116-editor-shader-cmake --parallel 4
+ctest --test-dir build/09.116-editor-shader-cmake --output-on-failure
+```
+
+Observed: **10 shader binaries generated; CTest 1/1 passed**. SHA-256 values for all ten outputs matched `build/09.110-bgfx-vulkan-smoke/shaders/vulkan`. The test validates the generator and files only, not a Linux Editor build/render.
+
+Windows Release regression of the unchanged shader branch:
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_editor --parallel 8
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(editor\.bgfx\.backend\.default\.smoke|editor\.bgfx\.backend\.vulkan\.smoke|editor\.bgfx\.vulkan\.scene_view\.material\.smoke)$"
+```
+
+Observed: CMake/Ninja found no Windows Editor work to rebuild; focused checks passed **3/3**. Full Windows x64 Release CTest passed **179, failed 0, skipped 1 of 180 in 332.86 s**. The mixed-DPI smoke skipped because available displays shared the same scale. Full log: `build/07.2d-release-clean/09.116-full-ctest.log`.
+
+## 09.115 — SDL Vulkan surface-format diagnostic
+
+Rebuild the Windows Editor and run its Vulkan/default renderer checks from an x64 Visual Studio Developer shell:
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_editor --parallel 8
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(editor\.bgfx\.backend\.default\.smoke|editor\.bgfx\.backend\.vulkan\.smoke|editor\.bgfx\.vulkan\.scene_view\.material\.smoke)$"
+```
+
+Observed: **3/3 passed**. In the existing WSLg setup, the standalone integration builds the production adapter and diagnostic and queries SDL's X11 Vulkan surface on the BGFX-selected device:
+
+```bash
+cmake --build build/09.114-sdl-bgfx-window --parallel 4
+ctest --test-dir build/09.114-sdl-bgfx-window --output-on-failure --verbose
+```
+
+Observed: **1/1 passed**, `renderer=Vulkan`, `device=llvmpipe (LLVM 20.1.2, 256 bits)`, selected format `VK_FORMAT_B8G8R8A8_UNORM`. This exercises SDL's surface creation and query-instance extension path; it is not a Linux Editor build. Full Windows Release regression: **179 passed, 0 failed, 1 conditional mixed-DPI skip of 180 in 344.21 s**. The mixed-DPI smoke skips when available displays use the same scale.
+
+## 09.114 — SDL/BGFX native window bridge
+
+Windows x64 Release build and focused regression (run from an x64 Visual Studio Developer shell):
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_editor astro_sdl_bgfx_window_context_tests --parallel 8
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(editor\.sdl_bgfx_window_context\.unit|editor\.bgfx\.backend\.default\.smoke|editor\.bgfx\.backend\.vulkan\.smoke|editor\.window_geometry\.sdl\.smoke)$"
+```
+
+Observed: build succeeded; focused CTest **4/4 passed**. Full Release command:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1
+```
+
+Observed on 2026-12-06: **179 passed, 0 failed, 1 conditional mixed-DPI skip of 180 in 346.98 s**. A prior full run had three transient UI/render failures; each was individually repeated twice successfully before the final clean full run.
+
+WSLg X11/Vulkan integration, using already built local SDL3/BGFX dependencies:
+
+```bash
+cmake -S tests/platform/sdl_bgfx_window -B build/09.114-sdl-bgfx-window -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build/09.114-sdl-bgfx-window --parallel 4
+ctest --test-dir build/09.114-sdl-bgfx-window --output-on-failure
+```
+
+Observed: **1/1 passed**; output reported `renderer=Vulkan`, a positive X11 window ID, and `frames=2`. This compiles and exercises the production adapter in a standalone target; it does not build the Editor on Linux. Unsupported video drivers and invalid Win32/X11 handles are covered by the Windows unit test. Linux uses the active WSLg X11 display; Wayland is intentionally rejected.
+
+## 09.113 — SDL/BGFX Editor bootstrap portability audit
+
+This was a read-only portability audit. Baseline Windows Release build:
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_editor --parallel 8
+```
+
+Result: `ninja: no work to do`.
+
+Repeated focused Windows Editor checks:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(editor\.bgfx\.backend\.default\.smoke|editor\.bgfx\.backend\.vulkan\.smoke|editor\.window_geometry\.sdl\.smoke)$"
+```
+
+Result: **3/3 passed in 3.31 s**.
+
+Reused the already built WSLg SDL and BGFX standalone probes:
+
+```bash
+./build/09.109-linux-sdl-window-smoke/out/astro_sdl_window_smoke
+./build/09.110-bgfx-vulkan-smoke/out/astro_bgfx_vulkan_smoke
+```
+
+Results: SDL `video=x11 display=present x11-window=6291503`; BGFX `renderer=Vulkan x11-window=6291503 frames=2`; both exited 0. These are isolated dependency/window probes; they do not compile or launch `astro_editor`. Full CTest was not repeated because product code did not change.
+
+## 09.112 — POSIX C# source workspace writes
+
+WSL Ubuntu 24.04 / GCC 13.3 focused check:
+
+```bash
+cmake --build build/09.111-linux-project-file-wsl --target astro_csharp_code_workspace_tests --parallel 4
+ctest --test-dir build/09.111-linux-project-file-wsl --output-on-failure -R '^editor\.csharp_code_workspace\.unit$'
+```
+
+Result: target compiled and passed **1/1**, including UTF-8 script edit/reopen, stale external edit protection, mode preservation, and temp cleanup.
+
+Windows x64/MSVC Release:
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --target astro_csharp_code_workspace_tests astro_editor --parallel 8'
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^editor\.csharp_code_workspace\.unit$"
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 8
+```
+
+Result: Editor/test targets built; focused test passed **1/1**. Full CTest passed **178, 0 failed, 1 skipped of 179 in 315.25 s**. The mixed-DPI smoke skipped because attached displays do not have different scales. macOS and full Linux CTest were not run.
+
+## 09.111 — POSIX project-file persistence
+
+Windows x64 Release build:
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --target astro_editor --parallel 8'
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(editor\.project_file\.integration|editor\.project_path\.unit)$"
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 8
+```
+
+Result: Editor rebuilt; focused project tests **2/2 passed**. Full CTest **178 passed, 0 failed, 1 skipped of 179 in 309.94 s**. `editor.window_mixed_dpi.sdl.smoke` skipped because connected displays do not provide distinct scales.
+
+WSL Ubuntu 24.04 targeted build/test:
+
+```bash
+cmake -S . -B build/09.111-linux-project-file-wsl -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DASTRO_BUILD_EDITOR=OFF -DASTRO_BUILD_RENDER3D=OFF -DASTRO_BUILD_GLTF_IMPORTER=OFF -DASTRO_BUILD_STACK_SPIKE=OFF -DASTRO_BUILD_AI_EDITOR_API=OFF -DASTRO_BUILD_AI_TESTER_CLI=OFF
+cmake --build build/09.111-linux-project-file-wsl --target astro_editor_project_file_tests --parallel 4
+ctest --test-dir build/09.111-linux-project-file-wsl --output-on-failure -R '^editor\.project_file\.integration$'
+```
+
+Result: target compiled with GCC 13.3 and the POSIX project-file integration passed **1/1**. The Linux run was deliberately focused; it was not a full Linux suite or Editor launch. The separate `build/09.111-linux-project-file` directory was accidentally configured from the Windows shell and contains an invalid compiler cache; use the `-wsl` directory for Linux. Both are ignored build output and were left in place.
+
+## 09.110 — Linux SDL/BGFX/Vulkan dependency and smoke result
+
+In WSL Ubuntu 24.04, apt simulated the selected package set as 24 new packages, 0 upgrades; install completed (3,329 kB archives, 34.3 MB additional disk). Configured existing SDL3 source for static X11 + Vulkan, then built **290/290** Release actions. An isolated X11 window smoke passed and returned a non-null display plus X11 window ID. Local GENie 1203 generated Linux GCC targets. `make -C build/spike-deps/bgfx/.build/projects/gmake-linux-gcc -j6 config=release64 bgfx shaderc` and the same `... bimg` target succeeded. A temporary CMake-linked SDL/BGFX probe passed Vulkan initialization, two frames and shutdown: `renderer=Vulkan x11-window=6291503 frames=2`. Linux BGFX `shadercRelease` 1.19.168 compiled all ten Editor Scene View/ImGui SPIR-V shaders to nonempty `.bin` files.
+
+No Editor target or product source was built/changed. WSL CTest for Editor remains unavailable. Windows Release build baseline was `ninja: no work to do`; focused AI/Editor tests passed **3/3 in 4.04 s** before the dependency work. Full Windows CTest was not rerun. Vendor GCC warnings occurred in glslang/spirv-cross/Tint and d3d4linux shaderc compatibility code; no dependency build failed.
+
+## 09.109 — SDL3 desktop dependency probe
+
+WSLg runtime environment reported `DISPLAY=:0` and `WAYLAND_DISPLAY=wayland-0`. CMake/Ninja/GCC are present; `pkg-config`, Vulkan/X11/Wayland development headers, and local Linux BGFX artifacts/tooling are absent. Configured the existing `build/spike-deps/SDL` source into ignored `build/09.109-linux-sdl-probe` with shared library off, static library on, and SDL tests/examples off. CMake detected `dummy/offscreen` as the only video drivers and stopped at SDL's check requiring X11 or Wayland development libraries. No SDL compile, Linux Editor build, or Linux CTest ran. A broad SDL/X11/Wayland/Vulkan/Mesa graphics package set was simulated: **51 new packages, 18 upgrades**; it was not applied. No dependency install/download or source edit. Windows Release build stayed `ninja: no work to do`; focused AI/Editor CTest passed **3/3 in 4.04 s** before this probe.
+
+## 09.108 — Linux Editor portability audit
+
+Static inspection only; no code or build configuration changed. The 09.107 WSL configure probe still fails before generation at the Windows x64 MSVC guard. The dependency cache has SDL3/BGFX/ImGui source, but only Win64 BGFX `.lib` outputs and `shaderc.exe`; no Linux BGFX archive or shader compiler was found. Inspected Editor startup, CMake linkage/shader rules and directly referenced Win32 service files. This is a blocker inventory, not evidence of Linux compilation. Acceptance for a future Linux port must include clean configure/build, launch/window creation, Vulkan Scene and Game View renders, resize/DPI, Unicode project open/save, smoke tests, and explicit exclusion or equivalent isolation for C# workers. No CTest was rerun for this documentation-only audit; current Windows focused AI/Editor tests passed **3/3 in 4.04 s** and the Release build reported no work to do.
+
+## 09.101 — текущие границы проверки Stage 09
+
+Это review существующих отчётов и конфигураций, новый код/тесты не добавлялись. Последние проверенные Release результаты: Windows CTest в 09.98 — **177 passed, 0 failed, 1 условный equal-scale mixed-DPI skip из 178 за 337,17 s**; WSL portable — **65/65**; WSL с опциональным glTF importer — **66/66**. Последние два не собирают Editor; точные ограничения записаны в [09.99](reports/09.99-linux-backend-neutral-regression.md) и [09.100](reports/09.100-linux-gltf-importer-regression.md).
+
+Per-case visual test artifacts — это ограниченные диагностические preview (Puzzle/Campaign/Save board, Physics2D body diagram, Input action chart, C# Transform chart), не полный rendered frame всей игры. Предыдущие записи об отсутствии любых per-case visuals устарели после 09.66–09.68.
+
+Открытые критерии: live model-generated proposal через текущий desktop bridge с Editor preview и отдельным подтверждением; end-to-end optimization proposal provenance/authorship и измерение без необоснованного apply; готовность Stage 08 template prerequisites; gameplay frame capture/visual assertions шире текущих provider diagnostics; Linux Editor, macOS, iOS и Android. Stage 09 остаётся открытым.
+
+## 09.100 — Linux glTF importer Release regression
+
+Свежая WSL Ubuntu 24.04 конфигурация без Editor, но с importer и ранее staged зависимостями:
+
+```powershell
+wsl.exe -d Ubuntu-24.04 -- bash -lc 'cd /mnt/c/Users/zheka/Desktop/gpt/AstroEngine && cmake -S . -B build/09.100-linux-gltf -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DASTRO_BUILD_GLTF_IMPORTER=ON -DASTRO_GLTF_DEPS_ROOT=/mnt/c/Users/zheka/Desktop/gpt/AstroEngine/build/07.1b-deps'
+wsl.exe -d Ubuntu-24.04 -- bash -lc 'cd /mnt/c/Users/zheka/Desktop/gpt/AstroEngine && cmake --build build/09.100-linux-gltf -j4'
+wsl.exe -d Ubuntu-24.04 -- bash -lc 'cd /mnt/c/Users/zheka/Desktop/gpt/AstroEngine && ctest --test-dir build/09.100-linux-gltf --output-on-failure --parallel 4 --output-log build/09.100-linux-gltf-full-ctest.log'
+```
+
+Configure, full build (202 actions) and CTest succeeded; full regression **66/66 passed, 0 failed in 1.00 s**. Focused `runtime.render3d.gltf.import.integration` passed **1/1 in 0.25 s**. Environment: WSL Ubuntu 24.04, GCC 13.3.0, CMake 3.28.3, Release. Build emitted GCC warnings from aggregate initializers and vendored simdjson/simdutf headers; no compiler errors. `ASTRO_BUILD_EDITOR=OFF`, so no Linux desktop Editor/UI claim is made. macOS/mobile were not tested. See [09.100 report](reports/09.100-linux-gltf-importer-regression.md).
+
+## 09.99 — Linux backend-neutral Release regression
+
+Повторная сборка текущего checkout в WSL Ubuntu 24.04:
+
+```powershell
+wsl.exe -d Ubuntu-24.04 -- bash -lc 'cd /mnt/c/Users/zheka/Desktop/gpt/AstroEngine && cmake --build build/09.64-linux-release -j4'
+wsl.exe -d Ubuntu-24.04 -- bash -lc 'cd /mnt/c/Users/zheka/Desktop/gpt/AstroEngine && ctest --test-dir build/09.64-linux-release --output-on-failure --parallel 4 --output-log build/09.99-linux-full-ctest.log'
+```
+
+Build завершился с кодом **0** (51 Ninja actions), CTest — **65/65 passed за 1,59 s**. Environment: Ubuntu 24.04, GCC 13.3.0, CMake 3.28.3, Release. Это конфигурация с `ASTRO_BUILD_EDITOR=OFF` и `ASTRO_BUILD_GLTF_IMPORTER=OFF`, поэтому результаты не подтверждают Editor UI, bgfx/SDL platform rendering или glTF import на Linux. macOS/iOS/Android не проверены. См. [09.99 report](reports/09.99-linux-backend-neutral-regression.md).
+
+## 09.98 — сквозной тест явного переимпорта модели
+
+Release пересборка Editor:
+
+```powershell
+cmake --build build/07.2d-release-clean --target astro_editor --parallel 8
+```
+
+Focused smoke:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^editor\.asset_model_preview\.smoke$'
+```
+
+Результат **1/1 passed**. В режиме smoke Editor меняет только `source-base-color.png` во временном проекте и автоматически активирует тот же обработчик кнопки переимпорта, что используется вручную. Проверка требует прежний AssetId и отличный import digest; существующие тесты preview, 3D камеры, drag, alpha визуальный эталон и draw submissions тоже остаются обязательными.
+
+Полный Release CTest:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1
+```
+
+Результат: **177 passed, 0 failed, 1 условный skip из 178 за 337,17 s**. Единственный skip — `editor.window_mixed_dpi.sdl.smoke`, потому что подключённые дисплеи имеют одинаковый scale. Лог: `build/09.98-stage09-full-ctest.log`.
+
+## 09.97 — явный переимпорт glTF модели из Project
+
+Сборка Release (Visual Studio 2022 x64 Developer environment):
+
+```powershell
+cmake --build build/07.2d-release-clean --target astro_editor astro_gltf_importer_tests --parallel 8
+cmake --build build/07.2d-release-clean --target astro_editor_localization_tests --parallel 8
+```
+
+Focused Release CTest:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^(runtime\.render3d\.gltf\.import\.integration|editor\.asset_model_preview\.smoke|editor\.localization\.unit)$'
+```
+
+Результат **3/3 passed**. Smoke подтверждает присутствие кнопки в Project Model Preview; importer integration проверяет изменение external buffer, явный reimport, сохранение AssetId и обновление digest; localization unit проверяет русские подписи и покрытие ImGui.
+
+Полный Release CTest:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1
+```
+
+Результат: **177 passed, 0 failed, 1 условный skip из 178 за 333,96 s**. `editor.window_mixed_dpi.sdl.smoke` пропущен, потому что обнаруженные дисплеи имеют одинаковый scale. Лог CTest сохранён в `build/07.2d-release-clean/Testing/Temporary/LastTest.log`.
+
+Примечание: текущий Editor smoke проверяет, что кнопка показана в реальном окне; автоматизированный тест не нажимает её, а успешную операцию покрывает importer integration через тот же `importAndRegister`. Само действие выполняется только по нажатию. Изменённые glTF sidecar files автоматически не отслеживаются.
+
+## 09.96 — свежесть Scene View mesh cache после reimport
+
+Сборка в Visual Studio 2022 x64 Developer environment:
+
+```powershell
+cmake --build build/07.2d-release-clean --target astro_editor astro_gltf_importer_tests astro_editor_scene_view_render_policy_tests --parallel 8
+```
+
+Focused Release CTest:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^(runtime\.render3d\.gltf\.import\.integration|editor\.scene_view_render_policy\.unit|editor\.scene_view3d\.benchmark\.smoke|editor\.native_editor_appcontainer_benchmark\.integration|editor\.game_view_mesh_diagnostic_entity\.smoke)$'
+```
+
+Результат: **5/5 passed**. Policy unit проверяет cache identity по AssetId/import digest; существующая importer integration проверяет смену digest при сохранении стабильного ID и отказ использовать старый resolved geometry; benchmark и Editor smoke не выявили регрессии.
+
+Полный Release CTest: `ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1` — **177 passed, 0 failed, 1 условный skip из 178 за 331,21 s**. `editor.window_mixed_dpi.sdl.smoke` пропущен, поскольку доступные дисплеи имеют одинаковый scale. Лог: `build/09.96-stage09-full-ctest.log`.
+
+Финальный бинарник прошёл текущий D3D11 benchmark harness в self-pair режиме: четыре сцены, 48 измеряемых кадров каждая, захваты побайтно одинаковы. Это проверяет повторяемость финальной сцены/пикселей, а не baseline/candidate speedup и не выполняет интерактивный reimport. Отчёт self-pair digest: `3fe61b93b1a386fc119f42f3d8372dc9402c3ec4b19969ea6f9b8bb547d5ea36`. Явный reimport и новая import identity покрыты importer integration вместе с чистой проверкой cache-key policy. Изменения внешнего файла без reimport не обнаруживаются watcher-ом.
+
+## 09.95 — live read-only Codex MCP
+
+В текущей desktop-сессии напрямую вызваны `mcp__astroengine__list_project_files` и `mcp__astroengine__read_project_files({ paths: ["README.md"] })`. Оба вызова вернули результат; список ограничен configured project roots, а чтение прошло UTF-8 проверку/секретный фильтр. Это ручное operational evidence, а не CTest и не автоматический тест модели. MCP create tool, AI-generated output, Editor preview/confirmation/Apply и sandbox/network policy не проверялись. См. [09.95 report](reports/09.95-live-mcp-read-check.md).
+
+## 09.94 — frame-local повторное разрешение импортированной модели
+
+Focused Release набор:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^(runtime\.render3d\.gltf\.import\.integration|editor\.game_view_mesh_diagnostic_entity\.smoke|editor\.scene_view3d\.benchmark\.smoke|editor\.native_editor_appcontainer_benchmark\.integration)$'
+```
+
+Результат: **4/4 passed**. Integration тест проверяет повторное разрешение модели без потребления импортированных данных, отказ на несовпадающий ID и устаревший import digest. Benchmark smoke и AppContainer worker требуют на переходе к 1000-мешевой сцене 500 entity cache hit/500 miss и frame-local context 499 hit/1 miss. Исправленный diagnostic smoke проверяет выбор и раскрытие связанной entity при том, что незарегистрированный asset не получает перехода в Project.
+
+Полный Release набор:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1
+```
+
+Результат: **177 passed, 0 failed, 1 условный skip из 178 за 327,58 s**; `editor.window_mixed_dpi.sdl.smoke` пропущен, поскольку доступные дисплеи имеют одинаковый scale. Лог: `build/09.94-stage09-full-ctest-final.log`. Итоговый exe SHA-256: `1596033ce4e7ab1b4a88eb0a00c211df3fd405a3fcbea893404ed222e2bed2ba`. `git diff --check` чистый; Git сообщил только предупреждения о нормализации LF/CRLF.
+
+Финальный Release executable прошёл self-pair harness из `scripts/run-optimization-pair.ps1`: 4 сцены × 48 кадров, D3D11, pixel payload byte-identical во всех четырёх сравнениях; отчёт находится в ignored `build/09.94-final-selfpair/optimization-pair-20261205T173612518Z-842ded6012734433bc63d0f11297f96e/`, digest `309b8b940c2e496e890e5db1528e7ff048004f9d46ae7defb66bd5ee4bfbcb70`. Это self-pair, а не baseline/candidate performance comparison. Сохранённый P92 exe не имеет рядом CMakeCache и build provenance; строгий harness отказался измерять его, поэтому старую P92/P94 paired performance таблицу нельзя выдавать за повтор финального exe. Сам harness предыдущей парой показывал `mesh_prepare_p50` 3,0933/2,7939 мс, полный frame 9,4355/9,8430 мс, а переходный `mesh_asset_resolve` у candidate — 1,4208 мс. Профиль перехода является одним sample, не cold start и сравнивает разные версии instrumentation.
+
+## 09.93 — cache/geometry профилирование Scene View
+
+`editor.scene_view3d.benchmark.smoke` проверяет steady-state p50/p95 для шести фаз и шести cache-счётчиков, а также все значения первого кадра после переключения сцены. Режим `--benchmark-3d` требует 48 измеряемых кадров; каждый обязан показывать точное количество mesh-cache hit и ноль miss/refresh после прогрева. Первый кадр сохраняется отдельно: он может содержать cache reuse, поэтому не трактуется как гарантированно пустой cold-start. AppContainer интеграция проверяет схему этих полей, четыре фиксированные сцены, D3D11, Job/AppContainer, временную очистку и совпадение pixel SHA-256.
+
+Focused Release command:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^(editor\.scene_view3d\.benchmark\.smoke|editor\.native_editor_appcontainer_benchmark\.integration)$'
+```
+
+Result: **2/2 passed** (smoke 5.12 s, AppContainer integration 10.32 s). Three additional AppContainer Release pairs matched exact pixel hashes for mesh-grid-1/100/500/1000. Full Windows x64 Release CTest: **177 passed, 0 failed, 1 conditional mixed-DPI skip of 178 in 344.12 s**; log `build/09.93-stage09-full-ctest.log`. The mixed-DPI smoke skipped because available displays shared one scale. First-transition samples and warm-cache metrics are documented in [09.93 report](reports/09.93-scene-view-cache-profile.md). This profile does not validate macOS/Android/iOS graphics paths or prove a speedup.
+
+## 09.92 — покрытие фаз Scene View benchmark
+
+`editor.scene_view3d.benchmark.smoke` проверяет наличие p50/p95 для общей подготовки, `mesh_collect`, `mesh_camera_setup`, `mesh_sort_keys`, `mesh_sort`, submission и полного frame. В 3D benchmark Editor проверяет, что per-frame сумма четырёх фаз равна `mesh_prepare` в пределах 0,01 мс; неполный набор из 48 значений завершает прогон ошибкой. `editor.native_editor_appcontainer_benchmark.integration` дополнительно требует новые четыре пары p50/p95 внутри no-capability AppContainer/Job.
+
+Focused Release CTest: **3/3 passed in 20.58 s** (`editor.scene_view3d.benchmark.smoke`, `editor.native_editor_appcontainer_benchmark.integration`, `editor.scene_view_render_policy.unit`). Full Windows x64 Release CTest: **177 passed, 0 failed, 1 conditional mixed-DPI skip of 178 in 356.15 s**. Log: `build/09.92-stage09-verified-ctest.log`. Three fixed baseline/instrumented pairs preserve exact pixel payload hashes in all four test scenes. Preparation phase timings and their limits are documented in [09.92 report](reports/09.92-scene-view-preparation-profile.md).
+
+## 09.91 — индекс draw item переносится через Scene View sort
+
+Unit: `editor.scene_view_render_policy.unit` проверяет штатный порядок opaque → mask → blended, прозрачную сортировку и соответствие `drawItemIndex` исходной сущности после сортировки. Release performance/visual integration: `editor.native_editor_appcontainer_benchmark.integration` запускает только фиксированный `astro_editor.exe --benchmark-3d` в no-capability AppContainer и Job Object, оставляя входы в read/execute-only input-root, а снимки — в отдельном writable output-root. Сравнение baseline/candidate SHA-256 pixel payload для сцен `mesh-grid-1/100/500/1000` должно быть точным; любой mismatch отклоняет результат.
+
+Три Release-пары по 48 измеряемых кадров на каждую сцену дали для 1000 мешей median baseline/candidate: preparation p50 **3,0267/2,9273 мс**, submit p50 **0,0810/0,0737 мс**, полный frame p50 **9,5700/9,6141 мс**. Разница полного кадра меньше устойчивого измерительного сигнала. Полная команда регрессии:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure -j 8
+```
+
+Результат: **177 passed, 0 failed, 1 conditional mixed-DPI skip of 178 in 325.07 s**. Skip ожидаем, если доступные дисплеи имеют одинаковый scale. Лог: `build/09.91-stage09-verified-ctest.log`. См. [09.91 report](reports/09.91-scene-view-draw-index.md).
+
+## 09.90 — fixed native Editor benchmark safety and pairing
+
+Windows-only integration is `editor.native_editor_appcontainer_benchmark.integration`. It stages one Editor executable, bounded shader binaries and the repository triangle fixture, then invokes only `--benchmark-3d` under the no-capability AppContainer and Job Object. It requires the Editor self-check, Direct3D 11, exactly four known scene names with 48 frames, validated timing/count fields, temporary-root cleanup, and unchanged executable/fixture hashes. To repeat against another Release Editor binary, run `tests/integration/runtime/NativeEditorBenchmarkTests.ps1` with explicit `-EditorExecutable`, `-WorkParent`, the local `.NET SDK`, validator project, and the fixed fixture. Do not run proposal binaries outside this route. Measurements are unsigned local evidence; gameplay behavior and visual comparison are not part of this harness. Latest full Windows Release CTest: **177/178**, zero failures, one conditional mixed-DPI skip; log `build/07.2d-release-clean/09.90-stage09-full-ctest.log`.
+
+## 09.89 — native Editor patch proposal checks
+
+The focused set is `ai.native_optimization_proposal.integration`, `ai.codex_mcp_stdio.integration`, `ai.native_candidate_snapshot.integration`, the native proposal Editor smoke, and `editor.localization.unit`. Coverage includes v1 compatibility, v2 UTF-8/byte framing, a source larger than the normal MCP cap, exact-path policy, stale SHA, missing/duplicate anchor, read-only Editor cancel, snapshot-only patching and unchanged live source/Git status. MCP uses the repository-local .NET SDK and configured offline NuGet source. Run exact CTest names from `build/07.2d-release-clean` in Release, then run the full suite. These tests validate proposal authoring and copying, not native candidate execution or performance. Latest verification: Windows Release **176/177**, zero failures and one conditional equal-scale mixed-DPI skip; WSL Ubuntu 24.04 backend-neutral Release **65/65**. The Linux profile does not cover SDL/Windows AppContainer or Apple/mobile toolchains.
+
+## 09.88 — benchmark evidence and candidate feasibility
+
+Ran the Release Editor directly three times with `--benchmark-3d`; each run produced 48 samples for mesh-grid-1/100/500/1000 on Direct3D 11. The 1000-mesh scene consistently chose `mesh-preparation`. Across runs, preparation p50 was **12.5228 / 12.0620 / 13.0531 ms**, preparation p95 **19.6096 / 12.9609 / 22.3046 ms**, submission p50 **0.2579 / 0.2119 / 0.2447 ms**, and full-frame wall p50/p95 were **31.4582/49.4440**, **29.8695/31.9310**, and **34.4777/57.4110 ms**. Logs are `build/07.2d-release-clean/09.88-scene-benchmark*.log`.
+
+Source review found that `editor/main.cpp` creates a sorted list plus a per-frame `unordered_map<EntityId, size_t>`, then performs a hash lookup for each sorted item. Candidate design: add a draw-item index payload to the stable sort record, populate it before sorting, use it for the submit loop, and extend `SceneViewRenderPolicyTests` to verify the payload follows items without changing opaque/masked/blended ordering. This is a hypothesis from source inspection, not yet a profiler-confirmed allocation count or a measured speedup. The current proposal writer rejects `editor/` paths, and no candidate was authored or run.
+
+The current checkout was already built in the Visual Studio Developer environment (exit 0). The recent full Release CTest from 09.87 passed **176/177**, with one conditional equal-scale mixed-DPI skip; no code changed in this assessment. A plain-PowerShell build attempt failed at link because that shell lacked Windows SDK library paths; rerunning through `VsDevCmd.bat` succeeded. Stage 09.88 produced no source change, so no additional tests were introduced.
+
+## 09.87 — fixed native child AppContainer/Job probe
+
+`runtime.csharp_metadata_validator.integration` passes the built native test executable with an outside-file sentinel and a local listener. The AppContainer worker stages it under one fixed filename, starts only its fixed `--probe` and `--hang` modes, and checks the child's JSON for AppContainer/Job inheritance plus file/network denial. The hang mode writes a readiness marker, then the worker's bounded watchdog kills and reaps it; the outer supervisor must confirm temporary-root cleanup. Loopback uses nonblocking Winsock with a 500 ms wait to avoid a stalled test. This is coverage for the controlled test binary only; there is no proposal-supplied executable/path/arguments and no generic launch operation.
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^runtime\.csharp_metadata_validator\.integration$"
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1
+```
+
+Focused result: **1/1 passed in 44.72 s**. Full Windows x64 Release result: **176 passed, 0 failed, 1 conditional same-scale mixed-DPI skip of 177 in 401.95 s**. Full log: `build/07.2d-release-clean/09.87-stage09-full-ctest.log`. The first full run rejected stale build provenance after CMake rules changed; rebuilding Editor/dependencies refreshed the snapshot, after which the pair integration and full suite passed. See [09.87 report](reports/09.87-native-child-appcontainer-boundary.md).
+
+## 09.86 — isolated manifest-backed native candidate build
+
+`ai.native_candidate_snapshot.integration` now builds a minimal tracked CMake fixture through the production candidate runner. It checks unique output under `build/`, fixed Ninja/MSVC Release cache values, manifest validation, post-build provenance and executable hash/result fields; asserts the result says `built-not-executed`; and never launches the generated fixture executable. The runner also has bounded configure/build timeouts and streams each process output directly to a log capped at 4 MiB. This does not run a real project proposal or prove OS network/process isolation.
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^ai\.native_candidate_snapshot\.integration$"
+```
+
+Result: **1/1 passed in 14.09 s**. Full Windows Release CTest: **176 passed, 0 failed, 1 conditional mixed-DPI skip of 177 in 407.74 s**. The skip is expected when available displays have equal scale. Full log: `build/07.2d-release-clean/09.86-stage09-full-ctest.log`. See [09.86 report](reports/09.86-isolated-native-candidate-build.md).
+
+## 09.85 — explicit candidate-manifest provenance
+
+`ai.native_candidate_snapshot.integration` now invokes the production provenance writer on the generated fixture snapshot. The fixture sits under a temporary parent Git repository but passes a deliberately nonexistent Git executable; success confirms candidate mode does not query or fall back to Git. It checks full-tree and manifest digests, proposal/source binding, output provenance fields, and rejection after a copied source file is modified. Synthetic CMakeCache/compiler metadata/executable are used; this test is not a candidate compile or execution. Focused set: **5/5 passed in 31.57 s**. Full Windows Release CTest: **176/177 passed**, zero failures, one conditional mixed-DPI skip in **409.21 s**. Log: `build/07.2d-release-clean/09.85-stage09-full-ctest.log`.
+
+## 09.84 — native candidate snapshot integration
+
+On Windows, when `pwsh` and Git are discoverable, CTest runs `ai.native_candidate_snapshot.integration`. It creates and deletes only its own temporary Git fixture. Coverage includes UTF-8 header byte offsets and filenames, dirty tracked plus untracked files, generated/local exclusions, input immutability and Git status, candidate replacement/tree manifest, `-WhatIf` no-write preview, and stale base rejection. It does not snapshot, build or run the real checkout. Command: `ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^ai\\.native_candidate_snapshot\\.integration$"`.
+
+Verification for 09.84: Release build completed successfully (CMake regenerated; Ninja then reported no work), focused native proposal/review tests passed **4/4**, and full Windows Release CTest passed **176/177** with zero failures and one conditional mixed-DPI skip in **365.34 s**. The optimization-pair test initially rejected an out-of-date post-build provenance file after CMake regeneration; the existing provenance script was rerun for the unchanged Editor binary, the pair test passed **1/1**, and the subsequent full suite passed.
+
+## 09.83 — AppContainer graphics worker timeout and cleanup
+
+The fixed test DLL hangs only after SDL/BGFX D3D11 initialization. The parent supervisor must terminate the Job Object within its configured 10-second worker timeout and confirm removal of the worker's temporary root. The test accepts only the explicit `terminated` result with `temporaryArtifactsRemoved=true`; a normal return, unrelated worker error, or leftover files fails.
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --verbose --parallel 1 -R "^runtime\.csharp_metadata_validator\.integration$"
+```
+
+Result: **1/1 passed in 36.48 s**. The report includes the exact post-init marker, timeout termination and temporary-root cleanup. Full Release CTest: **175 passed, 0 failed, 1 skipped of 176 in 366.41 s**; the same-scale mixed-DPI test was conditionally skipped. Log: `build/07.2d-release-clean/09.83-stage09-full-ctest.log`. See [09.83 report](reports/09.83-appcontainer-graphics-timeout.md).
+
+Backend-neutral Linux regression is available through local WSL Ubuntu 24.04. `cmake --build build/09.64-linux-release -j4` exited 0 and CTest passed **65/65 in 1.14 s**. This excludes the Windows-only AppContainer worker and does not establish macOS/mobile support; see the [09.83 report](reports/09.83-appcontainer-graphics-timeout.md).
+
+## 09.82 — explicit BGFX readback mismatch diagnostic
+
+The integration calls the trusted probe once for a correct fixed-pixel readback and once with a test-only intentionally incorrect expected channel. It asserts the second result is exactly `error` at `bgfx-readback-pixel-mismatch` and that the readback is not marked verified. An initialization/device-loss failure does not satisfy the negative test.
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --verbose --parallel 1 -R "^runtime\.csharp_metadata_validator\.integration$"
+```
+
+Result: **1/1 passed in 26.05 s**, zero C# warnings. Full Windows x64 Release CTest passed **175/176**, 0 failures, 1 conditional same-scale mixed-DPI skip, in **376.08 s**. Full log: `build/07.2d-release-clean/09.82-stage09-full-ctest.log`.
+
+## 09.81 — BGFX offscreen readback in AppContainer
+
+The fixed trusted DLL creates a 2×2 BGFX D3D11 offscreen framebuffer, clears it to `0x5a5a5aff`, blits the attachment to a `BGFX_TEXTURE_READ_BACK` texture and calls `bgfx::read`. Completion is bounded to eight frame submissions; the test checks all 16 returned RGBA bytes and destroys both textures/framebuffer before renderer shutdown. It remains separate from Editor Scene/Game View.
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --verbose --parallel 1 -R "^runtime\.csharp_metadata_validator\.integration$"
+```
+
+Result: **1/1 passed in 30.01 s**, zero C# warnings. Full Release CTest passed **175/176**, with one display-dependent skip and no failures, in **374.88 s**. See the [09.81 report](reports/09.81-bgfx-appcontainer-readback.md).
+
+## 09.80 — D3D11 staging readback and worker cleanup
+
+The trusted AppContainer graphics integration uploads a fixed 2×2 RGBA byte pattern to a default D3D11 texture, copies it into a CPU-readable staging texture, maps it, and asserts exact row-by-row equality while respecting `RowPitch`. The same test asserts SDL/BGFX completion, outside-file and loopback denial, and supervisor confirmation that its unique temporary worker root no longer exists.
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --verbose --parallel 1 -R "^runtime\.csharp_metadata_validator\.integration$"
+```
+
+Result: **1/1 passed in 26.65 s**, zero C# warnings. Full Release CTest passed **175/176**, with one display-dependent skip and no failures, in **393.76 s**. This tests D3D11 staging transfer, not BGFX backbuffer/scene capture. See the [09.80 report](reports/09.80-appcontainer-readback-cleanup.md).
+
+## 09.79 — trusted SDL/BGFX lifecycle inside AppContainer
+
+`runtime.csharp_metadata_validator.integration` stages a bounded build-local probe DLL and loads it only inside the no-capability AppContainer worker. It creates a hidden SDL3 window, starts BGFX with `Direct3D11` and fallback disabled, submits one empty frame, shuts BGFX down, and destroys the window. The same run checks outside-file/loopback denial. Observed: `stage=complete`, renderer `Direct3D 11`. The C# worker remains under its existing 512 MiB Job Object limit and timeout.
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --verbose --parallel 1 -R "^(runtime\.csharp_metadata_validator\.integration|ai\.csharp_game_test_suite\.integration|editor\.bgfx\.backend\.default\.smoke)$"
+```
+
+Result: **3/3 passed in 32.48 s**. Full Release CTest passed **175/176**, with one display-dependent skip and no failures, in **374.60 s**. This does not exercise SDL input, visible UI, scene rendering/readback inside the sandbox, Editor startup, or untrusted native candidates. See [09.79 report](reports/09.79-sdl-bgfx-appcontainer-smoke.md).
+
+## 09.78 — trusted D3D11 device creation in AppContainer
+
+`runtime.csharp_metadata_validator.integration` now reports a hardware-only `D3D11CreateDevice` result from the isolated worker, and separately asserts outside-file denial, loopback denial and redirected profile environment. No WARP fallback is permitted. On the current Windows machine: device created, HRESULT `0x00000000`, feature level `0xB000` (11.0).
+
+Focused command:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --verbose --parallel 1 -R "^runtime\.csharp_metadata_validator\.integration$"
+```
+
+Result: **1/1 passed in 26.94 s**, zero C# warnings. This confirms only D3D11 device creation, not SDL/BGFX Editor startup, renderer output, or sandboxed native proposal execution. See [09.78 report](reports/09.78-d3d11-appcontainer-probe.md).
+
+## 09.77 — boundary evidence for native candidate execution
+
+The existing Windows checks establish only the current .NET worker boundary. `runtime.csharp_metadata_validator.integration` probes outside-file and loopback denial, temporary worker profile variables and timeout handling; `ai.csharp_game_test_suite.integration` proves the bounded worker's AppContainer/Job path for the supported C# game-test fixture; `editor.bgfx.backend.default.smoke` verifies the ordinary D3D11 Editor path outside a sandbox. These are separate tests and do not prove D3D11/BGFX inside AppContainer.
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(runtime\.csharp_metadata_validator\.integration|ai\.csharp_game_test_suite\.integration|editor\.bgfx\.backend\.default\.smoke)$"
+```
+
+Result: **3/3 passed in 30.17 s**. No native optimization candidate was launched. A dedicated trusted graphics probe must precede any claim that native candidate execution is sandboxed. See [09.77](reports/09.77-native-execution-sandbox-assessment.md).
+
+## 09.76 — MCP native proposal creation
+
+`ai.codex_mcp_stdio.integration` discovers the new tool and creates a UTF-8 native proposal in an isolated temporary project. It checks generated version/header/hash/exact replacement byte count, unchanged source, C++ reader compatibility, stale expected hash, traversal and subsystem allowlist rejection, no-op/missing-source rejection, and duplicate-ID non-overwrite.
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^ai\.codex_mcp_stdio\.integration$"
+```
+
+Result: **1/1 passed in 4.25 s**. The C# bridge is built offline by this integration using the repository-local .NET SDK; no network dependency was added. Full Windows Release CTest: **175 passed, 0 failed, 1 skipped of 176 in 368.26 s**. This checks inert draft generation only; no source is applied/built/run. See [09.76](reports/09.76-mcp-native-proposal-writer.md).
+
+## 09.75 — read-only native proposal Editor review
+
+`editor.ai_native_optimization_proposal_review.smoke` создаёт временный проект с UTF-8 native исходником и hash-bound proposal, открывает review UI, проверяет отображение точной базы и замены, отменяет preview и убеждается, что исходник остался byte-identical. `ai.native_optimization_proposal.integration` также проверяет, что project reader возвращает base source после совпадения SHA.
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(ai\.native_optimization_proposal\.integration|editor\.ai_native_optimization_proposal_review\.smoke|editor\.ai_change_review\.smoke|editor\.ai_csharp_change_review\.smoke)$"
+```
+
+Профильный набор включает localization, native proposal parser/reader, новый Editor smoke, базовый Scene change review и регрессии C# proposal/sprite visibility; результат — **6/6 passed**. Полный Windows Release CTest: **175 passed, 0 failed, 1 skipped из 176 за 376.19 s**. WSL/Linux Release: **65/65 passed in 1.29 s**. Это тестирует предпросмотр/отмену, а не применение, candidate build или запуск native кода. Точный отчёт: [09.75](reports/09.75-native-proposal-diff-preview.md).
+
+## 09.74 — native optimization proposal parser/reader
+
+`ai.native_optimization_proposal.integration` проверяет сериализацию/разбор UTF-8, project-local read, точный Unicode source hash, отсутствие записи, stale-source refusal, safe-root/extension allowlist, invalid version/trailing data/UTF-8, no-op и размер. Команда:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(ai\.native_optimization_proposal\.integration|ai\.codex_code_change_file\.integration|ai\.codex_project_files\.integration|ai\.optimization_review\.unit|editor\.ai_optimization_pair\.integration)$"
+```
+
+Фокус: **5/5 passed**. Полный Windows Release: **174 passed, 0 failed, 1 skipped из 175 за 372.03 s**; WSL/Linux backend-neutral: **65/65 passed in 1.36 s**. Build/run candidate, C++ MCP draft creation и Editor diff UI тесты пока не существуют. См. [09.74 report](reports/09.74-native-optimization-proposal-format.md).
+
+## 09.73 — baseline optimization-pair gates
+
+Для оценки текущего acceptance/report слоя перед native candidate pipeline выполнено:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(ai\.optimization_review\.unit|editor\.ai_optimization_pair\.integration)$"
+```
+
+Результат: **2/2 passed**. Интеграция проверяет текущий bounded self-pair/report path и не является тестом настоящего улучшенного candidate. Точный предел и требования к будущим regression tests — [09.73 report](reports/09.73-native-candidate-safety-contract.md).
+
+## 09.72 — WSL2 Linux Release portability run
+
+Наличие WSL-профиля проверяется без установки: `wsl.exe --list --quiet`, затем `wsl.exe -d Ubuntu-24.04 -- bash -lc 'uname -a; cmake --version; c++ --version; ninja --version'`. Для текущей рабочей копии использован существующий `build/09.64-linux-release`:
+
+```powershell
+wsl.exe -d Ubuntu-24.04 -- bash -lc 'cmake --build /mnt/c/Users/zheka/Desktop/gpt/AstroEngine/build/09.64-linux-release -j4'
+wsl.exe -d Ubuntu-24.04 -- bash -lc 'ctest --test-dir /mnt/c/Users/zheka/Desktop/gpt/AstroEngine/build/09.64-linux-release -R "csharp_code_change|codex_code_change|csharp_code_workspace|csharp_build_manifest" --output-on-failure --parallel 1'
+wsl.exe -d Ubuntu-24.04 -- bash -lc 'ctest --test-dir /mnt/c/Users/zheka/Desktop/gpt/AstroEngine/build/09.64-linux-release --output-on-failure --parallel 4 --output-log /mnt/c/Users/zheka/Desktop/gpt/AstroEngine/build/09.64-linux-release/09.72-wsl-full-ctest.log'
+```
+
+Результат: Release build exit 0; focused set **4/4**; full CTest **64/64**. Этот набор backend-neutral и не содержит Windows-only Editor/render smokes; WSL/Linux результат не является macOS проверкой. Подробности: [09.72 report](reports/09.72-linux-release-verification.md).
+
+## 09.71 — подтверждение и receipt C# proposal
+
+`editor.csharp_code_change_review.integration` проверяет no-write preview, подтверждение, хэши receipt/исходников, чтение проектного receipt, защиту существующего receipt от перезаписи, отказ по изменённому исходнику и недопустимому пути. `ai.codex_code_change_file.integration` проверяет строгий round-trip/reader/UTF-8 и отказ на повреждённые записи. Editor smoke `editor.ai_csharp_change_review.smoke` подтверждает через настоящую кнопку наличие receipt рядом с proposal. Команды и фактические результаты текущего запуска — в [отчёте 09.71](reports/09.71-csharp-application-receipts.md).
+
+## 09.70 — source/build provenance для optimization pair
+
+После Windows Release сборки, сконфигурированной при наличии Git и PowerShell 7, `astro_editor.exe.provenance.json` должен существовать рядом с executable и совпадать по hash с бинарником, `CMakeCache.txt` и, для Ninja, `build.ninja`. Команда `ctest --test-dir build/07.2d-release-clean --output-on-failure -R "^editor\.ai_optimization_pair\.integration$"` повторно запускает benchmark, проверяет report v2, оба embedded source snapshots и отказ при отсутствующем provenance и tampered report/snapshot; также подтверждает чтение старого report v1. `scripts/verify-optimization-pair.ps1 -ReportPath <report.json>` принимает v1 без provenance для старых отчётов и требует структуру/канонический digest для v2. Это не криптографическое подтверждение сборщика или AI approval. Полный результат текущего подэтапа — в [09.70 report](reports/09.70-optimization-build-provenance.md).
+
+## 09.69 — ограниченные managed dependencies в C# Game Tester
+
+`editor.csharp_build_manifest.unit` проверяет сериализацию и отказ на traversal/дубликаты. `runtime.csharp_project_build.integration` компилирует тестовый проект с настоящей отдельной DLL-ссылкой, проверяет sidecar в неизменяемом generation и хэш. `runtime.csharp_metadata_validator.integration` запускает эту зависимость через sandbox worker. `runtime.csharp_host.integration` покрывает обычную загрузку sample с рядом размещённой зависимостью; `ai.csharp_game_test_suite.integration` исполняет скрипт через Editor executor и проверяет stale-refusal при изменённой DLL, C# результат и неизменность источника/Scene. `assets.registry.integration` проверяет состояние build handoff. `editor.ai_game_tester.csharp_case_visual.smoke` прогоняет настоящие Preview/Compare UI и managed DLL sidecar в одноразовом тестовом проекте. Профильные проверки: **7/7**, Windows x64, MSVC Release, .NET SDK 10.0.404. Команды: `cmake --build build/07.2d-release-clean --target astro_csharp_build_manifest_tests astro_asset_registry_tests astro_csharp_runtime_integration_tests astro_csharp_game_test_runner_tests astro_editor --parallel 8`; `ctest --test-dir build/07.2d-release-clean --output-on-failure -R "runtime\.csharp_(host|project_build|metadata_validator)\.integration|editor\.csharp_build_manifest\.unit|ai\.csharp_game_test_suite\.integration|^assets\.registry\.integration$|^editor\.ai_game_tester\.csharp_case_visual\.smoke$"`. Полный Windows x64 Release CTest прошёл **173, 0 failed, 1 same-scale mixed-DPI skip из 174 за 410.56 s**. Лог: `build/07.2d-release-clean/09.69-stage09-full-ctest-retry.log`. Проверка не доказывает общую изоляцию вредоносного CLR кода и не покрывает POSIX/macOS/mobile.
+
+## 09.68 — C# per-case visual preview
+
+`ai.csharp_game_test_suite.integration` executes the real sample assembly in the isolated worker, verifies AppContainer/Job membership, expected Transform output, transient start/result state and source/Scene preservation. Position checks use a numeric tolerance rather than exact floating-point equality. `editor.ai_game_tester.csharp_case_visual.smoke` stages only the built-in sample into its unique temporary project, performs the real Preview/Compare UI path, requires an intentionally altered baseline to fail, checks evidence association and confirms the baseline remains byte-for-byte unchanged. `ai.game_test_suite_runner.integration`, `ai.game_test_evidence.integration` and `editor.localization.unit` cover provider association, evidence bounds and Russian UI labels. Focused Windows Release checks passed **5/5**. Full Release CTest results are in [09.68 report](reports/09.68-csharp-case-visual-state.md).
+
+## 09.67 — Runtime Input per-case visual preview
+
+`ai.game_test_suite_runner.integration` verifies that the input case retains its real two-frame action state (pressed then released), and that visual metrics serialize with `INPUT` case identity without serializing frame snapshots. The runner omits visual state above 128 frames or 32 actions per frame. `editor.ai_game_tester.input_case_visual.smoke` drives the real chart Preview/Compare path, rejects an intentionally altered temporary TGA baseline and checks that its bytes remain unchanged. `editor.localization.unit` covers the new Russian labels. Focused checks passed **4/4**. Full Windows x64 Release CTest passed **168, 0 failed, 1 skipped of 169 in 351.92 s**. The only skip was `editor.window_mixed_dpi.sdl.smoke`, since connected displays reported the same scale. Log: `build/07.2d-release-clean/09.67-stage09-final-ctest.log`.
+
+## 09.66 — Physics2D per-case visual preview
+
+`ai.game_test_suite_runner.integration` checks deterministic Physics2D cases retain the exact test body IDs, authored start positions, replayed final positions and collider extents, and verifies visual result recording accepts only cases with such state. Evidence v2 preserves Physics provider identity and pixel metrics without serializing the transient snapshot. `editor.ai_game_tester.physics_case_visual.smoke` drives the real Preview/Compare UI, rejects an intentionally altered temporary TGA baseline, saves the metrics, and confirms the baseline bytes remain unchanged. The new Russian UI labels are covered by `editor.localization.unit`. Focused Windows checks passed **4/4**. Full Windows Release CTest passed **167, 0 failed, 1 skipped of 168 in 336.12 s**; only the same-scale mixed-DPI smoke skipped. The first run exposed one missing Russian label; it was fixed and the rerun passed. Logs: `build/07.2d-release-clean/09.66-stage09-final-ctest.log` (initial localization failure), `build/07.2d-release-clean/09.66-stage09-final-ctest-retry.log` (final passing run).
+
+## 09.65 — Campaign/Save per-case visual result recording
+
+`ai.game_test_suite_runner.integration` attaches a passing comparison to Puzzle, Campaign and restored Save cases, verifies aggregate totals/evidence-v2 provider identity, and confirms Physics without a renderer-backed snapshot is rejected. `editor.ai_game_tester.case_visual.smoke`, `.campaign_case_visual.smoke`, and `.save_case_visual.smoke` each drive actual Preview/Compare UI, use an intentionally changed baseline in the isolated temp project, verify the expected failure and saved metrics, and confirm the baseline bytes remain unchanged. Focused Windows checks passed **4/4** (integration plus three UI smokes); Linux suite integration passed **1/1**; full Linux backend-neutral CTest passed **64/64 in 1.08 s**. Full Windows Release CTest passed **166, 0 failed, 1 skipped of 167 in 322.84 s**; only the equal-scale mixed-DPI test skipped. Logs: `build/07.2d-release-clean/09.65-stage09-final-ctest.log`, `build/09.64-linux-release/09.65-linux-final-ctest.log`.
+
+## 09.62–09.64 — Puzzle/Campaign/Save case visual-state association and evidence
+
+`ai.puzzle_campaign_game_test_runner.integration` checks that campaign visits retain their final bounded snapshot. `ai.game_test_suite_runner.integration` verifies Puzzle and final Campaign snapshots plus the exact restored Save/Load snapshot; Physics/input remain empty. `ai.game_test_evidence.integration` verifies Puzzle, Campaign, and Save visual metrics retain their provider identity in evidence v2. The Editor uses its existing Puzzle Preview/Compare controls for cases with a Puzzle snapshot. These integrations do not generate or modify project baselines. Intermediate campaign visits are not separate cases; dedicated Campaign/Save UI capture smokes have not been validated.
+
+## 09.64 — Linux headless and integration regression
+
+Configure the backend-neutral/test build in WSL Ubuntu with CMake/Ninja/GCC and keep SDL3/bgfx Editor targets disabled by the project's platform guards:
+
+```bash
+cmake -S . -B build/09.64-linux-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build/09.64-linux-release --parallel 8
+ctest --test-dir build/09.64-linux-release --output-on-failure --parallel 4 --output-log build/09.64-linux-release/09.64-linux-ctest.log
+```
+
+Linux build succeeded; CTest passed **64/64**. This verifies the active Linux-guarded core/runtime/AI test set; it does not verify macOS, mobile, or Windows Editor render paths. Some existing GCC `-Wmissing-field-initializers`/`-Wunused-parameter` warnings remain.
+
+## 09.51 — полная Windows Release-проверка Stage 09
+
+Команды выполнялись из Windows x64 Release tree `build/07.2d-release-clean` после обновления только generated CMake cache на установленный `git.exe`:
+
+```powershell
+cmake -S . -B build/07.2d-release-clean "-DGIT_EXECUTABLE=$((Get-Command git).Source)"
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 >nul && cmake --build build/07.2d-release-clean --config Release --parallel 8'
+ctest --test-dir build/07.2d-release-clean -C Release --parallel 1 --output-on-failure --output-log build/07.2d-release-clean/09.51-stage09-full-ctest.log
+```
+
+Результат сборки: `ninja: no work to do` при финальной проверке. CTest: **163 passed, 0 failed, 1 skipped из 164 за 255.48 s**. `editor.window_mixed_dpi.sdl.smoke` штатно пропущен, потому что доступные дисплеи имеют одинаковый scale. Этот прогон проверяет текущий Windows host; он не доказывает live desktop MCP tool call, AI candidate optimization/application, per-case gameplay visual assertions, Stage 08 templates или другие платформы.
+
+## 09.36 — bounded provider-log aggregation
+
+`ai.game_test_suite_runner.integration` asserts that aggregate case diagnostics retain multiple Puzzle step/replay lines, Physics2D event summaries and Save/Load cleanup evidence. A 240-action fixture verifies the 4 KiB cap and visible truncation marker. Focused Release checks passed **4/4**; full CTest passed **161/162**, with the mixed-DPI test skipped and no failures (**168.61 s**). Log: `build/07.2d7-isolated/09.36-suite-provider-log-full-ctest.log`. This covers provider-produced report logs only, not a global Runtime Logger or arbitrary gameplay logging.
+
+## 09.35 — Runtime input and Save/Load regression suite cases
+
+The updated `ai.game_test_suite_runner.integration` now executes five provider kinds across Puzzle, campaign, Physics2D, Runtime input-map and isolated Puzzle Save/Load cases. It verifies input transitions, SaveStore round-trip, accurate `REPLAY_NOT_CHECKED` evidence for providers without double replay, case aggregation, ordinary-failure continuation and cancellation. Focused Release checks passed **4/4**; full CTest passed **161/162**, with the mixed-DPI test skipped and no failures (**169.21 s**). Log: `build/07.2d7-isolated/09.35-suite-input-save-full-ctest.log`. The input scenario still uses the trusted no-op game callback; this does not prove gameplay.
+
+## 09.34 — Project-local regression suites
+
+`ai.game_test_suite_runner.integration` проверяет строгий формат и чтение набора, запуск Puzzle/campaign/Physics2D, совпадение replay, aggregate evidence, сохранность пользовательских уровней/кампании/Scene, продолжение после ошибки и отмену. `editor.ai_game_tester.smoke` нажимает кнопку suite в редакторе и проверяет project-bound результат. Focused набор **4/4 passed**; полный Release CTest — **161/162 passed**, 0 failures, 1 mixed-DPI skip за **170.09 s**. Лог: `build/07.2d7-isolated/09.34-game-test-regression-full-ctest.log`. Эта функция объединяет существующие providers, но не исполняет произвольный gameplay/C#.
+
+## 09.33 — Codex project-read credential screening
+
+`ai.codex_project_files.integration` checks that requested UTF-8 files containing a credential-like assignment, PEM private-key marker, or selected provider token are denied; an obvious placeholder remains readable and the generic diagnostic does not echo rejected content. Focused Release test passed **1/1**. Full Release CTest passed **160/161**, zero failed in **170.67 s**; `editor.window_mixed_dpi.sdl.smoke` skipped because available displays had equal content scale. Log: `build/07.2d7-isolated/09.33-codex-secret-screen-full-ctest.log`. This heuristic is not exhaustive and can miss secrets or false-positive on ordinary text.
+
+## 09.27 — Game View evidence capture
+
+`ai.game_test_evidence.integration` validates the screenshot attachment kind/name, bounded BGRA8-to-TGA conversion, top-left row orientation for either source origin, and malformed/incomplete pixel buffers. The Editor Game View evidence smoke requests a real BGFX framebuffer readback, waits for completion, saves the image only through the explicit report action, and verifies the `game-view.tga` reference and artifact. The existing full-window evidence smoke remains separate. Focused Release checks passed **4/4**; full Windows x64 Release CTest passed **160/161** in **228.42 s**, with only `editor.window_mixed_dpi.sdl.smoke` skipped because no differently scaled display pair was available. Log: `build/07.2d7-isolated/09.27-game-view-evidence-full-ctest.log`. Screenshot attachment is not a gameplay assertion, visual golden comparison, or Runtime log capture.
+
+## 09.28 — Runtime callback log capture
+
+`ai.runtime_frame_test_runner.integration` runs the logger-aware fixed-step callback and verifies UTF-8 `Logger` messages, severity filtering, entry-count overflow, byte-budget overflow and explicit truncation reporting. `ai.game_test_evidence.integration` checks that Runtime report log lines are serialized with the versioned report. Focused Release checks passed **2/2**; the full Windows x64 Release CTest passed **160/161** in **230.82 s**, with only the mixed-DPI test skipped. Log: `build/07.2d7-isolated/09.28-runtime-test-log-capture-full-ctest.log`. The project-file Editor input scenario has no runtime callback, so it still does not collect gameplay logs.
+
+## 09.22 — Runtime fixed-step input replay
+
+The Windows x64 Release build used the repository's Visual Studio environment wrapper. `ai.runtime_frame_test_runner.integration`, `ai.game_test_evidence.integration` and `ai.game_test_runner.integration` passed **3/3**. The runtime input integration checks a host-configured `InputMapping` over three fixed steps: press, hold and release are delivered to the real `RuntimeSession` callback; the Scene copy changes while the authored Scene stays unchanged; action-state evidence, invalid digital/control samples and pre-start cancellation are checked. Full Release CTest passed **155/156** in 223.60 s; `editor.window_mixed_dpi.sdl.smoke` was skipped because no differently scaled display pair was available. Log: `build/07.2d7-isolated/09.22-stage09-full-ctest.log`. This backend test does not automate Editor Play/Game View or capture general runtime screenshots/logs.
+
+## 09.23–09.24 — Runtime input-map scenarios in Editor
+
+The v1 `.astro-runtime-input-test` parser/writer and fixed `Tests/AI` reader passed `ai.runtime_input_test_file.integration`; `runRuntimeInputTest` checks assertions and the `editor.ai_game_tester.smoke` verifies its project scenario/panel path. Focused Release CTest passed **5/5**; full Windows x64 Release CTest passed **156/157** in **222.99 s**, with only the expected mixed-DPI skip. `build/09.15-no-puzzle` also compiled `astro_ai_runtime_tester` with Puzzle and CTest disabled. Log: `build/07.2d7-isolated/09.24-stage09-full-ctest.log`. The project scenario callback is intentionally empty: this validates action mapping, not game scripts or gameplay.
+
+## 09.25 — Editor screenshot report attachment
+
+The Game Tester evidence smoke requests a real BGFX full-window screenshot, waits until its temporary TGA size stabilizes, attaches it to the report as `editor-window.tga` with a format/size/dimension check, and verifies both the report reference and image file before its isolated temporary project is removed. `ai.game_test_evidence.integration` validates accepted 1×1 TGA bytes and rejects unsupported compression and over-budget dimensions; `editor.localization.unit` checks new labels. Focused Release checks passed **3/3**. Full Windows x64 Release CTest passed **156/157** in **223.06 s**, with only `editor.window_mixed_dpi.sdl.smoke` skipped because no differently scaled display pair was available. Log: `build/07.2d7-isolated/09.26-stage09-full-ctest.log`. The button captures the entire Editor window, including visible panels; it does not crop Game View or collect general Runtime logs.
+
 ## 07.2ce — sRGB attachment and linear-light blend prototype
 
 Windows x64 / MSVC Release / BGFX D3D11. Production shader GPU readback `runtime.render3d.color_contract.bgfx.smoke`: unlit texture **93**, lit texture **66**, unlit vertex **128**, lit vertex **66**, half-alpha sRGB-attachment blend **92**; 14,336 pixels matched each case at ±3. The screenshot is build-local at `build/07.2d-release-clean/samples/3d_prototype/color-contract.tga`. Focused color/Scene/Game/MASK/mip/cutoff group passed after adjusting the output-space classifiers; the six cutoff-transition profiles passed **6/6**, and the focused 36-test group had one intermittent Asset Browser synthetic drag-capture failure. The same model-preview smoke passed separately twice.
@@ -2404,3 +2975,814 @@ ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel
 ```
 
 Результат: Release build успешен; новый smoke **3/3**, focused regression **3/3**, полный CTest **132/133**, 0 failures и 1 skipped за **146.54 s**. Пропуск `editor.window_mixed_dpi.sdl.smoke` требует двух дисплеев с разным DPI. Полный лог: `build/07.2d7-isolated/09.3r-full-ctest.log`. См. D266 и [отчёт 09.3r](reports/09.3r-multi-transform-selection-draft-discard.md).
+
+## Подэтап 09.3s — замена multi-selection группой того же размера
+
+`editor.hierarchy_multi_transform_inspector.smoke` создаёт draft, затем меняет состав выбора с пары `{primary, secondary}` на пару `{secondary, primitive fixture}`. Размер остаётся равен двум; проверяются фактический список Entity ID, очистка draft и показ предупреждения. После возвращения исходной пары выполняются Apply, одна запись истории, Undo/Redo и save/reload.
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 && cmake --build build/07.2d7-isolated --config Release --parallel 4'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --repeat until-fail:3 -R '^editor\.hierarchy_multi_transform_inspector\.smoke$'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -R '^(scene\.command\.integration|editor\.localization\.unit|editor\.hierarchy_multi_transform_inspector\.smoke)$'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1
+```
+
+Результат: Release build успешен; smoke **3/3**, профильные тесты **3/3**, полный CTest **132/133**, 0 failures и 1 skipped за **149.76 s**. Пропуск mixed DPI требует двух дисплеев с разным масштабом. Полный лог: `build/07.2d7-isolated/09.3s-full-ctest.log`. См. D267 и [отчёт 09.3s](reports/09.3s-multi-transform-same-count-selection.md).
+
+## Подэтап 09.3t — удаление участника группы при активном draft
+
+Smoke создаёт групповой Transform draft, удаляет вторую сущность существующей командой `entity.delete_subtree` v1 и проверяет, что Inspector оставил только живую сущность, очистил draft и показал предупреждение. Затем Undo должен вернуть прежние Entity/Component IDs и Transform snapshot; smoke завершает исходные Apply/Undo/Redo/save/reload проверки.
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 && cmake --build build/07.2d7-isolated --config Release --parallel 4'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --repeat until-fail:3 -R '^editor\.hierarchy_multi_transform_inspector\.smoke$'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -R '^(scene\.command\.integration|editor\.localization\.unit|editor\.hierarchy_multi_transform_inspector\.smoke)$'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1
+```
+
+Результат Windows x64 Release: build успешен с тремя предупреждениями MSVC C4189 в C# metadata smoke locals; новый editor smoke **3/3**, focused regression **3/3**, полный CTest **132/133**, 0 failures и 1 skipped за **148.50 s**. Пропущен `editor.window_mixed_dpi.sdl.smoke`, поскольку нужен второй DPI дисплей. Полный лог: `build/07.2d7-isolated/09.3t-full-ctest.log`. Детали: D268 и [отчёт 09.3t](reports/09.3t-multi-transform-delete-selection.md).
+
+## Подэтап 09.3u — удаление поддерева с активным групповым draft
+
+Временная smoke сцена включает выбранного Transform-родителя с дочерним объектом. Через `entity.delete_subtree` v1 удаляются оба объекта; тест проверяет сброс группового draft и уведомление, затем Undo восстанавливает оба Entity ID, Component ID, значения Transform и связь родителя с дочерним объектом.
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 && cmake --build build/07.2d7-isolated --config Release --parallel 4'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --repeat until-fail:3 -R '^editor\.hierarchy_multi_transform_inspector\.smoke$'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -R '^(scene\.command\.integration|editor\.localization\.unit|editor\.hierarchy_multi_transform_inspector\.smoke)$'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1
+```
+
+Результат Windows x64 Release: build успешен с тремя C4189 предупреждениями о C# metadata smoke locals; editor smoke **3/3**, focused regression **3/3**, полный CTest **132/133**, 0 failures и один пропуск за **146.44 s**. Пропущен `editor.window_mixed_dpi.sdl.smoke` из-за требований к двум DPI дисплеям. Полный лог: `build/07.2d7-isolated/09.3u-full-ctest.log`. См. D269 и [отчёт 09.3u](reports/09.3u-multi-transform-subtree-delete.md).
+
+
+## Подэтап 09.3v — SDL-клик по Hierarchy Delete subtree
+
+Smoke `editor.hierarchy_multi_transform_inspector.smoke` перемещает указатель и отправляет down/up по центру реального ImGui-контрола **Delete subtree**, проверяя активацию handler, удаление выбранного родительского поддерева, очистку draft, предупреждение и Undo с восстановлением иерархии. Для корректного hit testing тест скрывает перекрывающие окна Open Scene, Game View и Settings. Команда и схема сцены не меняются.
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 && cmake --build build/07.2d7-isolated --config Release --parallel 4'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --repeat until-fail:3 -R '^editor\.hierarchy_multi_transform_inspector\.smoke$'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -R '^(scene\.command\.integration|editor\.localization\.unit|editor\.hierarchy_multi_transform_inspector\.smoke)$'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1
+```
+
+Windows x64 Release: build успешен с тремя существующими MSVC C4189 warnings в C# metadata smoke locals; smoke **3/3**, focused regression **3/3**, полный CTest **132 passed, 0 failed, 1 skipped из 133 за 205.60 s**. `editor.window_mixed_dpi.sdl.smoke` skipped: нужны два дисплея с разным DPI. Полный лог: `build/07.2d7-isolated/09.3v-full-ctest.log`. См. D270 и [отчёт 09.3v](reports/09.3v-hierarchy-delete-button-smoke.md).
+
+## Подэтап 09.3w — обычная раскладка с открытыми окнами
+
+В smoke `editor.hierarchy_multi_transform_inspector.smoke` Game View и Settings остаются открытыми, а Hierarchy не получает программный focus. Reset layout разделяет Scene View и Game View на соседние области, поэтому оба viewport доступны и Scene View сохраняет прежнюю геометрию. Окно Open Scene, оставленное проверкой Ctrl+O, закрывается SDL-кликом по X; затем выполняется SDL move/down/up по реальной кнопке **Delete subtree**.
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 && cmake --build build/07.2d7-isolated --config Release --parallel 4'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --repeat until-fail:3 -R '^editor\.hierarchy_multi_transform_inspector\.smoke$'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -R '^(scene\.command\.integration|editor\.localization\.unit|editor\.workspace_layout_policy\.unit|editor\.smoke|editor\.runtime_bgfx_game_view\.smoke|editor\.hierarchy_multi_transform_inspector\.smoke)$'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1
+```
+
+Windows x64 Release: smoke **3/3**, профильные проверки **6/6**, полный CTest **132 passed, 0 failed, 1 skipped из 133 за 198.15 s**; пропущен `editor.window_mixed_dpi.sdl.smoke` из-за отсутствия второго дисплея с разным DPI. Сборка успешна с тремя C4189 warnings в C# metadata smoke locals. Лог: `build/07.2d7-isolated/09.3w-full-ctest.log`. См. D271 и [отчёт 09.3w](reports/09.3w-hierarchy-delete-normal-layout.md).
+
+## Подэтап 09.3x — размеры compact/high-density-request dock layout
+
+`EditorWorkspaceLayoutPolicy` задаёт `gameViewPaneFraction` (compact 0.55, wide 0.50). Unit test проверяет расчётную долю и минимальную projected width. `editor.hierarchy_multi_transform_inspector.smoke` проверяет actual wide dock node; compact near/far alpha-ramp smoke проверяют actual node при 900×650; high-density-request near/far smoke — actual node при 1440×900 с SDL high-density флагом. Smoke проверяет minimum width/height и непересечение с Hierarchy.
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 && cmake --build build/07.2d7-isolated --config Release --parallel 4'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --repeat until-fail:3 -R '^editor\.hierarchy_multi_transform_inspector\.smoke$'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -V -R '^(editor\.workspace_layout_policy\.unit|editor\.scene_view_mask_mips\.cutoff_transition\.(compact|hidpi)\.(near|far)\.smoke|editor\.hierarchy_multi_transform_inspector\.smoke)$'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1
+```
+
+Release build успешен с тремя прежними C4189 warnings. Повторяемый Hierarchy smoke **3/3**, профильные тесты **6/6**, полный CTest **132 passed, 0 failed, 1 skipped из 133 за 197.29 s**. Единственный пропуск — `editor.window_mixed_dpi.sdl.smoke` (нет двух дисплеев с разными DPI). Фактические dock размеры: compact 900×650 — Game View **284×182**, Visual Logic **231×182**; wide 1100×1080 — **316×345** и **315×345**; high-density-request 1440×900 — Game View **414×288**. SDL выводил `displayScale=1.0`, `pixelDensity=1.0` во всех профилях, поэтому реальный Windows 125% scale не подтверждён. Лог: `build/07.2d7-isolated/09.3x-full-ctest.log`; профильный лог: `build/07.2d7-isolated/09.3x-focused-ctest.log`. См. D272 и [отчёт 09.3x](reports/09.3x-compact-hidpi-layout.md).
+
+## Подэтап 09.3y — проверка реального Windows 125% (проверено с ограничениями)
+
+Release build под Developer Command Prompt:
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 && cmake --build build/07.2d7-isolated --config Release --parallel 4'
+```
+
+Результат: exit code 0; при компиляции `editor/main.cpp` остались три прежних предупреждения C4189 для C# metadata smoke locals.
+
+На главном дисплее scale был 100% (рекомендованный). Выбор secondary display 1 в Settings показывает disabled scale; главный display 2 разрешает менять его. Через штатный Windows UI применён 125%, затем восстановлен 100%; разрешение и топология экранов не менялись.
+
+При 125% Hierarchy smoke:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -V --repeat until-fail:3 -R '^editor\.hierarchy_multi_transform_inspector\.smoke$'
+```
+
+Результат: **3/3 passed**. Целевая группа layout/DPI:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -V -R '^(editor\.workspace_layout_policy\.unit|editor\.hierarchy_multi_transform_inspector\.smoke|editor\.scene_view_mask_mips\.cutoff_transition\.(compact|hidpi)\.(near|far)\.smoke)$'
+```
+
+Результат: **6/6 passed за 13.46 s**. SDL подтвердил `displayScale=1.25`, `uiScale=1.25`, `fontScale=1.25`, `pixelDensity=1.0`. Размеры не изменились относительно 100% и пересечение Game View/Hierarchy отсутствует: compact — **284×182** / **231×182**, wide — **316×345** / **315×345**, high-density request — **414×288** / **413×288** (Game View / Visual Logic).
+
+Полный Release CTest при 125%:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1
+```
+
+Результат: **127 passed, 6 failed из 133 за 195.43 s**, без пропусков; `editor.window_mixed_dpi.sdl.smoke` прошёл. Пять отказов — `editor.runtime_bgfx_directional_light.smoke`, `editor.smoke`, `editor.scene_view_mask_cutoff.equal.smoke`, `editor.scene_view_mask_mips.boundary.first-pass.near.smoke` и `.far.smoke`: захват финальных экранных пикселей не совпал с framebuffer при строгих BGRA8 sRGB thresholds. Шестой — `editor.ai_transform_review.smoke`: synthetic input оставил Transform на x=1.25 вместо ожидаемых 2,3,4. Это обнаруженные DPI-зависимые ограничения тестов/ввода; полный регрессионный прогон при 125% **неуспешен**.
+
+После возврата 100% профильная retry-группа из восьми тестов прошла **3/8**: unit, Hierarchy и AI Transform. Пять pixel-readback тестов выше не прошли повторно до трёх запусков; полный Release CTest после возврата масштаба не запускался. Logs: `build/07.2d7-isolated/09.3y-125-focused-ctest.log`, `09.3y-full-ctest-125dpi.log`, `09.3y-100-focused-retry.log`. См. D273 и [отчёт 09.3y](reports/09.3y-windows-125-percent-check.md).
+
+## 09.3z — стабилизация pixel-readback smoke
+
+Для изоляции pixel-readback скрывать Scene View help tooltip только при `--smoke`; это плавающий UI overlay и он не входит в содержимое BGFX Scene View framebuffer. Порог comparisons не изменён. Проверено в Release при `displayScale=1.0`:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 -R '^(editor\.runtime_bgfx_directional_light\.smoke|editor\.smoke|editor\.scene_view_mask_cutoff\.equal\.smoke|editor\.scene_view_mask_mips\.boundary\.first-pass\.(near|far)\.smoke)$'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1
+```
+
+Результаты: pixel-readback группа **5/5 passed**; полный CTest **132 passed, 0 failed, 1 skipped из 133 за 196.26 s**. `editor.window_mixed_dpi.sdl.smoke` пропущен из-за отсутствия двух экранов с различным DPI. AI Transform прошёл при 100%; real Windows 125% повторить для этого smoke не удалось в данном запуске, поэтому прежнее наблюдение при 125% остаётся незакрытым. Полный прогон не тестирует отдельную DPI transition пару. См. D274 и [09.3z report](reports/09.3z-dpi-pixel-readback-diagnosis.md).
+
+## 09.3aa — AI Transform review на Windows scale 125%
+
+Тестовый профиль `editor.ai_transform_review.smoke` проверяет preview и нажатие подтверждения AI diff. При системном масштабе 125% содержимое прежнего окна высотой 820 logical px не помещалось. Высота окна в этом smoke увеличена до 1000; product UI и DPI ввод не менялись.
+
+Проверка:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -V --repeat until-fail:3 -R '^editor\.ai_transform_review\.smoke$'
+```
+
+Результат при `displayScale=1.25`, `uiScale=1.25`, `fontScale=1.25`: **3/3 passed**. После восстановления главного дисплея на 100% целевая проверка прошла **1/1**. Полный CTest при 100% дал **131 passed, 1 failed, 1 skipped из 133**; benchmark `editor.scene_view3d.benchmark.smoke` отдельно повторён и прошёл **1/1**, mixed-DPI тест пропущен из-за отсутствия двух мониторов с разными scale. Полный suite после retry не перезапускался.
+
+## 09.3ab — повторный Release regression после изоляции smoke-проекта
+
+Для smoke/benchmark имя project fixture содержит SDL ticks и timestamp `std::chrono::steady_clock`, уменьшая риск повторного использования каталога другим процессом или после нового запуска SDL. Старые временные каталоги не удаляются.
+
+```powershell
+cmake --build build/07.2d7-isolated --config Release --parallel 4
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --output-log build/07.2d7-isolated/09.3ab-benchmark-repeat.log --repeat until-fail:3 -R '^editor\.scene_view3d\.benchmark\.smoke$'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --output-log build/07.2d7-isolated/09.3ab-full-ctest.log --parallel 1
+```
+
+Сборка прошла с тремя известными MSVC C4189 warnings. Benchmark smoke прошёл **3/3**; полный CTest: **132 passed, 0 failed, 1 skipped из 133 за 142.29 s**. `editor.window_mixed_dpi.sdl.smoke` пропущен: среда не предоставляет два дисплея с разным DPI. Логи находятся в ignored build-каталоге.
+
+## 09.3ac — проверка mixed-DPI предусловия на текущей конфигурации
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -V --output-log build/07.2d7-isolated/09.3ac-mixed-dpi-target.log -R '^editor\.window_mixed_dpi\.sdl\.smoke$'
+```
+
+SDL перечислил два дисплея: `id=1 bounds=0,0,2560x1440 contentScale=1` и `id=2 bounds=-1920,0,1920x1080 contentScale=1`. Smoke завершился предусмотренным пропуском (exit code 77): `mixedDpiTransition=skipped reason=no-distinct-content-scales sourceScale=1`. Это подтверждает отсутствие подходящей пары в текущих настройках, а не отказ перехода окна. Системные настройки не менялись. Для полного перехода теста нужны два дисплея с различным `contentScale`.
+
+## 09.3ad — реальный mixed-DPI переход и восстановление исходного scale
+
+Через Windows Settings display 3 был временно установлен на 125%, display 2 остался на 100%. Целевая проверка:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -V --output-log build/07.2d7-isolated/09.3ad-mixed-dpi-125.log -R '^editor\.window_mixed_dpi\.sdl\.smoke$'
+```
+
+Результат: **1/1 passed**. SDL сообщил `id=1@1.0`, `id=2@1.25`, выбрал `mixedDpiPair source=1@1 target=2@1.25`; переход обновил `uiScale`/`fontScale` до 1.25, обратный переход восстановил 1.0 (`sdlEventMask=3`). После возврата display 3 к 100% контрольная команда:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -V --output-log build/07.2d7-isolated/09.3ad-mixed-dpi-restored-100.log -R '^editor\.window_mixed_dpi\.sdl\.smoke$'
+```
+
+корректно завершилась ожидаемым skip с `no-distinct-content-scales`. Разрешение display 3 осталось 1920×1080; разрешения и топология не менялись. Полный CTest не запускался.
+
+## 09.3ae — полный Release CTest при 125% и контроль на 100%
+
+Полный прогон при временно установленном Windows scale 125% на основном дисплее:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --output-log build/07.2d7-isolated/09.3ae-full-ctest-125.log --parallel 1
+```
+
+Результат: **130 passed, 3 failed, 0 skipped из 133 за 206.69 s**. Отказали `editor.scene_view_mask_cutoff.equal.smoke` и `editor.scene_view_mask_mips.boundary.first-pass.near.smoke` / `.far.smoke`. В каждом framebuffer comparison было `scene=756/768`, порог `98.5%`, tolerance `8/255`; экранный probe ожидаемого magenta `BGRA 255,0,255` дал `147,19,147`. Допуск не менялся.
+
+После восстановления основного дисплея до 100% повторены те же три теста:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -V --output-log build/07.2d7-isolated/09.3ae-125-failures-restored-100.log -R "^(editor\.scene_view_mask_cutoff\.equal\.smoke|editor\.scene_view_mask_mips\.boundary\.first-pass\.(near|far)\.smoke)$"
+```
+
+Итог: **3/3 passed**; readback `scene=758/768`. Windows Settings подтвердил основной дисплей `100% (рекомендуется)`, `2560×1440`.
+
+Mixed-DPI контроль после возврата:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -V --output-log build/07.2d7-isolated/09.3ae-mixed-dpi-restored-100.log -R "^editor\.window_mixed_dpi\.sdl\.smoke$"
+```
+
+Smoke корректно пропущен (`no-distinct-content-scales`), так как оба дисплея теперь `contentScale=1.0`. Это ожидаемое отсутствие предусловия, а не ошибка. Полный CTest при 100% не выполнялся. Сборка до DPI-прогона была актуальна (`ninja: no work to do`); production code и пороги не изменялись. Полные и focused логи находятся в игнорируемом `build/07.2d7-isolated/`.
+
+## 09.3af — локализация MASK альфа readback расхождения
+
+Release build diagnostic logging:
+
+```powershell
+call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64
+cmake --build build/07.2d7-isolated --config Release --parallel 4
+```
+
+На Windows scale 125% повторены три targets из 09.3ae:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -V --output-log build/07.2d7-isolated/09.3af-mask-diagnostic-125.log -R "^(editor\.scene_view_mask_cutoff\.equal\.smoke|editor\.scene_view_mask_mips\.boundary\.first-pass\.(near|far)\.smoke)$"
+```
+
+Результат: **0/3 passed** (воспроизводятся те же три отказа). В каждом случае SDL сообщил `displayScale=1.25`, `pixelDensity=1`, logical/pixel window и screenshot `1100×720`; BGFX target `596×354`, экранный rect `596×353`. На образце MASK cutoff target был `BGRA=(255,0,255,128)`, итоговый снимок — `BGRA=(147,19,147,191)`. Четыре MASK shader варианта сохраняют входную alpha для прошедшего cutoff; компоновка Scene View через ImGui смешивает этот пиксель повторно. Это локализует alpha contract issue; 125%-полный CTest не запускался в 09.3af.
+
+Масштаб восстановлен через Windows Settings на 100%, затем выполнена контрольная группа:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -V --output-log build/07.2d7-isolated/09.3af-mask-control-100.log -R "^(editor\.scene_view_mask_cutoff\.equal\.smoke|editor\.scene_view_mask_mips\.boundary\.first-pass\.(near|far)\.smoke)$"
+```
+
+Итог: **3/3 passed**, `scene=758/768`. Production shader/rendering поведение, thresholds и API не менялись; добавлен только failure-only вывод alpha/DPI полей в `editor/main.cpp`. `git diff --check` прошёл с обычными LF→CRLF предупреждениями. Полный регресс не запускался. Следующий рекомендуемый подэтап — исправить alpha output MASK fragment после cutoff и покрыть тестами без ослабления порогов.
+
+### 09.3ag — проверка MASK alpha output и Release DPI-регрессия
+
+Smoke проверяет реальный Scene/Game BGFX результат; после alpha cutoff принятый MASK пиксель должен иметь alpha 255. Scene View cutoff и mip-boundary тесты также сравнивают alpha канал, не только RGB. Runtime Game View тест требует `gameAlpha=checked` при `MASK=ON`.
+
+Сборка: `cmake --build build/07.2d7-isolated --config Release --parallel 4` — успешно; три ранее наблюдавшихся MSVC C4189 warnings остались.
+
+Целевой набор при 100% — **4/4 passed**; Game View MASK alpha **768/768, maxDelta=0**, Scene View **762/768, maxDelta=39**. Полный CTest при 100% — **132 passed, 0 failed, 1 skipped из 133 за 200.55 s**. Пропущен `editor.window_mixed_dpi.sdl.smoke`, так как перед этим прогоном экраны имели одинаковый scale.
+
+Целевые Scene View тесты при 125% — **3/3 passed**, `displayScale=1.25`, **760/768, maxDelta=39**. Полный CTest при 125% — **133 passed, 0 failed, 0 skipped за 215.85 s**, mixed-DPI transition прошёл. Системный scale затем восстановлен на 100%, разрешение 2560×1440. Проверены Windows x64 Release и локальный BGFX/D3D11 путь; другие GPU/backends не проверялись.
+
+Логи: `build/07.2d7-isolated/09.3ag-mask-focused-100.log`, `09.3ag-full-ctest-100.log`, `09.3ag-mask-focused-125.log`, `09.3ag-full-ctest-125.log`.
+
+### 09.3ah — аудит покрытия MASK shader variants
+
+Перед оценкой выполнена Release сборка: `cmake --build build/07.2d7-isolated --config Release --parallel 4` — `ninja: no work to do`.
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --output-log build/07.2d7-isolated/09.3ah-mask-baseline.log -R "^(editor\.runtime_bgfx_game_view_mask\.smoke|editor\.scene_view_mask_cutoff\.(below|equal|above)\.smoke|editor\.scene_view_mask_mips\.boundary\.first-pass\.(near|far)\.smoke)$"
+```
+
+Результат: **6/6 passed за 16.24 s**. Сопоставление test fixture и выбора shader подтверждает две unlit ветви: Scene View MASK factor-only cutoff использует untextured/color путь; mip-boundary и Runtime Game View MASK используют base-color texture. Их glTF triangle fixture содержит POSITION и TEXCOORD_0, но не NORMAL, поэтому Scene View ветвь с `useDirectionalLighting` и Runtime BgfxSceneRenderer `canLight` не активируются. Lit MASK fragment shaders компилируются при сборке, но их alpha output этим smoke не проверяется.
+
+Production code, fixtures, GPU настройки и thresholds не менялись. Полный CTest не запускался: подэтап ограничен аудитом покрытия, а существующие целевые smoke дали базовую проверку. Доказательная база Windows x64 Release/BGFX/D3D11; см. [отчёт 09.3ah](reports/09.3ah-mask-shader-coverage-assessment.md). Следующий шаг — реальные lit MASK Scene/Game fixtures, включающие normals и активный DirectionalLight3D.
+### 09.3ai — lit MASK smoke
+
+Команды Windows Release:
+
+```powershell
+cmake --build build/07.2d7-isolated --config Release
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -V -R '^editor\.scene_view_mask_lit\.(color|textured)\.smoke$'
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -R '^(editor\.runtime_bgfx_game_view_mask\.smoke|editor\.scene_view_mask_cutoff\.(below|equal|above)\.smoke|editor\.scene_view_mask_mips\.boundary\.(first-pass\.)?(near|far)\.smoke)$'
+```
+
+Сборка прошла с тремя существующими MSVC C4189 warnings в C# metadata locals. Focused lit tests: **2/2 passed за 5.47 s** (`sceneLitMaskColor=1/textured=0` и `color=0/textured=1`; каждый readback 762/768, maxDelta=39). Существующие MASK cutoff/runtime/mip tests: **6/6 passed за 16.09 s**. Полный Release CTest: **134 passed, 0 failed, 1 skipped из 135 за 201.78 s**. Skip: `editor.window_mixed_dpi.sdl.smoke`, так как текущие дисплеи не имеют разных content scale. Логи: `build/07.2d7-isolated/09.3ai-lit-mask-focused.log`, `09.3ai-existing-mask-regression.log`, `09.3ai-full-ctest.log`. Lit smoke подтверждают GPU shader path и Scene View alpha/composition; unlit vertex-color MASK отдельным smoke ещё не покрыт. См. D283.
+
+## 09.3aj — Scene View unlit vertex-color MASK smoke
+
+Команды Windows x64 Release (из developer environment VS 2022):
+
+```powershell
+cmake --build build/07.2d7-isolated --config Release --parallel 4
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -V --output-log build/07.2d7-isolated/09.3aj-unlit-mask-focused.log -R "editor.scene_view_mask_unlit.color.smoke|editor.scene_view_mask_lit.(color|textured).smoke"
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --output-log build/07.2d7-isolated/09.3aj-mask-regression.log -R "editor.runtime_bgfx_game_view_mask.smoke|editor.scene_view_mask_cutoff.(below|equal|above).smoke|editor.scene_view_mask_mips.boundary.first-pass.(near|far).smoke"
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --output-log build/07.2d7-isolated/09.3aj-full-ctest.log
+```
+
+Новый fixture использует встроенный куб и factor-only MASK материал; только для Entity ID тестовой фигуры кешированный mesh переводится на vertex-color ветвь с alpha `128/255` и cutoff `0.5`. Smoke проверяет ровно один unlit color MASK submission целевой сущности, отсутствие textured submission для неё, cutout marker pixels и framebuffer/window readback с alpha. Первый прогон обнаружил ещё один unrelated unlit MASK submission в общей сцене; счётчик сузили до ID fixture, после чего test стал детерминированным.
+
+
+## 09.3ak — Runtime Game View unlit vertex-color MASK
+
+Команды Windows x64 Release (из developer environment VS 2022):
+
+```powershell
+cmake --build build/07.2d7-isolated --config Release --parallel 4
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -V --output-log build/07.2d7-isolated/09.3ak-runtime-mask-vertex-color-focused.log -R "editor.runtime_bgfx_game_view_mask_vertex_color.smoke|editor.runtime_bgfx_game_view_mask.smoke|editor.runtime_bgfx_game_view.smoke"
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --output-log build/07.2d7-isolated/09.3ak-full-ctest.log
+```
+
+Новый CTest передаёт `MASK=ON` и включает test-only `VERTEX_COLOR_MASK`. Временный проект получает factor-only material с cyan base color, alpha `0.5` и cutoff `0.5`; Runtime запускает изолированную Play Scene с одним примитивом. Тест требует один Runtime BGFX draw, ноль texture submissions/cache и видимые цветные pixels. Scene/Game framebuffer smoke сверяет все 768 samples с финальным окном и включает alpha; принятый MASK pixel должен быть opaque после cutoff. В обычном renderer/runtime коде режим включается только при явном тестовом environment flag.
+
+Сборка Release прошла; остались три существующих MSVC C4189 warnings в C# metadata locals. Focused обычный Game View, текстурированный MASK и новый vertex-color MASK: **3/3 passed за 8.41 s**. Vertex-color MASK сообщил adapter `1`, texture submissions `0`, texture cache `0`, coverage **400 pixels**, readback **768/768, maxDelta=0**, alpha checked. Полный CTest: **136 passed, 0 failed, 1 skipped из 137 за 215.54 s**; `editor.window_mixed_dpi.sdl.smoke` пропущен из-за отсутствия дисплеев с разным content scale. Логи: `09.3ak-runtime-mask-vertex-color-focused.log` и `09.3ak-full-ctest.log` в ignored build directory. Проверены Windows x64/D3D11 unlit Runtime путь; lit Runtime MASK и другие backend не проверялись. См. [D285](DECISIONS.md#d285--runtime-game-view-unlit-vertex-color-mask-smoke-093ak) и [отчёт 09.3ak](reports/09.3ak-runtime-mask-vertex-color.md).
+
+## 09.3al — Runtime Game View lit MASK color и textured smoke
+
+Команды Windows x64 Release из Visual Studio Developer PowerShell:
+
+```powershell
+cmake --build build/07.2d7-isolated --config Release --parallel 4
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -V --output-log build/07.2d7-isolated/09.3al-runtime-lit-mask-focused-final.log -R "^editor\.runtime_bgfx_game_view_mask_lit_(color|textured)\.smoke$"
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --output-log build/07.2d7-isolated/09.3al-full-ctest-final.log
+```
+
+Добавлены CTest `editor.runtime_bgfx_game_view_mask_lit_color.smoke` и `editor.runtime_bgfx_game_view_mask_lit_textured.smoke`. Первый создаёт тестовый cube с vertex-color MASK factor, второй — UV cube с временным MASK base-color image. Оба включают directional light, передают mesh normals и требуют соответствующий Runtime BGFX lit MASK submission (`color=1/textured=0` либо `color=0/textured=1`). Alpha принимаемого фрагмента и framebuffer-to-window parity проверяются на всех 768 sample points; пороги старых тестов не менялись.
+
+Release build успешен; остались три прежних MSVC C4189 warnings. Новые smoke: **2/2 passed** за 5.42 s; каждый дал **768/768**, `maxDelta=0`; color coverage **400 pixels**, textured coverage **1136 pixels**. Полный CTest: **138 passed, 0 failed, 1 skipped из 139 за 223.11 s**. Единственный skip — mixed-DPI, так как текущие дисплеи имеют одинаковый scale. Логи лежат в ignored build каталоге. Реально проверен Windows x64/D3D11; Vulkan, macOS, Android и iOS не проверялись. См. D286 и [отчёт](reports/09.3al-runtime-lit-mask.md).
+
+## Этап 09 — AI Game Tester и optimization evidence
+
+Проверено на Windows 11 x64/MSVC 14.44, Release, build tree `build/07.2d7-isolated`:
+
+```powershell
+cmake --build build/07.2d7-isolated --config Release --target astro_ai_test_runner astro_game_test_runner_tests astro_puzzle_test_scenario_file_tests astro_puzzle_campaign_game_test_runner_tests astro_puzzle_save_test_runner_tests astro_optimization_review_tests
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -R "^(ai\.(game_test_runner.*|puzzle_test_scenario_file\.integration|puzzle_campaign_game_test_runner\.integration|puzzle_save_test_runner\.integration|optimization_review\.unit)|runtime\.(physics2d\.integration|puzzle\.(unit|save\.integration)))$"
+cmake --build build/07.2d7-isolated --config Release --parallel 4
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --output-log build/07.2d7-isolated/09.4-campaign-runner-full-ctest.log
+```
+
+## 09.6 — Codex review command allowlist
+
+Windows 11 x64, MSVC 14.44, Release. Policy unit/integration and all related Game Tester / CLI tests:
+
+```powershell
+cmake --build build/07.2d7-isolated --config Release --parallel 4
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 -R "^(scene\.command\.integration|ai\.(codex_change_review\.unit|optimization_review\.unit|game_test_runner\.integration|puzzle_test_scenario_file\.integration|puzzle_campaign_game_test_runner\.integration|game_test_runner\.cli_help|game_test_runner\.cli_scenario|puzzle_save_test_runner\.integration))$"
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --output-log build/07.2d7-isolated/09.6-codex-policy-full-ctest.log
+```
+
+The focused command/Codex/Game Tester integration group passed **9/9** before the Editor panel was added. The policy exposes eight review-approved commands; `entity.delete_subtree` and `script_behavior.add` return `PermissionDenied`. This is an in-process allowlist, not a sandbox or authorization boundary.
+
+## 09.7 — Editor Puzzle Game Tester panel
+
+The panel and project-bound runner were checked on Windows 11 x64/MSVC Release:
+
+```powershell
+cmake --build build/07.2d7-isolated --config Release --parallel 4
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 -R "^(ai\.puzzle_test_scenario_file\.integration|editor\.ai_game_tester\.smoke|editor\.localization\.unit)$"
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --output-log build/07.2d7-isolated/09.6-stage09-final-ctest.log
+```
+
+Focused checks passed **3/3**. The Editor smoke generated a disposable project and scenario beneath its temporary smoke directory, opened **View → AI Game Tester**, ran the project-contained scenario, verified the deterministic replay report, then removed only its own fixtures. Complete Release CTest passed **146/147**, zero failures and one expected mixed-DPI skip, in **214.24 s**. Historical log: `build/07.2d7-isolated/09.6-stage09-final-ctest.log`. Campaign and SaveStore UI coverage was added later in 09.8; see below.
+
+## 09.8 — Editor Puzzle Campaign and Save Game Tester
+
+Windows 11 x64, MSVC 14.44, CMake/Ninja Release. Added strict campaign scenario file integration, campaign session replay, isolated SaveStore round-trip, editor localization, and the Editor Game Tester smoke:
+
+```powershell
+cmake --build build/07.2d7-isolated --config Release --parallel 4
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 -R "^(editor\.localization\.unit|ai\.puzzle_save_test_runner\.integration|ai\.puzzle_campaign_test_scenario_file\.integration|ai\.puzzle_campaign_game_test_runner\.integration|editor\.ai_game_tester\.smoke)$"
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1
+```
+
+Release build passed. Focused checks passed **5/5**. Full CTest passed **147 tests with 0 failures and 1 expected skip out of 148** in **215.23 s**. `editor.window_mixed_dpi.sdl.smoke` was skipped because no suitable displays with different content scales were available. The Editor smoke runs Puzzle moves, a one-level campaign to authored `END`, and SaveStore round-trip from an isolated temporary project; save files are kept in the provider's isolated system temp folder. Campaign parser integration checks canonical round-trip, version/size/path/reference/transition rules, and byte-for-byte unchanged authored levels/campaign. No other GPU backend or OS was tested. Full run was performed directly with CTest; its exact result is recorded here (no raw stdout log was captured).
+
+## 09.9 — Manual Physics2D check in Editor Game Tester
+
+The panel selects two entities with Transform from the active Scene and configures a temporary static/dynamic box-body pair, gravity, fixed steps, fixed delta, expected collision events and optional final position. It calls the existing bounded provider, which runs twice on disposable copies of the authoring Scene. No component or authored Scene value is written by the test. The Editor smoke uses a separate temporary Scene and validates the expected Enter/Stay events, resolved position and deterministic replay.
+
+Focused Release checks:
+
+```powershell
+cmake --build build/07.2d7-isolated --config Release --parallel 4
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 -R "^(editor\.localization\.unit|ai\.puzzle_save_test_runner\.integration|ai\.puzzle_campaign_test_scenario_file\.integration|ai\.puzzle_campaign_game_test_runner\.integration|ai\.game_test_runner\.integration|editor\.ai_game_tester\.smoke)$"
+```
+
+Focused checks passed **6/6**. Full Release CTest:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --output-log build/07.2d7-isolated/09.9-stage09-full-ctest.log
+```
+
+Full CTest passed **147/148**, with zero failures and one expected skip, in **213.91 s**. The mixed-DPI smoke was skipped because a suitable pair of displays with different content scales was unavailable. Complete output: `build/07.2d7-isolated/09.9-stage09-full-ctest.log`. The UI configuration was not persisted as a project scenario at that point. It did not collect screenshots or shared runtime logs. See [the 09.9 report](reports/09.9-editor-physics-game-tester.md).
+
+## 09.10 — Project-bound Physics2D scenario format and Editor runner
+
+Windows 11 x64, MSVC 14.44, CMake/Ninja Release. The version-1 `.astro-physics-test` parser, serializer and project reader are covered by an integration test. The Editor smoke creates a disposable scenario under a temporary project's `Tests/AI`, invokes it through the Game Tester, checks the collision/position report and confirms the authored Scene is unchanged.
+
+Focused checks:
+
+```powershell
+cmake --build build/07.2d7-isolated --config Release --parallel 4
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 -R "^(ai\.physics_test_scenario_file\.integration|ai\.game_test_runner\.integration|ai\.puzzle_campaign_test_scenario_file\.integration|ai\.puzzle_save_test_runner\.integration|editor\.localization\.unit|editor\.ai_game_tester\.smoke)$"
+```
+
+The focused command passed **6/6**. Full Release CTest:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --output-log build/07.2d7-isolated/09.10-stage09-full-ctest.log
+```
+
+Final full-run result and duration are recorded in the [09.10 report](reports/09.10-physics-scenario-format.md). The only expected platform-dependent skip is the mixed-DPI smoke when no pair of displays with different content scales is available. The file is currently authored outside the panel; serializer output is canonical, but no file creation/editing UI is provided. It covers the project's active Scene only and up to 32 box-collider bodies over at most 120 fixed steps. No POSIX host or alternate GPU backend is claimed by this run.
+
+## 09.11 — Cooperative cancellation in AI Game Tester providers
+
+The provider APIs accept an optional `std::stop_token`; existing call sites continue to use an empty default token. A requested stop produces `core::ErrorCode::Cancelled`, separate from a failed scenario assertion. Checks are made before project work, between Puzzle actions/campaign visits and actions/Physics2D fixed steps, and before starting deterministic replay. The save/load test checks between its phases; its uniquely owned temporary directory is cleaned on early return.
+
+The providers remain synchronous and do not create or own a worker thread. Callers that need cancellation during a run must execute the provider on a managed worker and request stop from its `std::stop_source`. An engine or filesystem call already in progress is not forcibly interrupted. The Editor Game Tester does not yet expose an asynchronous job or Cancel button.
+
+Build and focused regression command:
+
+```powershell
+cmake --build build/07.2d7-isolated --config Release --parallel 4
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 -R "^(ai\.physics_test_scenario_file\.integration|ai\.game_test_runner\.integration|ai\.puzzle_test_scenario_file\.integration|ai\.puzzle_campaign_test_scenario_file\.integration|ai\.puzzle_campaign_game_test_runner\.integration|ai\.puzzle_save_test_runner\.integration|editor\.localization\.unit|editor\.ai_game_tester\.smoke)$"
+```
+
+Release build passed. Focused suite passed **8/8**. Full CTest result is recorded in [the 09.11 report](reports/09.11-cooperative-test-cancellation.md).
+
+## 09.12 — Editor Game Tester async jobs
+
+The supported Editor Game Tester actions run one job at a time using a worker future and immutable copies of their inputs. The UI polls completion on the main thread, keeps each report tied to the captured project root, and offers **Cancel active test**. On Editor teardown the owner requests stop and waits for the worker. A stop request does not interrupt an engine or filesystem call already in progress. The Editor smoke's Puzzle scenario now uses this asynchronous path and the smoke acceptance checks its completed deterministic report.
+
+Release build and focused regression:
+
+```powershell
+cmake --build build/07.2d7-isolated --config Release --parallel 4
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 -R "^(editor\.ai_game_tester\.smoke|ai\.game_test_runner\.integration|ai\.puzzle_test_scenario_file\.integration|ai\.puzzle_campaign_game_test_runner\.integration|ai\.puzzle_campaign_test_scenario_file\.integration|ai\.physics_test_scenario_file\.integration|ai\.puzzle_save_test_runner\.integration|editor\.localization\.unit)$"
+```
+
+Focused checks passed **8/8**. Full Release CTest passed **148/149**, with 0 failures and one expected `editor.window_mixed_dpi.sdl.smoke` skip, in **213.48 s**. Complete output: `build/07.2d7-isolated/09.12-stage09-full-ctest.log`. The smoke verifies asynchronous completion and result collection; it does not automate a user click on the Cancel control. Screenshot/log evidence capture and a general runtime frame-loop tester remain out of scope for this slice.
+
+## 09.13 — Editor Game Tester Cancel control smoke
+
+`editor.ai_game_tester.cancel.smoke` creates a disposable project, runs a stop-aware worker gate, targets the visible **Cancel active test** button using the actual ImGui rectangle, and synthesizes pointer move/down/up over separate frames. The smoke passes only if the button handler requests stop, the async task returns the distinct cancelled state, and the Editor has collected the completed job. The worker gate is test-only synchronization; production providers and cancellation handling are unchanged.
+
+Verification on Windows 11 x64/MSVC Release:
+
+```powershell
+cmake --build build/07.2d7-isolated --config Release --parallel 4
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --repeat until-fail:3 -R "^editor\.ai_game_tester\.cancel\.smoke$"
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 -R "^(editor\.ai_game_tester\.smoke|ai\.game_test_runner\.integration|ai\.puzzle_test_scenario_file\.integration|ai\.puzzle_campaign_game_test_runner\.integration|ai\.puzzle_campaign_test_scenario_file\.integration|ai\.physics_test_scenario_file\.integration|ai\.puzzle_save_test_runner\.integration|editor\.localization\.unit)$"
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --output-log build/07.2d7-isolated/09.13-stage09-full-ctest.log
+```
+
+Cancellation smoke passed **3/3 repeated runs**; focused Game Tester/provider group passed **8/8**. Full CTest passed **149/150**, 0 failures, one expected mixed-DPI skip, in **219.51 s**. The mixed-DPI test needs two displays with different content scale. This verifies the Cancel UI route and result collection, not forceful interruption inside an in-progress engine or filesystem call. See [09.13 report](reports/09.13-editor-game-tester-cancel-smoke.md).
+
+Integration покрывает Puzzle moves/replay, strict scenario parser/serializer, safe ID/version/coordinate/size/order checks, authored campaign threshold/DEFAULT/END traversal через `PuzzleCampaignSession`, побайтную неизменность авторских уровней/кампаний, Physics2D bounded collisions/positions/replay и авторскую Scene isolation, SaveStore round-trip в уникальном системном temp каталоге. CLI smoke проверяет help и реальный запуск сценария на sample проекте `samples/ПазлКампания` с Unicode project path. Optimization Review unit проверяет улучшение метрики, отсутствие регресса остальных общих метрик, behavior fingerprint, comparison реальных TGA baseline/candidate, pixel tolerance с масками и отказ без image evidence.
+
+Focused набор Game Tester/format/campaign/CLI/save/optimization и связанных Puzzle/Physics tests: **10/10 passed**. Полная Release сборка прошла. Полный CTest: **145 passed, 0 failed, 1 skipped из 146 за 215.33 s**; единственный skip — `editor.window_mixed_dpi.sdl.smoke`, так как подходящей пары экранов с разным content scale нет. Полный вывод: `build/07.2d7-isolated/09.4-campaign-runner-full-ctest.log`.
+
+Ограничения остаются существенными: это не общий Codex transport/policy/sandbox, Editor UI orchestration ограничена перечисленными Puzzle/Physics2D/Save providers, общий Runtime frame loop не проверяется, общие engine logs/screenshots не собираются, общий campaign/transport/gameplay harness и автономный агент отсутствуют. Optimization Review проверяет предъявленные evidence, но сам не профилирует, не генерирует предложения и не оптимизирует ассеты. AI шаблоны зависят от незавершённых prerequisite Stage 08; полная приёмка Stage 09 не заявляется. См. [отчёт аудита](reports/09-stage-completion-audit.md) и [AI Integration](AI_INTEGRATION.md).
+
+## 09.14 — Game Tester evidence export
+
+Release verification on Windows 11 x64/MSVC uses the isolated Release build and CTest configuration already used for 09.13. `ai.game_test_evidence.integration` covers Puzzle, campaign, Physics2D and Save/Load serialization; correct UTF-8, control escaping, non-finite numeric rejection, full double precision, malformed UTF-8, version and 1 MiB rejection; unique output directories under a Unicode project root; and preservation of an authored sentinel. It also attempts an outside-pointing `.astro` symlink test. On this host the symlink creation is skipped because the process lacks the Windows privilege; therefore the symlink refusal branch is implemented but not exercised here.
+
+`editor.ai_game_tester.evidence.smoke` runs a supported provider in a disposable Editor project, calls the same evidence export handler used by **Save latest report to project**, and verifies the version header, provider line, project-local path and resulting file before cleaning only its own fixture. This is not a pointer-click test of the export button.
+
+Focused command:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 -R "^(ai\.game_test_evidence\.integration|editor\.ai_game_tester\.evidence\.smoke|editor\.localization\.unit)$"
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --repeat until-fail:3 -R "^editor\.ai_game_tester\.evidence\.smoke$"
+```
+
+The focused group passed **3/3**; the Editor evidence smoke passed **3/3 repeated runs**. The complete Release CTest result and log for this slice are recorded in [the 09.14 report](reports/09.14-game-test-evidence-export.md).
+# 09.15 — Runtime frame-test runner
+
+`ai.runtime_frame_test_runner.integration` проверяет реальный `RuntimeSession`: bounded frame-delta последовательность, fixed-step count/time expectations, dropped time, отказ на некорректных/неограниченных входах, cooperative cancellation и callback errors. Authoring Scene не изменяется. `ai.game_test_evidence.integration` дополнительно проверяет сериализацию Runtime отчёта. Набор Game Tester и экспорт: `ai.game_test_evidence.integration`, `ai.game_test_runner.integration`, `ai.runtime_frame_test_runner.integration`, `editor.ai_game_tester.smoke`, `editor.ai_game_tester.evidence.smoke` (**5/5** после разбиения optional targets).
+
+Изолированную сборку без Puzzle можно повторить командами ниже из Developer PowerShell VS 2022. Она выключает тесты и собирает только `astro_ai_runtime_tester` для проверки модульности; это не заменяет полную Release CTest регрессию.
+
+```powershell
+cmake -S . -B build/09.15-no-puzzle -G Ninja -DASTRO_BUILD_AI_EDITOR_API=ON -DASTRO_BUILD_PUZZLE_RUNTIME=OFF -DASTRO_BUILD_AI_TESTER_CLI=OFF -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build build/09.15-no-puzzle --config Release --target astro_ai_runtime_tester --parallel 4
+```
+
+Полный Windows x64 Release CTest завершился: **152 passed, 0 failed, 1 skipped из 153 за 222.16 s**. Пропущен `editor.window_mixed_dpi.sdl.smoke`, поскольку на хосте нет пары экранов с разным scale. Лог: `build/07.2d7-isolated/09.15-stage09-full-ctest.log` (см. [отчёт 09.15](reports/09.15-runtime-frame-test-runner.md)).
+
+## 09.16 — Codex project-file read policy
+
+`ai.codex_project_files.integration` создаёт временный Unicode project и проверяет явный file allowlist, granted roots, common secret/generated path denylist, traversal/absolute/duplicate path отказ, hard file-count/per-file/aggregate byte limits, binary и invalid UTF-8 отказ, а также symlink escape. Symlink проверка выводит `SKIP DETAIL`, если Windows не разрешает создание symlink; это не отдельный CTest skip, поэтому успех теста не доказывает эту ветку на таком host.
+
+Фокусированная регрессия команды/политики:
+
+```powershell
+cmd.exe /c build\07.2d7-isolated\run-release-build.cmd
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 -R "^(ai\.codex_project_files\.integration|ai\.codex_change_review\.unit|scene\.command\.integration|editor\.ai_change_review\.smoke)$"
+```
+
+Последний focused запуск: **4/4 passed**. Полный Release CTest: **153 passed, 0 failed, 1 skipped из 154 за 221.76 s**. Пропущен только `editor.window_mixed_dpi.sdl.smoke` без различающихся display scales. API не является OS sandbox, не обнаруживает встроенные секреты в обычном тексте и оставляет TOCTOU риск; remote provider не подключён. Полный лог: `build/07.2d7-isolated/09.16-stage09-full-ctest.log`; подробности — в [отчёте](reports/09.16-codex-project-read-policy.md).
+
+## 09.17 — typed Codex plan dry-run
+
+`ai.codex_plan_dry_run.integration` покрывает все восемь типов payload review allowlist; sequential create/transform/rename/camera/reparent/sprite операции на копии; ожидаемый созданный Entity ID; ошибку позднего шага без изменения authoring Scene; command/payload mismatch; deny policy; и разделение metadata-only validation от executable dry-run.
+
+```powershell
+cmd.exe /c build\07.2d7-isolated\run-release-build.cmd
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 -R "^(ai\.codex_plan_dry_run\.integration|ai\.codex_project_files\.integration|ai\.codex_change_review\.unit|scene\.command\.integration|editor\.ai_change_review\.smoke)$"
+```
+
+Focused набор: **5/5 passed**. Полный Windows x64 Release CTest: **154 passed, 0 failed, 1 skipped из 155 за 221.10 s**; пропущен только mixed-DPI smoke из-за одинакового масштаба доступных дисплеев. Лог: `build/07.2d7-isolated/09.17-stage09-full-ctest.log`. Apply к авторской Scene и Undo/Redo одного многошагового плана ещё не тестируются этим dry-run.
+
+## 09.18 — атомарное применение плана и одна точка Undo/Redo
+
+`CodexProjectAdapter::confirmAndApplyPlan` отвергает неполный, чужой или устаревший preview; повторно вычисляет dry-run, затем stages transactional команды и применяет их к authoring Scene. Весь plan попадает в один history item. `TransactionHistory` умеет применить новый хвост staged steps и откатить все уже применённые шаги до commit; неудача позднего action не добавляет частичный item. Undo/Redo проверяется вместе с сохранением стабильных entity/component IDs; allocator остаётся монотонным.
+
+Проверки: `core.unit`, `scene.command.integration`, `ai.codex_plan_dry_run.integration` — **3/3 passed**; Release build прошёл. Integration покрывает результатный Scene, единый Undo/Redo, устаревший review и сохранение последующей пользовательской правки. Core unit дополнительно покрывает позднюю ошибку после раннего применённого шага и отсутствие частичной истории. Полный Windows x64 Release CTest — **154 passed, 0 failed, 1 skipped из 155 за 218.96 s**; skip — `editor.window_mixed_dpi.sdl.smoke`, потому что нет пары экранов с разными scale. Лог полного повторного запуска: `build/07.2d7-isolated/09.18-stage09-full-ctest-retry.log`. Первый полный запуск дал невоспроизводимый `prefab.integration`; отдельный повтор этого теста прошёл 1/1, а затем полный прогон прошёл. Backend apply API не создаёт пользовательское согласие; Editor diff/approval UI пока отсутствует.
+
+## 09.19 — project-bound multi-step review session model
+
+`CodexPlanReviewModel` хранит один `CodexChangePlanPreview` и caller-supplied project/Scene identities. Confirm при смене любого пути или Scene ID отказывает до apply и сохраняет preview; cancel закрывает preview; успешный confirm применяет план через 09.18 и очищает review state. Это модель состояния для будущего UI, не визуальная панель и не запрос согласия.
+
+Проверки `ai.codex_plan_dry_run.integration`, `ai.codex_change_review.unit`, `core.unit` прошли **3/3**; Release build прошёл. Тест проверяет отсутствие изменения Scene при prepare, отказ для другого проекта, cancel, успешное matching подтверждение и одну undoable history entry. Полный Windows Release CTest: **154 passed, 0 failed, 1 skipped из 155 за 227.80 s**; смешанный DPI пропущен из-за одинаковых доступных экранных scale. Лог: `build/07.2d7-isolated/09.19-stage09-full-ctest.log`.
+
+## 09.20 — Codex plan file UI workflow
+
+`ai.codex_plan_dry_run.integration` verifies version-1 serialization/parsing and typed payload round-trip, Unicode and quote escaping, malformed/unknown plans and dry-run behavior. `editor.ai_codex_plan_review.smoke` creates a disposable project and plan, invokes the actual Editor preview/apply buttons through queued SDL mouse events, checks that the Scene name remains unchanged during preview, verifies the diff is presented, then checks the explicit apply result. The test removes only its own unique temporary project. Focused UI check passed **1/1**. The full 09.20 CTest is recorded in the [09.20 report](reports/09.20-codex-plan-file-format.md); latest full CTest after 09.21 is **155/156** with one expected mixed-DPI skip, recorded in [report 09.21](reports/09.21-profile-based-optimization-focus.md).
+
+## 09.21 — optimization profile focus
+
+`ai.optimization_review.unit` checks preparation-bound, submission-bound, balanced, incomplete and invalid profile handling; suggestions must include measured evidence and declare that they apply no change. `editor.scene_view3d.benchmark.smoke` runs the fixed 1/100/500/1000-mesh Release scenes and verifies each reports 48 samples, preparation/submission and full-frame metrics, plus a bounded optimization focus/evidence/next-measurement line. Focused tests passed **2/2**. Full Release CTest: **155 passed, 0 failed, 1 skipped out of 156 in 221.63 s**; mixed-DPI skipped because available displays had the same scale. Log: `build/07.2d7-isolated/09.21-stage09-full-ctest.log`.
+
+## 09.26 — C# proposal parse, review and explicit write
+
+`ai.codex_code_change_file.integration` checks `.astro-csharp-change` version, exact UTF-8 byte lengths, round-trip, Unicode paths/source, the fixed project-local `AI/Plans` read, unsafe/traversing/non-C# paths, invalid hashes, size limits and trailing-data rejection. `editor.csharp_code_change_review.integration` checks that preparing a proposal leaves the script unchanged, preview data includes before/after, confirmation is required to write, a different project and a stale source are rejected, external user edits survive, Cancel is read-only, and traversal/hash mismatch are rejected. `editor.ai_csharp_change_review.smoke` drives the actual Editor preview and confirm buttons, verifies preview leaves the temporary source unchanged and verifies the explicit confirmation writes only its isolated test script. The existing `editor.csharp_code_workspace.unit` additionally covers stale editor-save protection. `editor.localization.unit` checks localized strings. These are Release CTest checks; they do not compile proposed C# code or exercise arbitrary Codex transport. Full Stage 09 acceptance remains open as listed in [the stage audit](reports/09-stage-completion-audit.md).
+### Stage 09.29 — Runtime input transition trace
+
+`ai.runtime_frame_test_runner.integration` asserts the three-frame production mapping trace is ordered as `pressed`, `held`, and `released`, and that a 4,096-transition trace is capped at 1,024 entries with a truncation warning. `ai.game_test_evidence.integration` asserts the trace is serialized. Editor visibility is covered by `editor.ai_game_tester.smoke`; report packaging by `editor.ai_game_tester.evidence.smoke`. Focused checks passed **4/4**; full Release CTest passed **160/161**, with only the mixed-DPI test skipped because the available displays have equal content scale. This evidence does not assert gameplay effects. See [09.29 report](reports/09.29-runtime-input-event-trace.md).
+
+### Stage 09.30 — Game View visual baseline
+
+`ai.game_test_evidence.integration` validates the fixed project path `Tests/AI/VisualBaselines/<id>.tga`, safe IDs, bounded 24/32-bit TGA, orientation normalization, exact dimensions, per-channel threshold, differing-pixel threshold, and preservation of baseline bytes. `editor.ai_game_tester.game_view_evidence.smoke` captures a real Game View frame, compares it to a baseline created only inside its temporary test project, and checks report packaging. The check is an explicit action after capture; it does not run automatically per scenario. See [09.30 report](reports/09.30-game-view-visual-baseline.md).
+
+Release build passed; focused checks: latest run **2/2** after final smoke assertions (earlier broader run 4/4); full CTest **160 passed, 0 failed, 1 skipped of 161 in 230.56 s**. Only `editor.window_mixed_dpi.sdl.smoke` skipped because connected displays had equal content scale. Full output: `build/07.2d7-isolated/09.30-game-view-visual-baseline-full-ctest.log`.
+
+### Stage 09.31 — dynamic-region masks for Game View baselines
+
+`VisualBaselineMaskRect` uses top-left image pixel coordinates. The comparator accepts at most 64 rectangles; each must have positive dimensions and fit completely inside matching actual/baseline images. Masked pixels are excluded from compared-pixel and channel-average metrics, and `excludedPixels` is reported. It rejects a mask set that excludes the full frame. Editor exposes 16 session-local rectangles and includes the excluded count in the evidence log. Integration checks a masked mismatch, denominator/count, out-of-bounds rejection, and full-frame exclusion rejection; the real Game View evidence smoke remains in place. Masks do not persist across Editor restarts and are not auto-selected for authored scenarios.
+
+### Stage 09.32 — optimization visual review requires captures
+
+`ai.optimization_review.unit` supplies actual TGA byte arrays for baseline and candidate. It verifies equal-image acceptance, rejection above the explicit pixel threshold, acceptance when a changed pixel is deliberately masked, correct compared/excluded counts, and rejection when only the old numeric difference field is set. The shared `astro_ai_visual_comparison` target remains independent of Puzzle/runtime targets. Caller-provided performance metrics and behavior fingerprints are not authenticated; this does not automate paired execution, candidate generation or applying a change.
+### Stage 09.37 — Windows metadata worker profile environment
+
+Standalone Windows integration command (uses the already provisioned local .NET SDK; no network restore sources are configured):
+
+```powershell
+$repo = (Get-Location).Path
+$sdk = Join-Path $repo 'build/04.5-dotnet-sdk'
+pwsh -NoProfile -File tests/integration/runtime/CSharpMetadataValidatorTests.ps1 `
+  -RepositoryRoot $repo `
+  -DotnetRoot $sdk `
+  -ValidatorProject (Join-Path $repo 'tools/csharp/metadata-validator/AstroEngine.CSharpMetadataValidator.csproj') `
+  -WorkParent (Join-Path $repo 'build')
+```
+
+The probe confirms that the worker's standard profile paths/identity are redirected, the outside sentinel and loopback attempt remain denied, and the timeout path still terminates. Windows may replace `LOCALAPPDATA`, `TEMP`, and `TMP` with AppContainer-specific values. The integration passed on Windows 11 x64. Full Release CTest was run with `ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --output-log build/07.2d7-isolated/09.37-worker-profile-isolation-full-ctest.log`: **161 passed, 0 failed, 1 skipped of 162 in 167.96 s**; only mixed-DPI was skipped due to equal display scales. This is not a general AppContainer security certification.
+
+### Stage 09.38 — optimization evidence pairing
+
+```powershell
+cmd.exe /c build\07.2d7-isolated\run-release-build.cmd astro_optimization_review_tests
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 -R "^ai\.optimization_review\.unit$"
+```
+
+`ai.optimization_review.unit` checks matched scene/environment fingerprints and equal sample counts, then rejects scene mismatch, renderer/environment mismatch, unequal or zero samples, out-of-range counts, and missing/malformed fingerprints. The test passed **1/1**. Full Release CTest passed **161 passed, 0 failed, 1 skipped of 162 in 167.65 s**; mixed-DPI skipped because the connected displays shared a scale. Context strings remain caller-supplied and unsigned; this test proves pair consistency checks only, not measurement authenticity or an automated benchmark run. Log: `build/07.2d7-isolated/09.38-optimization-context-pairing-full-ctest.log`.
+### Stage 09.39 — Codex MCP stdio bridge integration
+
+```powershell
+pwsh -NoProfile -File tests/integration/runtime/CodexMcpBridgeTests.ps1 `
+  -RepositoryRoot (Get-Location).Path `
+  -DotnetRoot (Join-Path (Get-Location).Path 'build/04.5-dotnet-sdk') `
+  -BridgeProject (Join-Path (Get-Location).Path 'tools/csharp/codex-mcp/AstroEngine.CodexMcp.csproj') `
+  -WorkParent (Join-Path (Get-Location).Path 'build')
+```
+
+The standalone integration restores with `tools/csharp/NuGet.Config` (all package sources cleared), builds the .NET BCL-only process into a unique ignored temporary directory, and drives MCP over redirected UTF-8 stdin/stdout. It checks initialize/tool discovery, notifications, Unicode project reads, explicit root enforcement, generated/binary path filtering, path traversal, embedded-credential heuristic, a Windows junction escaping the granted root, 512 KiB aggregate read budget, plan creation, and no-overwrite behavior. The test removes its own junction target and unique test directory. It does not configure or launch Codex itself. It passed; full Windows Release CTest passed **161/162** with **0 failures** in **170.30 s**, with only the mixed-DPI smoke skipped because available displays shared the same scale. Log: `build/07.2d7-isolated/09.39-codex-mcp-full-ctest.log`. See [09.39 report](reports/09.39-codex-mcp-stdio-bridge.md).
+
+### Stage 09.40 — PrimitiveRenderer typed plan review
+
+```powershell
+cmd.exe /c build\07.2d7-isolated\run-release-build.cmd
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -R "scene.command.integration|ai.codex_plan_dry_run.integration|editor.ai_codex_plan_review.smoke|editor.localization.unit"
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --output-log build/07.2d7-isolated/09.40-ai-primitive-plan-full-ctest-final.log
+```
+
+The focused checks passed **4/4**. Full Release CTest passed **161**, failed **0**, skipped **1** of **162** in **173.83 s**. The sole skip was `editor.window_mixed_dpi.sdl.smoke` because available displays had the same scale. Integration coverage checks strict plan serialization, invalid enum rejection, disposable-scene dry-run, Apply and Undo/Redo; Editor smoke verifies the preview/apply UI and final primitive kind/visibility. Build/test evidence is Windows 11 x64/MSVC only. Full log: `build/07.2d7-isolated/09.40-ai-primitive-plan-full-ctest-final.log`.
+
+### Stage 09.41 — Codex C# proposal through MCP
+
+```powershell
+$repo = (Get-Location).Path
+pwsh -NoProfile -File tests/integration/runtime/CodexMcpBridgeTests.ps1 `
+  -RepositoryRoot $repo `
+  -DotnetRoot (Join-Path $repo 'build/04.5-dotnet-sdk') `
+  -BridgeProject (Join-Path $repo 'tools/csharp/codex-mcp/AstroEngine.CodexMcp.csproj') `
+  -WorkParent (Join-Path $repo 'build')
+```
+
+The offline protocol integration discovers the fourth tool and verifies creation of an inert `.astro-csharp-change`: source hash and UTF-8 byte count match, the existing script remains byte-identical, traversal and missing source fail, and duplicate proposal IDs do not overwrite. `Scripts` is explicitly startup-granted in the fixture. The tool does not compile or execute C#. The standalone integration passed. The Release build wrapper exited 0 (Ninja reported no pending C++ work). Full CTest passed **161**, failed **0**, skipped **1** of **162** in **168.31 s**; only `editor.window_mixed_dpi.sdl.smoke` was skipped because available displays shared the same scale. Full log: `build/07.2d7-isolated/09.41-codex-csharp-proposal-full-ctest.log`.
+
+### Stage 09.42 — paired optimization measurement capture
+
+Focused Release checks:
+
+```powershell
+cmd.exe /c build\07.2d7-isolated\run-release-build.cmd
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure -R "editor.scene_view3d.benchmark.smoke|editor.ai_optimization_pair.integration"
+```
+
+Both checks passed (**2/2**, 15.12 s). The CTest compares the same Release executable to itself as a control; it verifies report collection and does not claim an optimization. Full Release CTest command and result: **162 passed, 0 failed, 1 skipped of 163 in 179.12 s**. `editor.window_mixed_dpi.sdl.smoke` was skipped because attached displays have equal content scale. Log: `build/07.2d7-isolated/09.42-paired-optimization-full-ctest.log`. The standalone script was also run locally against the same executable; its report recorded four fixed scenes, 48 samples each, Direct3D 11 and `automaticAcceptance=false`. See [report 09.42](reports/09.42-paired-optimization-measurement-capture.md).
+
+### Stage 09.43 — paired visual benchmark evidence
+
+The pair integration reads the dedicated Scene View render target into a bounded BGRA8 staging texture during an unmeasured warm-up frame and encodes a top-left TGA; it excludes dynamic Editor chrome. The harness enforces a 64 MiB image bound and calls `compareGameViewScreenshotTga` through `--compare-benchmark-capture-tga`, records dimensions/hash/pixel counts and tolerance 8/channel, checks mesh submissions, and rejects paths outside `build/`/`AI/`. The self-pair control now requires exact equality: all four 617×376 captures compared **231,992 pixels with zero differences**. Focused test passed **1/1 in 10.67 s**; full Release CTest passed **162/163**, 0 failures, 1 mixed-DPI skip in **179.46 s**. Log: `build/07.2d7-isolated/09.43-scene-view-capture-full-ctest.log`. Gameplay is not captured, provenance is unsigned, and automatic acceptance stays false. See [report 09.43](reports/09.43-benchmark-visual-pair.md).
+
+### Stage 09.44 — isolated C# gameplay smoke worker
+
+Focused Windows verification:
+
+```powershell
+cmake -S . -B build/04.5-csharp-host -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DASTRO_BUILD_CSHARP_RUNTIME=ON -DASTRO_DOTNET_ROOT="$((Get-Location).Path)/build/04.5-dotnet-sdk" `
+  "-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /EHsc" `
+  "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG" `
+  "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/INCREMENTAL:NO" `
+  "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=/INCREMENTAL:NO"
+cmd.exe /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 && cmake --build build\04.5-csharp-host --config Release --parallel 4'
+ctest --test-dir build/04.5-csharp-host -C Release -R "runtime.csharp_host.integration|runtime.csharp_metadata_validator.integration" --output-on-failure
+```
+
+The C# worker test invokes the managed lifecycle from an AppContainer child assigned to the supervisor's Job Object. It checks the fixed-step Transform result, missing-entity rejection, and that the input Scene file's SHA-256 is unchanged. Final focused outcomes: `runtime.csharp_host.integration` and `runtime.csharp_metadata_validator.integration` **2/2 passed in 24.96 s**; the latter also runs existing metadata, AppContainer file/loopback denial, profile isolation, timeout, and child-isolation checks. Full C#-enabled Release CTest passed **68/68 in 50.98 s**, log `build/04.5-csharp-host/09.44-full-csharp-ctest-correct-flags.log`. The first run used an old build tree with empty Release compiler flags and produced 11 unrelated heap/segfault failures; after restoring `/EHsc`, `/O2`, `/Ob2`, `/DNDEBUG`, and release linker flags, those 11 tests passed **11/11**, and the full suite passed. The corrected build emits one existing C++20 `u8path` deprecation warning in `CodexCodeChangeFile.cpp`; no C4530 exception-semantics warnings remain. The C#-enabled tree is Windows x64/MSVC/.NET-only; the generic Release CTest tree has C# scripting disabled. This worker is not yet surfaced in the Editor AI Game Tester.
+
+Final generic Release build wrapper: exit **0**, Ninja reported no pending work. Full Release CTest: **162 passed, 0 failed, 1 skipped of 163 in 178.18 s**. The only skip was `editor.window_mixed_dpi.sdl.smoke` because available displays had equal content scale. Log: `build/07.2d7-isolated/09.44-full-release-ctest.log`. Limits and exact input bounds: [09.44 report](reports/09.44-sandboxed-csharp-game-test.md) and [D328](DECISIONS.md#d328-run-c-gameplay-smoke-only-in-a-bounded-appcontainer-child-stage-0944).
+# 09.45–09.46 — C# AI Game Tester integration and bounded logs (Windows x64)
+
+Configure the C#-enabled Release tree with `ASTRO_BUILD_CSHARP_RUNTIME=ON` and the local .NET SDK, then build `astro_csharp_game_test_runner_tests`. The integration creates a fresh temporary project and build manifest, stages the sample script and scene, and executes the suite through the Editor executor, .NET supervisor, AppContainer worker and Job Object. It verifies the expected Transform, cancellation, and source preservation. Run:
+
+```powershell
+cmake --build build/04.5-csharp-host --config Release --target astro_editor astro_csharp_game_test_runner_tests
+ctest --test-dir build/04.5-csharp-host -C Release -R "^ai\.csharp_game_test_suite\.integration$" --output-on-failure --timeout 90
+```
+
+The integration passed **1/1 in 2.82 s** on Windows x64 with local .NET SDK 10.0.404 and checks a Russian UTF-8 log line, expected Transform, a 200-step log truncation marker, cancellation and source preservation. Generic no-C# compatibility `ai.game_test_suite_runner.integration` plus `editor.ai_game_tester.smoke` passed **2/2**. Full generic Release CTest passed **162/163 in 180.91 s**; C#-enabled full Release CTest passed **166/167 in 219.20 s**. The sole skip in both runs was mixed-DPI, because connected displays shared a scale. Full logs: `build/07.2d7-isolated/09.46-full-generic-ctest.log` and `build/04.5-csharp-host/09.46-full-csharp-ctest-final.log`. C# integration is Windows-specific; these checks do not cover screenshot capture, sidecar assemblies or non-Windows execution. See [09.45 report](reports/09.45-csharp-game-tester.md) and [09.46 report](reports/09.46-csharp-game-test-logs.md).
+
+## 09.47 — automatic post-suite visual assertion
+
+`editor.ai_game_tester.smoke` now requires the regression-suite flow to capture a Game View frame after completion, create a temporary same-frame baseline only in its isolated test project, compare the pixels through the existing bounded TGA comparator, and retain a passing suite/evidence result. `editor.ai_game_tester.game_view_evidence.smoke` continues to cover the explicit capture/report-attachment path. `editor.localization.unit` checks the added Russian UI labels. Focused command:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release -R "editor\.ai_game_tester\.smoke|editor\.ai_game_tester\.game_view_evidence\.smoke|editor\.localization" --output-on-failure --parallel 1
+```
+
+Result: **3/3 passed**. Full Release regression command:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --output-log build/07.2d7-isolated/09.47-auto-suite-visual-full-ctest.log
+```
+
+Result: **162 passed, 0 failed, 1 skipped of 163 in 177.52 s**. `editor.window_mixed_dpi.sdl.smoke` was skipped because the attached displays have the same content scale. The automated screenshot is one current Editor Game View frame after the suite, not per-case gameplay output; comparator mismatch and capture errors set the suite assertion to failed. See [09.47 report](reports/09.47-automatic-suite-visual-check.md).
+
+C#-enabled cross-check after 09.47: built `astro_editor` and `astro_csharp_game_test_runner_tests` in `build/04.5-csharp-host`; `ai.csharp_game_test_suite.integration` passed **1/1 in 2.55 s**. This focused run supplements, but does not replace, the recorded full C#-enabled CTest from 09.46.
+
+## 09.48 — optimization report digest and structure verifier
+
+The Windows pair integration (`editor.ai_optimization_pair.integration`) now writes the JSON plus a sibling `.sha256`, calls the report verifier, and passes `-VerifyIntegrityFailure` so a same-size modified JSON copy must be rejected against the original digest. The verifier checks bounded UTF-8 input, report version/acceptance limits, fixed 1/100/500/1000 mesh scenes with 48 samples, render contract, safe capture directory/path, and actual TGA SHA-256, dimensions and payload. Manual command:
+
+```powershell
+pwsh -NoProfile -File scripts/verify-optimization-pair.ps1 -ReportPath <full-path-to-report.json>
+```
+
+This reads the adjacent `.sha256` sidecar. A successful result verifies internal byte/file consistency only; it cannot authenticate who produced either file. Focused integration passed **1/1 in 11.62 s**. Full Release command and log:
+
+```powershell
+ctest --test-dir build/07.2d7-isolated -C Release --output-on-failure --parallel 1 --output-log build/07.2d7-isolated/09.48-optimization-report-integrity-full-ctest.log
+```
+
+Result: **162 passed, 0 failed, 1 skipped of 163 in 180.53 s**. The mixed-DPI smoke skipped because attached displays shared the same content scale. See [09.48 report](reports/09.48-optimization-report-integrity.md).
+
+## 09.49 — distinct optimization executable identity
+
+`ai.optimization_review.unit` accepts a valid evidence pair with different 64-character hexadecimal executable hashes, then rejects an identical binary hash, a missing baseline hash and a malformed candidate hash. These caller-supplied values are not proof that measurements or TGA captures came from those binaries. Focused and full Release results: see [09.49 report](reports/09.49-optimization-distinct-executable-review.md).
+
+## 09.50 — Codex MCP stdio bridge integration
+
+On Windows, CMake registers `ai.codex_mcp_stdio.integration` only when `pwsh` and `build/04.5-dotnet-sdk/dotnet.exe` are available. It builds the bridge to a unique isolated output directory and checks JSON-RPC initialization, exactly four tools, bounded UTF-8 reads, secret/path/junction/size refusals, plan creation/no-overwrite, C# proposal hash/source integrity, and clean process exit. It makes no model calls and transmits no project content. Focused test passed **1/1 in 2.78 s**. Full Release CTest passed **163/164**, zero failures, one expected mixed-DPI skip in **184.00 s**. Log: `build/07.2d7-isolated/09.50-codex-mcp-ctest-full.log`. See [09.50 report](reports/09.50-codex-mcp-project-setup-and-ctest.md).
+## 09.52 — MCP-created Scene plan handoff
+
+The Windows offline MCP stdio integration creates a new plan through the actual bridge, then launches `astro_codex_mcp_plan_handoff_tests` with that temporary project root. The native harness exercises production `readCodexProjectFiles`, `parseCodexChangePlan`, `CodexPlanReviewModel`, and typed `CodexProjectAdapter` dry-run code. It verifies the planned rename is visible in the preview, the source Scene stays unchanged, and cancelling clears the pending preview. No plan is applied and no model is called. Focused CTest: `ai.codex_mcp_stdio.integration` and `editor.ai_codex_plan_review.smoke` — **2/2 passed**. Full Release run: **163 passed, 0 failed, 1 skipped of 164**; see [09.52 report](reports/09.52-mcp-plan-handoff.md).
+## 09.53 — MCP plan confirmation and shared history
+
+The native handoff executable now checks the full test-only review lifecycle for the actual plan written by the MCP integration: parse and preview, cancel, prepare again, explicit `confirmAndApply`, exactly one undo entry, Undo restoring the original entity name, and Redo restoring the planned name. This uses only its in-memory Scene; the MCP temporary project plan remains unchanged. Focused bridge and Editor review smoke passed **2/2**. Full Release CTest and build output are recorded in [09.53 report](reports/09.53-mcp-plan-confirm-undo.md).
+## 09.54 — Per-case visual assertion feasibility assessment
+
+Baseline commands and results:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release -N -R "game_test_suite|ai_game_tester|game_view_evidence|visual_baseline"
+ctest --test-dir build/07.2d-release-clean -C Release --parallel 1 --output-on-failure -R "^(ai\.game_test_suite_runner\.integration|editor\.ai_game_tester\.smoke|editor\.ai_game_tester\.game_view_evidence\.smoke)$"
+```
+
+The focused baseline passed **3/3**. No product implementation occurred, so the 09.53 full Release result remains the latest full regression. Per-case visual tests cannot be claimed until provider render state is handed to the Editor frame thread and results identify their own baselines/captures. See [09.54 assessment](reports/09.54-per-case-visual-assertion-assessment.md).
+## 09.55 — Puzzle case render-state handoff
+
+`ai.game_test_runner.integration` restores the returned final snapshot and checks its board dimensions and score against the passing provider result. `ai.game_test_suite_runner.integration` verifies that the exact `PUZZLE` case carries that snapshot while Campaign and Physics cases do not. This protects the association and avoids pretending other providers have Puzzle state. Snapshot stays in memory; serialized report bytes and level files are not changed. See [09.55 report](reports/09.55-puzzle-case-visual-state.md).
+
+## 09.56 — Puzzle per-case visual preview/comparison
+
+Build the Windows x64 Release Editor and run focused checks:
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --parallel 8'
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(ai\.game_test_evidence\.integration|ai\.game_test_suite_runner\.integration|editor\.ai_game_tester\.smoke|editor\.ai_game_tester\.game_view_evidence\.smoke|editor\.localization\.unit)$"
+```
+
+The focused set passed **5/5**. The image integration exercises bounded normalized TGA cropping (including invalid bounds); Editor smoke checks the existing suite and Game View evidence flows. In the regression suite report, use **Preview Puzzle result** then **Compare board pixels** on the Puzzle case. The compare reads `Tests/AI/VisualBaselines/<scenario-id>.tga` and never creates or overwrites it. Metrics attach to that in-memory case; they are not yet written into saved evidence. Only Puzzle is supported. Full Release CTest command:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 --output-log build/07.2d-release-clean/09.56-stage09-full-ctest.log
+```
+
+Result: **163 passed, 0 failed, 1 skipped of 164 in 283.36 s**. The sole skip was `editor.window_mixed_dpi.sdl.smoke`, because available displays had the same scale. This run covers the existing Windows x64 environment; it does not verify the interactive compare button with a user-authored baseline, other providers, mixed-DPI displays, or non-Windows backends. See [09.56 report](reports/09.56-puzzle-case-visual-comparison.md).
+
+## 09.57 — Editor smoke for Puzzle case Preview/Compare
+
+The dedicated `editor.ai_game_tester.case_visual.smoke` runs the Editor's regression case flow, restores the exact Puzzle snapshot read-only, activates Compare, captures and crops its board, creates the temporary baseline only under the isolated smoke project's canonical root, and invokes the production comparator. It requires a passing case result with more than zero compared pixels and byte-for-byte baseline preservation. This is a same-run self-compare that validates wiring and case association, not detection of a changed baseline.
+
+Focused Release checks:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(ai\.game_test_evidence\.integration|ai\.game_test_suite_runner\.integration|editor\.ai_game_tester\.smoke|editor\.ai_game_tester\.case_visual\.smoke|editor\.ai_game_tester\.game_view_evidence\.smoke|editor\.localization\.unit)$"
+```
+
+Result: **6/6 passed in 23.22 s**. The separate cap-regression check for the case visual smoke and two light-inspector smokes passed **3/3 in 31.00 s**. Full Release verification:
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --parallel 8 && ctest --test-dir build\07.2d-release-clean -C Release --output-on-failure --parallel 1 --output-log build\07.2d-release-clean\09.57-stage09-full-ctest.log'
+```
+
+Build reported `ninja: no work to do`. Full CTest passed **164 tests, 0 failed, 1 skipped of 165 in 297.35 s**. The skip was `editor.window_mixed_dpi.sdl.smoke` because available displays have the same scale. This does not verify changed-baseline failure with the desktop capture path, persisted per-case metrics, other provider kinds, mixed-DPI displays, or non-Windows capture backends. See [09.57 report](reports/09.57-puzzle-case-visual-smoke.md).
+
+## 09.58 — Versioned persistence of Puzzle visual metrics
+
+`serializeGameTestEvidence(GameTestSuiteReport)` emits evidence envelope v2 only if a case has `visualCompared=true`; all prior providers and suites without visual data remain at v1. The v2 lines identify the safe Puzzle scenario and persist pass/fail, different/compared pixel counts, maximum channel delta, and diagnostic. Visual values are validated before serialization. The Editor copies the exact updated suite report to the latest-evidence slot after Compare, so the existing explicit **Save latest report to project** action writes these values. Screenshots remain optional sibling TGA files; image data and Puzzle snapshots are not embedded.
+
+Focused Release baseline and post-change set:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(ai\.game_test_evidence\.integration|ai\.game_test_suite_runner\.integration|editor\.ai_game_tester\.case_visual\.smoke|editor\.ai_game_tester\.evidence\.smoke|editor\.ai_game_tester\.game_view_evidence\.smoke)$"
+```
+
+Before changes, the build was current and the focused set passed **5/5**. After changes, build passed and the same set passed **5/5 in 23.84 s**. It covers v1 preservation, v2 metrics, failed comparisons, invalid counts/provider kinds, exact project-local file round-trip, and Editor capture/save. Full Release CTest:
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --parallel 8 && ctest --test-dir build\07.2d-release-clean -C Release --output-on-failure --parallel 1 --output-log build\07.2d-release-clean\09.58-stage09-full-ctest.log'
+```
+
+The post-change full result and skip reason are recorded in [09.58 report](reports/09.58-puzzle-case-visual-evidence.md). There is no evidence-file reader or migration yet; compatibility here means old v1 files are not changed and new ordinary reports still serialize as v1. Metrics remain Puzzle-only and are not cryptographically attested.
+
+## 09.59 — Changed-baseline Puzzle visual regression
+
+The Editor smoke creates its baseline under the unique temporary test project, verifies canonical-root equality, inverts the bounded TGA pixel payload, and runs the same Puzzle Preview/Compare path. It requires the comparison to fail beyond the configured default threshold, the case and aggregate suite to fail, version-2 evidence to contain a failed visual row/diagnostic, and the temporary baseline bytes to remain unchanged during comparison. This negative fixture is generated only for the smoke; it never opens or changes a user project baseline.
+
+Focused Release command:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(editor\.ai_game_tester\.case_visual\.smoke|ai\.game_test_evidence\.integration|ai\.game_test_suite_runner\.integration)$"
+```
+
+Result: **3/3 passed in 10.75 s**. Full Release build reported `ninja: no work to do`; full CTest passed **164 tests, 0 failed, 1 skipped of 165 in 238.45 s**. `editor.window_mixed_dpi.sdl.smoke` was skipped because available displays shared the same scale. Log: `build/07.2d-release-clean/09.59-stage09-full-ctest.log`. This does not provide non-Windows or non-Puzzle visual validation.
+
+## 09.60 — Bounded Game Test evidence reader
+
+`parseGameTestEvidence` reads only v1/v2 UTF-8 envelopes within the existing 1 MiB limit. It exposes the version and ordered decoded key/value records, preserving duplicate and unknown keys. Integration coverage parses serializer output for Puzzle, Campaign, Physics2D, Save/Load, fixed-step Runtime, input-map, v1 suite, and v2 visual suite. Negative cases cover unknown versions, oversized input, malformed UTF-8, truncated/empty fields, raw controls, unknown escapes, and noncanonical hex escapes. This parser does not perform file I/O, typed report restoration, or schema migration.
+
+Focused Release command:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^ai\.game_test_evidence\.integration$"
+```
+
+Result: **1/1 passed in 0.32 s**. Full Windows x64 Release CTest passed **164 tests, 0 failed, 1 skipped of 165 in 295.47 s**. The mixed-DPI smoke skipped because available displays had the same scale. Log: `build/07.2d-release-clean/09.60-stage09-full-ctest.log`.
+
+## 09.61 — Project-bound read of saved Game Test evidence
+
+The integration test writes v1/v2 reports through the production writer, reads them back using both absolute and project-relative paths, checks parsed fields/metrics, and verifies report/source bytes remain unchanged. It rejects a report outside the selected project, an ordinary file outside `.astro/AIReports`, a malformed envelope, and an over-1-MiB file before loading. The reader also requires the exact generated report filename and `report-<ticks>-<sequence>` directory shape, canonical containment, regular non-symlink file, complete read, and stable file size. The test does not use or alter authored Assets/Scenes.
+
+Focused Release command:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^ai\.game_test_evidence\.integration$"
+```
+
+Result: **1/1 passed in 0.28 s**. Full Release CTest passed **164 tests, 0 failed, 1 skipped of 165 in 308.03 s**. `editor.window_mixed_dpi.sdl.smoke` was skipped because available displays shared the same scale. Log: `build/07.2d-release-clean/09.61-stage09-full-ctest.log`. Same-size concurrent rewrites and non-Windows filesystems were not tested.
+
+## 09.102 — live MCP draft and Editor preview (manual)
+
+On the Windows desktop, `create_change_plan` created `AI/Plans/live-09-20261206-cube-review.astro-codex-plan`. The Editor-created test project `build/09.102 Live Plan Review` received a byte-identical copy (SHA-256 `1937A3CBA436164A88972E747839669CBDD1876DFADAB239E4138D1F67FA3E26`). View → AI Change Review → Preview plan file successfully parsed the cube-creation step and displayed `+ Entity 1: Codex Preview Cube`; Cancel was used and no Apply occurred. This is interactive evidence only: no CTest/build was run, no model call was made, and the MCP draft and Editor project were not the same project. See [09.102 report](reports/09.102-live-mcp-editor-preview.md).
+
+## 09.103 — direct same-project MCP to Editor preview (manual)
+
+The local Release MCP bridge ran over stdio with `--project-root "build/09.102 Live Plan Review" --allow-root Assets`. MCP protocol negotiation and `create_change_plan` succeeded; the bridge wrote a new plan under that project. Without copying it, the Editor's View → AI Change Review → Preview plan file path `AI/Plans/same-root-live-20261206.astro-codex-plan` displayed the summary, typed cube command and `+ Entity 1: Same Project Preview Cube`. Cancel discarded the preview; Apply was not selected and the Scene stayed empty.
+
+Full Release build succeeded. Full CTest: **177 passed, 0 failed, 1 skipped of 178 in 362.42 s**; `editor.window_mixed_dpi.sdl.smoke` skipped because connected displays share the same scale. Log: `build/07.2d-release-clean/09.103-baseline-ctest.log`. This was a manual UI check, not automated evidence; no product code changed and no application model/provider call was made.
+
+## 09.104 — active project path in AI Change Review
+
+The existing plan-review Editor smoke asserts the active-project context is rendered before the relative plan path. Targeted Release checks (`editor.localization.unit`, `editor.ai_codex_plan_review.smoke`, `editor.ai_change_review.smoke`, `editor.ai_sprite_visibility_review.smoke`) passed **4/4**. The first full run found two shared-panel smoke failures because the fixed test window clipped later controls; after increasing the smoke-only window height, the targeted set and full run passed. Final full Release CTest: **177 passed, 0 failed, 1 skipped of 178 in 332.16 s**. The skip is equal-scale mixed DPI. Log: `build/07.2d-release-clean/09.104-final-ctest.log`.
+## 09.105 — Game Tester visual labels and scope notice
+
+All six provider-specific visual smokes require the inline diagnostic notice; Physics2D also requires its correct comparison label. These smokes still exercise the real preview/compare path and changed-baseline rejection. `editor.localization.unit` checks Russian strings. Focused Release CTest: **7/7 passed** (`editor.localization.unit` plus Puzzle, Campaign, Save, Physics2D, Runtime Input and C# per-case visual smokes). A multiline notice initially caused two previews to fall below their minimum chart height; moving the notice inline fixed both. Release build command: `cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --parallel 8'` — succeeded. Full CTest: **177 passed, 0 failed, 1 skipped of 178 in 336.88 s**; `editor.window_mixed_dpi.sdl.smoke` skipped because connected displays share scale. Log: `build/07.2d-release-clean/09.105-game-tester-visual-labels-full-ctest.log`.
+## 09.107 — Linux Editor configure feasibility
+
+Environment: WSL2 Ubuntu 24.04.5, GCC 13.3.0, CMake/Ninja already available. No SDL3/bgfx/ImGui development packages were found through `dpkg-query` or `pkg-config`. A disconnected configure probe was run:
+
+```bash
+cmake -S . -B build/09.107-linux-editor-probe -G Ninja -DASTRO_BUILD_EDITOR=ON -DBUILD_TESTING=OFF -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DCMAKE_BUILD_TYPE=Release
+```
+
+Result: **configure failed, exit 1 before generation or compilation**. `samples/stack_spike/CMakeLists.txt:2` reports `The 00.3 experiment currently requires Windows x64 MSVC`. This identifies the first platform guard, not a Linux compiler failure in `editor/` or a complete dependency audit. No package install, network fetch, product source change, or Linux Editor test was performed. Prior 09.99/09.100 Linux runs only validate the portable targets/importer with Editor off.
+
+## 09.106 — Live same-project MCP confirmation and history
+
+The local MCP bridge created `same-project-apply-20261206.astro-codex-plan` in the isolated project's `AI/Plans` using `create_change_plan`; SHA-256: `8181396EC388B5DAFC9E18B25903B17FD3E256B460F396E33DB39DBCD4FF617C`. The Editor read that same file and previewed `+ Entity 1: MCP Apply Probe Cube`. Explicit confirmation applied it; the hierarchy and Scene View showed the entity. UI Undo removed it, Redo restored it, and a final Undo restored the empty in-memory Scene. No Editor Save action was used; after exit, the project listing contained no Scene file. This manual path uses deterministic test text, not model output.
+
+After the live check, focused Release CTest passed **3/3**: `ai.codex_plan_dry_run.integration`, `editor.ai_change_review.smoke`, and `editor.ai_codex_plan_review.smoke`. The full Release regression remains the 09.105 result (**177 passed, 0 failed, 1 conditional mixed-DPI skip of 178**); it was not rerun because this substep made no product-code change. Build baseline: `cmake --build build\07.2d-release-clean --config Release --parallel 8` reported `ninja: no work to do` before the manual check.

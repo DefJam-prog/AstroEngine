@@ -27,8 +27,12 @@ void main()
 		color.a *= u_baseColorFactor.a;
 	if (u_alphaParams.x < 0.5)
 		color.a = 1.0;
-	else if (u_alphaParams.x < 1.5 && color.a < u_alphaParams.y)
-		discard;
+	else if (u_alphaParams.x < 1.5)
+	{
+		if (color.a < u_alphaParams.y)
+			discard;
+		color.a = 1.0;
+	}
 	if (u_lightParams.x > 0.5 || u_lightParams.y > 0.5)
 	{
 		vec3 normal = normalize(v_normal);

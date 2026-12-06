@@ -10,6 +10,7 @@ struct EditorWorkspaceLayoutPlan
     float leftPaneFraction = 0.20f;
     float rightPaneFraction = 0.30f;
     float bottomPaneFraction = 0.28f;
+    float gameViewPaneFraction = 0.50f;
     float gameViewWidth = 1.0f;
     float gameViewHeight = 1.0f;
 };

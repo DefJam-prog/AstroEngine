@@ -2,12 +2,14 @@
 param(
     [Parameter(Mandatory = $true)][string] $RepositoryRoot,
     [Parameter(Mandatory = $true)][string] $DotnetRoot,
+    [Parameter(Mandatory = $true)][string] $ManagedSidecar,
     [Parameter(Mandatory = $true)][string] $WorkParent
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $RepositoryRoot 'tools/csharp/AstroCSharpProjectBuild.psm1') -Force
+$managedSidecarHash = (Get-FileHash -LiteralPath $ManagedSidecar -Algorithm SHA256).Hash.ToLowerInvariant()
 
 function Assert([bool] $Condition, [string] $Message)
 {
@@ -37,17 +39,22 @@ function Invoke-BuilderCli([string[]] $Arguments)
     return [pscustomobject]@{ ExitCode = $process.ExitCode; StdOut = $stdoutTask.GetAwaiter().GetResult(); StdErr = $stderrTask.GetAwaiter().GetResult() }
 }
 
-function New-Fixture([string] $Root, [string] $Name, [string] $SdkVersion)
+function New-Fixture([string] $Root, [string] $Name, [string] $SdkVersion, [string] $Sidecar)
 {
     $project = Join-Path $Root $Name
     [System.IO.Directory]::CreateDirectory((Join-Path $project '.astro')) | Out-Null
     [System.IO.Directory]::CreateDirectory((Join-Path $project 'Scripts')) | Out-Null
+    $sidecarPath = Join-Path $project 'Scripts/References/AstroEngine.CSharpSample.Dependency.dll'
+    [System.IO.Directory]::CreateDirectory((Split-Path -Parent $sidecarPath)) | Out-Null
+    [System.IO.File]::Copy($Sidecar, $sidecarPath, $false)
+    $sidecarHash = (Get-FileHash -LiteralPath $sidecarPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $manifest = @{
         schemaVersion = 1
         sdkVersion = $SdkVersion
         targetFramework = 'net10.0'
         assemblyName = 'FixtureScripts'
         scriptBindings = @(@{ sourcePath = 'Scripts/Player.cs'; managedTypeName = 'Fixture.Actor' })
+        managedReferences = @(@{ path = 'Scripts/References/AstroEngine.CSharpSample.Dependency.dll'; sha256 = $sidecarHash })
     } | ConvertTo-Json
     [System.IO.File]::WriteAllText((Join-Path $project '.astro/csharp-build.json'), $manifest, [System.Text.UTF8Encoding]::new($false))
     $source = 'namespace Fixture; public static class Actor { public static int Value => 1; }'
@@ -64,7 +71,7 @@ try
     $dotnetExe = Join-Path $DotnetRoot 'dotnet.exe'
     $sdkVersion = (& $dotnetExe --version).Trim()
     if ($LASTEXITCODE -ne 0) { throw 'Unable to query the local .NET SDK version.' }
-    $firstProject = New-Fixture $testRoot 'Fixture-A - проект' $sdkVersion
+    $firstProject = New-Fixture $testRoot 'Fixture-A - проект' $sdkVersion $ManagedSidecar
     $firstBuild = Invoke-BuilderCli @('-ProjectRoot', $firstProject, '-DotnetRoot', $DotnetRoot)
     Assert ($firstBuild.ExitCode -eq 0) "Initial CLI build failed: $($firstBuild.StdErr)`n$($firstBuild.StdOut)"
     $assemblyMatch = [regex]::Match($firstBuild.StdOut, '(?m)^Assembly: (.+)$')
@@ -75,10 +82,15 @@ try
     $firstStateBytes = [System.IO.File]::ReadAllBytes($statePath)
     $fresh = Test-AstroCSharpProjectBuild $firstProject $DotnetRoot
     Assert $fresh.Fresh "Fresh build was not recognized: $($fresh.Reason)"
+    Assert ($fresh.State.managedDependencies.Count -eq 1) 'Fresh build state did not record its managed sidecar.'
+    $freshSidecarRelative = ([string]$fresh.State.managedDependencies[0].path).Replace('/', '\')
+    $freshSidecar = Join-Path $firstProject $freshSidecarRelative
+    Assert (Test-Path -LiteralPath $freshSidecar -PathType Leaf) 'Managed sidecar was not staged beside the primary assembly.'
+    Assert ((Get-FileHash -LiteralPath $freshSidecar -Algorithm SHA256).Hash.ToLowerInvariant() -eq $managedSidecarHash) 'Staged sidecar hash did not match the pinned project reference.'
     $freshCli = Invoke-BuilderCli @('-ProjectRoot', $firstProject, '-DotnetRoot', $DotnetRoot, '-Check')
     Assert ($freshCli.ExitCode -eq 0) "Fresh CLI check returned $($freshCli.ExitCode): $($freshCli.StdErr)"
 
-    $secondProject = New-Fixture $testRoot 'Fixture-B' $sdkVersion
+    $secondProject = New-Fixture $testRoot 'Fixture-B' $sdkVersion $ManagedSidecar
     $secondBuild = Invoke-AstroCSharpProjectBuild $secondProject $DotnetRoot $RepositoryRoot
     Assert ($secondBuild.ExitCode -eq 0) "Repeat build failed: $($secondBuild.Message)"
     $firstHash = (Get-FileHash -LiteralPath $firstBuildAssemblyPath -Algorithm SHA256).Hash

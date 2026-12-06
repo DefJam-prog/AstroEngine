@@ -49,8 +49,10 @@ if(ASTRO_BUILD_CSHARP_RUNTIME)
     set_target_properties(astro_runtime_csharp PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(astro_runtime_csharp PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
 
-    if(BUILD_TESTING)
-        add_subdirectory(${PROJECT_SOURCE_DIR}/samples/csharp_runtime ${CMAKE_CURRENT_BINARY_DIR}/csharp_sample)
+    add_subdirectory(${PROJECT_SOURCE_DIR}/samples/csharp_runtime ${CMAKE_CURRENT_BINARY_DIR}/csharp_sample)
+    if(BUILD_TESTING AND NOT TARGET astro_csharp_metadata_validator)
+        add_subdirectory("${PROJECT_SOURCE_DIR}/tools/csharp/metadata-validator"
+            "${CMAKE_BINARY_DIR}/tools/csharp/metadata-validator")
     endif()
 endif()
 

@@ -17,7 +17,8 @@ int main()
     const auto wide = EditorWorkspaceLayoutPolicy::calculate(1920, 1040);
     if (wide.windowWidth != 1100 || wide.windowHeight != 720 || wide.compact
         || !near(wide.leftPaneFraction, 0.23f) || !near(wide.rightPaneFraction, 0.25f)
-        || !near(wide.bottomPaneFraction, 0.32f) || !near(wide.gameViewWidth, 520.0f)
+        || !near(wide.bottomPaneFraction, 0.32f) || !near(wide.gameViewPaneFraction, 0.50f)
+        || !near(wide.gameViewWidth, 520.0f)
         || !near(wide.gameViewHeight, 560.0f))
     {
         std::fputs("Wide workspace did not preserve the standard layout\n", stderr);
@@ -27,9 +28,21 @@ int main()
     const auto compact = EditorWorkspaceLayoutPolicy::calculate(864, 1488);
     if (compact.windowWidth != 864 || compact.windowHeight != 720 || !compact.compact
         || !near(compact.leftPaneFraction, 0.20f) || !near(compact.rightPaneFraction, 0.2777778f)
-        || !near(compact.bottomPaneFraction, 0.28f))
+        || !near(compact.bottomPaneFraction, 0.28f) || !near(compact.gameViewPaneFraction, 0.55f))
     {
         std::fputs("Compact workspace did not select compact dock proportions\n", stderr);
+        return 1;
+    }
+
+    const auto projectedGameViewWidth = [](const astro::editor::EditorWorkspaceLayoutPlan& plan)
+    {
+        const float centerFraction = (1.0f - plan.leftPaneFraction)
+            * (1.0f - plan.rightPaneFraction);
+        return static_cast<float>(plan.windowWidth) * centerFraction * plan.gameViewPaneFraction;
+    };
+    if (projectedGameViewWidth(compact) < 265.0f || projectedGameViewWidth(wide) < 295.0f)
+    {
+        std::fputs("Docked Game View is too narrow in compact or wide layout\n", stderr);
         return 1;
     }
 

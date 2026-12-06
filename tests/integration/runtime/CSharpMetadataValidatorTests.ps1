@@ -2,7 +2,14 @@ param(
     [Parameter(Mandatory = $true)][string]$RepositoryRoot,
     [Parameter(Mandatory = $true)][string]$DotnetRoot,
     [Parameter(Mandatory = $true)][string]$ValidatorProject,
-    [Parameter(Mandatory = $true)][string]$WorkParent
+    [Parameter(Mandatory = $true)][string]$WorkParent,
+    [string]$NativeGameTestWorker,
+    [string]$GameTestAssembly,
+    [string]$GameTestManagedDependency,
+    [string]$GameTestRuntimeConfig,
+    [string]$GameTestScene,
+    [string]$GraphicsProbeLibrary,
+    [string]$NativeProcessProbe
 )
 
 $ErrorActionPreference = 'Stop'
@@ -147,8 +154,41 @@ try {
     $listener.Start()
     try {
         $port = ([Net.IPEndPoint]$listener.LocalEndpoint).Port
-        $probe = Invoke-JsonProcess $dotnet (@($validator) + @('--probe', '--dotnet-root', $DotnetRoot, '--outside-file', $outsidePath, '--port', "$port"))
-        Assert-True ($probe.ExitCode -eq 0 -and $probe.Json.outsideFileDenied -and $probe.Json.networkDenied) "AppContainer did not deny file and loopback access: $($probe.Stdout) $($probe.Stderr)"
+        $probeArgs = @($validator) + @('--probe', '--dotnet-root', $DotnetRoot, '--outside-file', $outsidePath, '--port', "$port")
+        if (-not [string]::IsNullOrWhiteSpace($GraphicsProbeLibrary)) {
+            $probeArgs += @('--graphics-library', [IO.Path]::GetFullPath($GraphicsProbeLibrary))
+        }
+        $probe = Invoke-JsonProcess $dotnet $probeArgs
+        Assert-True ($probe.ExitCode -eq 0 -and $probe.Json.outsideFileDenied -and $probe.Json.networkDenied -and $probe.Json.temporaryProfileEnvironment) "AppContainer did not deny file/network access or profile variables were not redirected: $($probe.Stdout) $($probe.Stderr)"
+        if (-not [string]::IsNullOrWhiteSpace($NativeProcessProbe)) {
+            $nativeChild = Invoke-JsonProcess $dotnet (@($validator) + @('--native-process-probe',
+                '--dotnet-root', $DotnetRoot, '--native-executable', [IO.Path]::GetFullPath($NativeProcessProbe),
+                '--outside-file', $outsidePath, '--port', "$port"))
+            $childResult = $nativeChild.Json.nativeProcessProbe
+            Assert-True ($nativeChild.ExitCode -eq 0 -and $nativeChild.Json.status -eq 'ok' -and $null -ne $childResult) "AppContainer native child probe failed: $($nativeChild.Stdout) $($nativeChild.Stderr)"
+            Assert-True ($childResult.appContainer -and $childResult.job -and $childResult.outsideFileDenied -and $childResult.networkDenied) 'Native child did not prove inherited AppContainer/Job restrictions and denied file/network access.'
+            Assert-True ($childResult.hangMarkerObserved -and $childResult.timedOut -and $childResult.childTerminated) 'Native hanging child timeout and termination were not verified.'
+            Assert-True ($nativeChild.Json.temporaryArtifactsRemoved -eq $true) 'Native child probe temporary worker artifacts were not removed.'
+            Assert-True (-not $listener.Pending()) 'Native AppContainer child reached the local TCP listener.'
+            Write-Output 'AppContainer native child: AppContainer/Job inherited, outside file and loopback denied, controlled hang terminated, temporary artifacts removed.'
+        }
+        Assert-True ($probe.Json.graphicsProbe.attempted -and $probe.Json.graphicsProbe.hResult) "AppContainer D3D11 probe did not return a bounded device-creation result: $($probe.Stdout) $($probe.Stderr)"
+        Write-Output "AppContainer D3D11 probe: created=$($probe.Json.graphicsProbe.deviceCreated), HRESULT=$($probe.Json.graphicsProbe.hResult), featureLevel=$($probe.Json.graphicsProbe.featureLevel)"
+        if (-not [string]::IsNullOrWhiteSpace($GraphicsProbeLibrary)) {
+            Assert-True ($probe.Json.graphicsProbe.deviceCreated -and $probe.Json.graphicsProbe.hResult -eq '0x00000000') "D3D11 device creation did not succeed inside AppContainer: $($probe.Stdout) $($probe.Stderr)"
+            Assert-True ($probe.Json.graphicsProbe.nativeStatus -eq 'ok' -and $probe.Json.graphicsProbe.nativeStage -eq 'complete' -and $probe.Json.graphicsProbe.nativeRenderer) "SDL/BGFX sandbox smoke did not complete successfully: $($probe.Stdout) $($probe.Stderr)"
+            Assert-True ($probe.Json.graphicsProbe.readbackVerified -eq $true) "D3D11 staging-texture readback did not match the known pixel pattern: $($probe.Stdout) $($probe.Stderr)"
+            Assert-True ($probe.Json.graphicsProbe.bgfxReadbackVerified -eq $true) "BGFX framebuffer blit/readback did not match the known clear color: $($probe.Stdout) $($probe.Stderr)"
+            Assert-True ($probe.Json.graphicsProbe.failureDiagnosticVerified -eq $true) "BGFX pixel-mismatch failure path did not return its explicit diagnostic: $($probe.Stdout) $($probe.Stderr)"
+            Assert-True ($probe.Json.temporaryArtifactsRemoved -eq $true) "The supervisor did not confirm removal of temporary worker files: $($probe.Stdout) $($probe.Stderr)"
+            Write-Output "AppContainer SDL/BGFX probe: stage=$($probe.Json.graphicsProbe.nativeStage), renderer=$($probe.Json.graphicsProbe.nativeRenderer), D3D11 readback=verified, BGFX framebuffer readback=verified, mismatch diagnostic=verified, worker temp cleanup=$($probe.Json.temporaryArtifactsRemoved)"
+            $graphicsTimeout = Invoke-JsonProcess $dotnet (@($validator) + @('--graphics-timeout-probe',
+                '--dotnet-root', $DotnetRoot, '--graphics-library', [IO.Path]::GetFullPath($GraphicsProbeLibrary)))
+            Assert-True ($graphicsTimeout.ExitCode -eq 0 -and $graphicsTimeout.Json.status -eq 'terminated') "The hung AppContainer graphics worker was not terminated by its Job Object timeout: $($graphicsTimeout.Stdout) $($graphicsTimeout.Stderr)"
+            Assert-True ($graphicsTimeout.Json.graphicsProbeHangEntered -eq $true) "The graphics worker timeout was accepted without a marker written after BGFX initialization: $($graphicsTimeout.Stdout) $($graphicsTimeout.Stderr)"
+            Assert-True ($graphicsTimeout.Json.temporaryArtifactsRemoved -eq $true) "The supervisor left temporary graphics-worker artifacts after timeout: $($graphicsTimeout.Stdout) $($graphicsTimeout.Stderr)"
+            Write-Output "AppContainer SDL/BGFX timeout: post-init marker verified, worker terminated by Job Object, temporary artifacts removed=$($graphicsTimeout.Json.temporaryArtifactsRemoved)"
+        }
         Assert-True (-not $listener.Pending()) 'AppContainer reached the local TCP listener.'
     }
     finally { $listener.Stop() }
@@ -156,7 +196,27 @@ try {
     $timeout = Invoke-JsonProcess $dotnet (@($validator) + @('--timeout-probe', '--dotnet-root', $DotnetRoot))
     Assert-True ($timeout.ExitCode -eq 0 -and $timeout.Json.status -eq 'terminated') "Timed worker was not terminated as expected: $($timeout.Stdout) $($timeout.Stderr)"
 
-    Write-Output 'PASS: single and batch binding inspection, Unicode type name, wrong signature, missing type, malformed/oversized PE, no initializer execution, AppContainer file/network denial, and timeout termination.'
+    $gameTestInputs = @($NativeGameTestWorker, $GameTestAssembly, $GameTestManagedDependency, $GameTestRuntimeConfig, $GameTestScene)
+    if ($gameTestInputs.Where({ -not [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
+        Assert-True ($gameTestInputs.Where({ [string]::IsNullOrWhiteSpace($_) }).Count -eq 0) 'All sandbox game-test inputs must be supplied together.'
+        $gameTest = Invoke-JsonProcess $dotnet (@($validator) + @('game-test', $DotnetRoot,
+            $NativeGameTestWorker, $GameTestAssembly, $GameTestRuntimeConfig, $GameTestScene,
+            'AstroEngine.CSharpSample.SceneMotion', '81001', '3', '1', $GameTestManagedDependency,
+            (Get-FileHash -LiteralPath $GameTestManagedDependency -Algorithm SHA256).Hash.ToLowerInvariant()))
+        $result = $gameTest.Json.gameTest
+        Assert-True ($gameTest.ExitCode -eq 0 -and $gameTest.Json.status -eq 'ok' -and $null -ne $result) "Sandbox gameplay worker failed: $($gameTest.Stdout) $($gameTest.Stderr)"
+        Assert-True ($result.appContainer -and $result.job -and $result.steps -eq 3) 'Gameplay child did not prove AppContainer and Job Object inheritance.'
+        Assert-True ([Math]::Abs($result.position[0] - 4.3) -lt 1e-8 -and [Math]::Abs($result.position[1] - 2.0) -lt 1e-8 -and [Math]::Abs($result.position[2] - 3.0) -lt 1e-8) 'C# OnCreate, three fixed steps, and OnDestroy did not produce the expected Scene Transform.'
+        $sceneHash = (Get-FileHash -LiteralPath $GameTestScene -Algorithm SHA256).Hash
+        $missingEntity = Invoke-JsonProcess $dotnet (@($validator) + @('game-test', $DotnetRoot,
+            $NativeGameTestWorker, $GameTestAssembly, $GameTestRuntimeConfig, $GameTestScene,
+            'AstroEngine.CSharpSample.SceneMotion', '81002', '3', '1', $GameTestManagedDependency,
+            (Get-FileHash -LiteralPath $GameTestManagedDependency -Algorithm SHA256).Hash.ToLowerInvariant()))
+        Assert-True ($missingEntity.ExitCode -ne 0 -and $missingEntity.Json.status -eq 'error') 'Sandbox worker accepted an entity absent from the staged Scene.'
+        Assert-True ((Get-FileHash -LiteralPath $GameTestScene -Algorithm SHA256).Hash -eq $sceneHash) 'Sandbox gameplay test modified its source Scene fixture.'
+    }
+
+    Write-Output 'PASS: single and batch binding inspection, Unicode type name, wrong signature, missing type, malformed/oversized PE, no initializer execution, AppContainer file/network denial, temporary worker profile redirection, metadata and graphics timeout termination with cleanup, and (when configured) native child inheritance and C# gameplay lifecycle.'
 }
 finally {
     if (Test-Path $testRoot) { Remove-Item -LiteralPath $testRoot -Recurse -Force }

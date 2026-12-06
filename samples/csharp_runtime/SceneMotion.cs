@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using AstroEngine.CSharpSample.Dependency;
 
 namespace AstroEngine.CSharpSample;
 
@@ -96,6 +97,7 @@ public static class SceneMotion
     [UnmanagedCallersOnly]
     public static int FixedUpdate(IntPtr payload, int payloadSize)
     {
+        Console.WriteLine("C# шаг обновления сцены");
         if (payload == IntPtr.Zero || payloadSize != Marshal.SizeOf<SceneMotionPayload>())
             return 1;
 
@@ -120,7 +122,7 @@ public static class SceneMotion
             if (transform.StructSize != Marshal.SizeOf<ScriptTransformV1>() || transform.ApiVersion != 1)
                 return 5;
 
-            transform.PositionX += state.FixedDeltaSeconds;
+            transform.PositionX += SceneMotionDependency.Step(state.FixedDeltaSeconds);
             status = Marshal.GetDelegateForFunctionPointer<SetTransformCallback>(api.SetTransform)(
                 api.UserData, state.EntityId, ref transform);
             if (status != 0)

@@ -26,6 +26,7 @@ EditorWorkspaceLayoutPlan EditorWorkspaceLayoutPolicy::calculate(const int workA
         // Keep the center viewport near the existing width while moving some
         // room from Hierarchy to the Inspector/Project tab group.
         plan.rightPaneFraction = 0.2777778f;
+        plan.gameViewPaneFraction = 0.55f;
     }
     plan.gameViewWidth = static_cast<float>(std::min(520, std::max(1, plan.windowWidth - 32)));
     plan.gameViewHeight = static_cast<float>(std::min(560, std::max(1, plan.windowHeight - 96)));

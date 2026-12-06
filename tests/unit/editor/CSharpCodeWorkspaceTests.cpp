@@ -3,7 +3,11 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
 
 namespace
 {
@@ -11,6 +15,11 @@ int failures{};
 void check(bool condition, const char* message)
 {
     if (!condition) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
+}
+std::string read(const std::filesystem::path& path)
+{
+    std::ifstream input(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
 }
 }
 
@@ -33,17 +42,50 @@ int main()
         "preserves UTF-8 and begins clean");
     workspace.setText(workspace.text() + "// changed\n");
     check(workspace.dirty(), "tracks unsaved edits");
+#if !defined(_WIN32)
+    struct stat modeBefore {};
+    const auto sourceFile = root / "Scripts" / "Игрок" / "Движение.cs";
+    const bool modeBeforeAvailable = ::stat(sourceFile.c_str(), &modeBefore) == 0;
+    check(modeBeforeAvailable, "inspects the source permissions before atomic save");
+#endif
     check(static_cast<bool>(workspace.save()) && !workspace.dirty(), "saves and clears dirty state");
+#if !defined(_WIN32)
+    struct stat modeAfter {};
+    check(modeBeforeAvailable && ::stat(sourceFile.c_str(), &modeAfter) == 0
+        && (modeBefore.st_mode & 0777) == (modeAfter.st_mode & 0777),
+        "atomic POSIX save preserves the existing source permission bits");
+#endif
+    int leftoverTemporaryFiles = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(root / "Scripts" / "Игрок"))
+        if (entry.path().filename().string().find(".astro-tmp-") != std::string::npos)
+            ++leftoverTemporaryFiles;
+    check(leftoverTemporaryFiles == 0, "successful save leaves no temporary C# source file");
     CSharpCodeWorkspace reopened;
     check(static_cast<bool>(reopened.open(root, std::filesystem::path("Игрок") / "Движение.cs"))
         && reopened.text().find("// changed") != std::string::npos, "reopens saved content");
+    CSharpCodeWorkspace staleWorkspace;
+    check(static_cast<bool>(staleWorkspace.open(root, std::filesystem::path("Игрок") / "Движение.cs")),
+        "opens a second editor snapshot before a concurrent file update");
+    const std::string concurrentSource = "// newer external edit\nclass PlayerV2 {}\n";
+    {
+        std::ofstream source(root / "Scripts" / "Игрок" / "Движение.cs", std::ios::binary | std::ios::trunc);
+        source << concurrentSource;
+    }
+    staleWorkspace.setText("// stale editor buffer\nclass PlayerV1 {}\n");
+    check(!staleWorkspace.saveIfUnchanged(staleWorkspace.savedText()),
+        "reject save when disk content changed after the workspace snapshot");
+    check(read(root / "Scripts" / "Игрок" / "Движение.cs") == concurrentSource,
+        "preserve the newer external C# file instead of overwriting it");
     check(!workspace.open(root, ".. /outside.cs"), "rejects malformed external path");
     check(!workspace.open(root, "../outside.cs"), "rejects traversal");
     check(!workspace.open(root, "readme.txt"), "rejects non-C# file");
     check(static_cast<bool>(workspace.create(root, std::filesystem::path("Новый") / "Скрипт.cs")),
         "creates a new UTF-8 C# source file");
-    check(std::filesystem::exists(root / "Scripts" / "Новый" / "Скрипт.cs"), "creates nested file under Scripts");
+    const auto newScript = root / "Scripts" / "Новый" / "Скрипт.cs";
+    check(std::filesystem::exists(newScript), "creates nested file under Scripts");
+    { std::ofstream source(newScript, std::ios::binary | std::ios::trunc); source << "keep existing bytes\n"; }
     check(!workspace.create(root, std::filesystem::path("Новый") / "Скрипт.cs"), "refuses to replace an existing script");
+    check(read(newScript) == "keep existing bytes\n", "duplicate script creation leaves existing bytes unchanged");
     {
         std::ofstream invalid(root / "Scripts" / "invalid.cs", std::ios::binary);
         invalid.put(static_cast<char>(0xff));

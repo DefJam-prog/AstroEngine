@@ -1,5 +1,164 @@
 # Слои архитектуры и контракты
 
+## Platform-specific Scene View shader generation (09.116)
+
+Linux Vulkan shader compilation is described by `cmake/AstroEditorShaderTargets.cmake`, which generates the same ten Scene View, ImGui, cube and stencil SPIR-V files into the build tree. Windows retains its existing DXBC/HLSL plus Vulkan SPIR-V shader path. A separate WSL fixture builds the Linux target and verifies all outputs; their SHA-256 values match the existing 09.110 manual Linux shader build. This validates shader generation only. The Editor target remains Windows-gated and Linux Editor startup/runtime is not enabled. See D399 and [09.116 report](reports/09.116-linux-editor-shader-cmake.md).
+
+## SDL Vulkan surface diagnostics (09.115)
+
+The Vulkan format diagnostic creates a separate query instance using the exact instance extensions reported by SDL, then asks SDL to create/destroy the surface for the same `SDL_WINDOW_VULKAN` window used by the Editor. It matches the device reported by BGFX capabilities using BGFX's 16-bit vendor/device fields (Vulkan implementations can report wider vendor IDs). The WSLg X11 integration confirmed the selected `llvmpipe` device and `VK_FORMAT_B8G8R8A8_UNORM`. This validates the SDL surface path on Windows and X11 but does not port Editor CMake, Win32 services, shaders, or Wayland/macOS/mobile. See D398 and [09.115 report](reports/09.115-sdl-vulkan-surface-diagnostic.md).
+
+## SDL→BGFX native window bridge (09.114)
+
+`SdlBgfxWindowContext` is the tested boundary between SDL's platform properties and BGFX swap-chain handles. It accepts a non-null Win32 HWND as `nwh` with no display handle, or a non-null X11 `Display*` plus positive X11 `Window` ID as `ndt`/`nwh`. Missing handles and other SDL video drivers fail with a diagnostic; Wayland is deliberately unsupported. The Editor now uses this adapter, and creates Vulkan-selected SDL windows with `SDL_WINDOW_VULKAN`. Windows HWND/default+D3D11 and Vulkan Editor smokes pass; a standalone WSLg X11/Vulkan smoke compiles this same adapter and presents two BGFX frames. This is not a Linux Editor build: its CMake stack, Vulkan surface-format diagnostic, shaders, and other Win32 services remain platform-specific. See D397 and [09.114 report](reports/09.114-sdl-bgfx-window-bridge.md).
+
+## SDL/BGFX desktop bootstrap boundary (09.113 audit)
+
+SDL supplies the logical Editor window, while BGFX needs a backend-specific native handle and, on Unix, the native display (`PlatformData::nwh`/`ndt`). The product Editor currently supplies only `SDL_PROP_WINDOW_WIN32_HWND_POINTER`; its optional Vulkan format diagnostic additionally constructs a Win32-only Vulkan surface. The isolated WSL X11 probe confirms SDL can provide an X11 `Display*` and `Window` ID and that the cached Linux BGFX Vulkan library can render through them, but no shared Editor adapter exists. Keep SDL handle extraction and BGFX `PlatformData` construction in a separately compiled/tested platform bridge. The Vulkan diagnostic surface should follow the selected SDL window mode and platform, and must query the physical device BGFX actually selected. Do not enable Linux Editor or claim Wayland/macOS/mobile support until those targets and end-to-end flows are built. See D396 and [09.113 audit](reports/09.113-sdl-bgfx-bootstrap-portability-audit.md).
+
+## POSIX C# source workspace persistence (09.112)
+
+On POSIX, `CSharpCodeWorkspace` creates a new `.cs` path with exclusive creation and saves reviewed in-editor text through a same-directory temporary file, complete-write loop, file `fsync`, atomic `rename`, and parent-directory `fsync`. The existing file's permission bits are copied to the replacement. The source snapshot check still rejects stale editor buffers before writing. The Windows implementation is unchanged. This does not preserve all extended metadata/ACLs, close hostile concurrent filesystem races, or provide a C# build/run sandbox. See D395 and [09.112 report](reports/09.112-posix-csharp-workspace-writes.md).
+
+## POSIX project-file persistence slice (09.111)
+
+The portable Editor project-file module keeps platform calls behind compile-time branches. On POSIX, project and settings data are written to exclusive same-directory temporary files with mode `0600`; data and the containing directory are synced before success. New project metadata is published with no-clobber hard-link semantics; project settings use atomic same-filesystem rename. The Windows branch retains its existing `CreateFileW` and `MoveFileExW` implementation. This boundary covers these two metadata operations only; directory-tree symlink races, arbitrary project asset I/O, and a complete non-Windows Editor are outside this slice. See D394 and [09.111 report](reports/09.111-posix-project-file-persistence.md).
+
+## Linux graphics prerequisite status (09.110)
+
+The local pinned dependency source cache has now produced Linux x64 SDL3, BGFX/BX/BIMG, and `shaderc` builds in ignored `build/` directories. An isolated WSLg smoke passed SDL X11 native-handle acquisition, BGFX Vulkan initialization, two clear frames, and orderly shutdown; all ten current Scene View/ImGui SPIR-V shader inputs also compiled. This validates only the graphics foundation. Editor bootstrap still uses Win32 window/file/C# services and Windows-specific CMake/shader rules, so `ASTRO_BUILD_EDITOR` remains unsupported on Linux. See [09.110 report](reports/09.110-linux-sdl-bgfx-vulkan-probe.md).
+
+## Current desktop platform boundary (09.108)
+
+Core, Scene, and importer targets have backend-neutral Linux test coverage, but the desktop Editor host is not yet a portable target. Its current SDL3/BGFX dependency wiring is Windows x64/MSVC-specific; `editor/main.cpp` reads the Win32 SDL HWND property and selects D3D11 by default. Windows-specific filesystem and C# worker services also remain compiled into Editor sources. The Vulkan rendering option on Windows does not by itself provide Linux window-system integration or Linux shader binaries. Keep platform services behind explicit adapters and do not claim a Linux Editor build until configure, compile, launch, project/Scene workflows, and renderer smoke pass on Linux. See [09.108 report](reports/09.108-linux-editor-portability-map.md).
+
+## Hash-bound Editor optimization patches (09.89)
+
+Native optimization proposal v1 remains limited to one bounded full replacement under `engine/runtime/` or `engine/scene/`. Version 2 is a one-hunk UTF-8 patch for the exact path `editor/main.cpp`: the entire source SHA-256 must match, the old fragment must be nonempty and occur exactly once, and both fragments are byte-counted and bounded. The MCP reader exception is 2 MiB for that single file and still passes the granted-root, regular-file, link, UTF-8 and credential checks. The C++ reader constructs the full candidate text only in memory for compatibility with the read-only preview API; the UI presents only the changed fragments. The snapshot tool reconstructs candidate bytes inside a fresh ignored snapshot and records their hash; it does not touch the live source. This narrows proposal authoring to one editor file but does not establish a safe general execution sandbox or measured performance improvement. See D373 and [09.89](reports/09.89-editor-native-patch-proposals.md).
+
+## Benchmark-backed native optimization target assessment (09.88)
+
+The current Release benchmark focuses on `editor/main.cpp` mesh preparation, where a per-frame `SceneViewSortItem` vector is sorted and a separate `unordered_map<EntityId, size_t>` is populated and queried to reconnect the sorted entry to its `DrawItem`. A possible candidate is to carry the draw-item index alongside the sort key, preserve the current ordering contract, and remove that hash map. The native proposal bridge intentionally accepts only `engine/runtime/` and `engine/scene/`, so it cannot author this measured Editor change. Do not broaden that code-execution-related proposal boundary based on performance measurements alone. No candidate file, source edit, or candidate executable was created. See D372 and [09.88](reports/09.88-optimization-candidate-assessment.md).
+
+## Fixed native child probe inside AppContainer/Job (09.87)
+
+The security integration stages one known test executable under a fixed filename into the same unique input root as the .NET worker. Its worker request accepts only that leaf name, a bounded outside-file path and a valid port; no proposal content or caller-selected program arguments are accepted. `Process.Start` runs the fixed test child inside the worker. The child reads its own token/job membership, checks file and nonblocking loopback denial, and has one controlled hang command. The worker validates the child JSON, kills and reaps the hung child, and the parent confirms temporary-root cleanup. This demonstrates one Windows inheritance path for this test executable and Job configuration. It is not a generic process launcher, sandbox certification, or proof that arbitrary native proposals are safe. See D371 and [09.87](reports/09.87-native-child-appcontainer-boundary.md).
+
+## Isolated native candidate build result (09.86)
+
+The opt-in Windows PowerShell runner accepts a snapshot root, its explicit `candidate-manifest.json`, and an existing Ninja/MSVC Release reference build. It revalidates the snapshot before configuration, after configuration and after compilation; configures a unique new build directory under repository `build/`; carries over a bounded list of Boolean feature options and local dependency roots; sets FetchContent disconnected; builds only `astro_editor`; and verifies the manifest-backed executable provenance before writing `candidate-build-result.json`. The executable is never launched. A candidate build still executes CMake and compiler/build tools under the caller's account; FetchContent's disconnected setting is not an OS network sandbox. Run only on a reviewed snapshot from trusted build files. The integration uses a controlled fixture and does not establish a real proposal build or a security boundary. See [09.86](reports/09.86-isolated-native-candidate-build.md).
+
+## Snapshot-backed build provenance (09.85)
+
+`scripts/write-optimization-build-provenance.ps1 -CandidateSnapshotManifest <snapshot>/candidate-manifest.json` validates the complete snapshot tree against its manifest before writing executable provenance. It verifies the native proposal envelope/digest, target path, base hash relation, replacement digest, candidate source hash, file count/bytes, no-reparse paths and canonical full-tree digest. In this explicit mode it never invokes Git or falls back to a parent `.git`; the output marks that Git metadata is unavailable and records the snapshot manifest digest, base tree, proposal ID and proposal digest. The manifest is unsigned, and build provenance does not prove producer identity. The mode was fixture-tested with synthetic CMake/executable metadata; no candidate was configured or built. See D369 and [09.85](reports/09.85-snapshot-build-provenance.md).
+
+## Native candidate snapshot boundary (09.84)
+
+`scripts/New-NativeCandidateSnapshot.ps1` prompts through PowerShell `ShouldProcess` before it writes a candidate; `-WhatIf` previews and `-Confirm` can make the prompt explicit. It copies current tracked and non-ignored untracked files from a Git worktree into a unique ignored `build/` candidate directory, then applies one existing hash-bound native proposal only to the copy. It rejects stale proposal bases, reparse points, unsafe paths, Windows case collisions, over 10,000 files, and snapshots above 1 GiB. Git metadata, local Codex state, generated trees, and recognized credentials are excluded. The manifest binds the proposal/replacement, copied base tree and candidate tree with SHA-256 values. The manifest is unsigned. This step does not configure, build, launch, or sandbox candidate code. See D368 and [09.84](reports/09.84-native-candidate-snapshot.md).
+
+## Graphics worker timeout and cleanup (09.83)
+
+The trusted SDL/BGFX AppContainer test has a dedicated hang mode after D3D11 renderer initialization. The parent watchdog terminates the worker Job Object, then the supervisor removes the unique per-call root and returns cleanup evidence. This verifies timeout handling for the fixed test probe; it does not extend the boundary to arbitrary native proposals. См. D367 и [09.83](reports/09.83-appcontainer-graphics-timeout.md).
+
+## BGFX readback mismatch diagnostics (09.82)
+
+The sandbox integration exercises both outcomes through the same trusted export: mode 0 checks the fixed framebuffer pixel pattern; mode 1 deliberately compares the actual clear result with an adjacent incorrect expected value. The latter must return status `error` and stage `bgfx-readback-pixel-mismatch`. The C# supervisor counts the negative probe as verified only for this exact diagnostic; an unrelated failure is not accepted. The valid render and mismatch cases each initialize and shut down BGFX inside the same bounded worker. См. D366 и [09.82](reports/09.82-bgfx-readback-failure-diagnostics.md).
+
+## BGFX offscreen framebuffer readback inside AppContainer (09.81)
+
+Trusted probe clears a 2×2 BGFX D3D11 framebuffer to a fixed gray+alpha color, blits its attached texture to a `BGFX_TEXTURE_READ_BACK` texture, then calls asynchronous `bgfx::read` with an eight-frame bound and compares 16 returned bytes. All BGFX handles are destroyed before shutdown. The worker also retains D3D11 staging readback, file/network denial and cleanup checks. This proves one offscreen clear/blit/readback path, not Editor scene output or arbitrary native execution. См. D365 и [09.81](reports/09.81-bgfx-appcontainer-readback.md).
+
+## D3D11 staging readback and temporary-root cleanup (09.80)
+
+Trusted AppContainer probe creates a bounded 2×2 `R8G8B8A8_UNORM` default texture from a fixed 16-byte pattern, copies it to a CPU-readable staging resource, maps it, and compares each pixel row using the reported pitch. The probe also reports the existing SDL/BGFX single-frame result. The supervisor now returns a cleanup flag only for this test path after its per-invocation GUID temp root is deleted. This validates D3D11 GPU-to-CPU transfer and worker cleanup; it is not BGFX backbuffer readback or a filesystem cleanup guarantee for arbitrary workers. См. D364 и [09.80](reports/09.80-appcontainer-readback-cleanup.md).
+
+## Trusted SDL/BGFX AppContainer smoke (09.79)
+
+Отдельная доверенная DLL из build target, без сцен, assets и AI proposal, загружается в ограниченный AppContainer worker. Она создаёт скрытое SDL3 окно, инициализирует BGFX Direct3D 11, отправляет один пустой кадр, затем вызывает `bgfx::shutdown` и удаляет окно. На этой Windows-машине lifecycle завершился успешно (`Direct3D 11`); рядом проверены file/network denial и родительские ограничения памяти/времени. Доказан только минимальный renderer lifecycle, не запуск Editor или произвольного native кода. См. D363 и [09.79](reports/09.79-sdl-bgfx-appcontainer-smoke.md).
+
+## D3D11 device probe inside AppContainer (09.78)
+
+Доверенный Windows worker вызвал только системный `D3D11CreateDevice` для hardware adapter, освободил COM-объекты и вернул HRESULT/feature level. На проверенной машине D3D11 device создан (feature level 11.0); независимые assertions по-прежнему подтвердили отказ во внешнем файле и loopback-соединении. Это подтверждает создание устройства, но не SDL/BGFX окно, полноэкранный rendering, безопасность GPU-ресурсов или выполнение native proposal. WARP fallback не используется. См. D362 и [отчёт 09.78](reports/09.78-d3d11-appcontainer-probe.md).
+
+## Native candidate execution boundary (09.77)
+
+Существующий AppContainer + Job Object подтверждён только для дочернего .NET metadata/game-test worker: тест отказывает во внешнем файле и loopback-соединении; worker имеет лимит памяти 512 MiB и таймаут. Эта проверка не доказывает запуск SDL/BGFX Editor и доступ GPU в AppContainer. Native optimization candidate не запускался; сохраняем отдельный execution gate до dedicated graphics sandbox probe. См. D361 и [09.77](reports/09.77-native-execution-sandbox-assessment.md).
+
+## MCP native proposal draft (09.76)
+
+MCP принимает ID, путь одного уже существующего `.cpp/.hpp` под `engine/runtime` или `engine/scene`, короткое описание и replacement. Он читает базу через явный startup read-root policy, вычисляет SHA-256 и атомарно создаёт только новый proposal в `AI/Plans`; optional expected hash отклоняет stale input. Исходник не переписывается, а proposal остаётся inert до Editor preview. См. D360 и [09.76](reports/09.76-mcp-native-proposal-writer.md).
+
+## Read-only native proposal review (09.75)
+
+Editor читает proposal только после проверки ID, allowlist пути и совпадения base SHA, затем показывает hash-проверенный исходник рядом с предложенной заменой. Отмена очищает только preview state. Этот UI не содержит подтверждения применения и не запускает сборку или программу-кандидат; эти действия остаются за отдельными будущими границами безопасности. См. D359 и [09.75](reports/09.75-native-proposal-diff-preview.md).
+
+## Инертный native optimization proposal (09.74)
+
+`NativeOptimizationProposal` — ограниченная запись одного исходника `.cpp/.hpp` под `engine/runtime` или `engine/scene`, с ID, кратким описанием, ожидаемым SHA-256 базы и UTF-8 заменой. Чтение proposal из `AI/Plans` через project-read policy дополнительно сверяет текущий исходник с base hash и возвращает точные base bytes для UI предпросмотра; исходник на диске не меняется. Это не система применения, snapshot-копирования или сборки candidate. См. D358 и [09.74](reports/09.74-native-optimization-proposal-format.md).
+
+## Контракт native optimization candidate (09.73)
+
+Нативный AI candidate должен оставаться отдельным версионированным proposal и не менять рабочее дерево при создании/предпросмотре. Review связывает его с хэшами исходников и показывает точный diff. Build и запуск candidate — отдельные подтверждаемые операции: запуск произвольного native EXE исполняет его с правами процесса, поэтому без проверенной OS-изоляции его нельзя считать безопасным AI-тестом. Pair допускается только между двумя различными Release binaries с совпадающими сценой, окружением, измерениями, поведением и визуальным baseline. Детальный контракт и открытые вопросы: [09.73](reports/09.73-native-candidate-safety-contract.md), D357.
+
+## Проверка POSIX-ветви receipt (09.72)
+
+В WSL2/Linux Release-сборке компилируется POSIX-писатель C# application receipt (`O_EXCL|O_NOFOLLOW`) и выполняются тесты чтения, round-trip и отказа при повторном ID. Это подтверждает лишь текущую Linux-ветвь; Apple Clang/macOS filesystem semantics и другие POSIX-платформы отдельно не проверены. См. [09.72](reports/09.72-linux-release-verification.md) и D356.
+
+## Квитанция подтверждённого C# proposal (09.71)
+
+После явного подтверждения в Editor `CSharpCodeChangeReview` проверяет сохранённый результат и создаёт новый файл `AI/Plans/<id>.astro-csharp-applied` в формате `ASTRO_CSHARP_APPLICATION_RECEIPT 1`. Квитанция связывает ID, путь внутри `Scripts/`, канонический SHA-256 proposal и хэши исходника до/после. Создание эксклюзивное: существующий файл не заменяется. Читатель ограничивает размер и путь через project-read policy. Квитанция unsigned и фиксирует локальные байты/действие, но не аутентифицирует пользователя или время и не доказывает причинный эффект для native benchmark. Если запись исходника состоялась, а квитанция нет, Editor сообщает об этом как о частичном результате. См. D355 и [09.71](reports/09.71-csharp-application-receipts.md).
+
+## Проверенные C# зависимости в sandbox Game Tester (09.69)
+
+Опциональный C# build manifest разрешает только явные project-local managed DLL ссылки из `Scripts/References/`. Сборщик фиксирует ожидаемые хэши в manifest, проверяет reparse-point границы, лимиты (16 DLL, 64 MiB каждая, 128 MiB всего), компилирует с этими references и публикует DLL рядом с основной сборкой в новом immutable generation. `asset-bindings.state` v2 хранит относительные пути и SHA-256; v1 читается как сборка без sidecar. AssetRegistry проверяет, что зависимости regular files в том же generation, и повторно вычисляет хэши. Только sandbox Game Tester переносит их в свою временную папку, повторно сверяет digest и запускает native worker в существующем AppContainer/Job Object. Editor Play, export и обычный C# host не получают расширенный dependency loader. Это ограниченный Windows прототип: managed DLL всё ещё исполняет недоверенный код; AppContainer/Job не являются общей сертификацией sandbox. См. D353 и [09.69](reports/09.69-csharp-game-test-managed-sidecars.md).
+
+## C# game-test case visual handoff (09.68)
+
+A C# suite case may retain only the selected entity ID and its finite start/result Transform positions, and only after the actual isolated worker reports both AppContainer and Job Object membership. The Editor draws a read-only X/Y/Z position chart and permits comparison of the matching case region against its existing project-local baseline. This is diagnostic position state, not a rendered Scene or gameplay frame. The projection is transient and is not embedded as structured state or image bytes in evidence; existing bounded case summaries/logs and visual comparison metrics retain their established serialization contract. See D352 and [09.68](reports/09.68-csharp-case-visual-state.md).
+
+## Runtime Input case visual handoff (09.67)
+
+A suite case may retain the Runtime Input provider's action states by frame only when there are at most 128 frames and each frame has 1–32 actions. This transient projection is associated with that case, drawn by the Editor as an action-by-frame chart, and available to the existing case baseline comparison. It does not execute or visualize gameplay callbacks and is omitted when these display bounds are exceeded. Persisted evidence stores only comparison metrics and provider identity. See D351 and [09.67](reports/09.67-runtime-input-case-visual-state.md).
+
+## Physics2D case visual handoff (09.66)
+
+A deterministic Physics2D suite case may carry up to the provider's existing bounded body count as transient render input: entity ID, authored start position, simulated final position, box half-extents, body type, and trigger flag. The provider publishes it only when its replay matches and does not mutate the authored Scene. The Editor draws a read-only 2D collider diagram on its UI frame thread and crops that case region for the existing visual-baseline comparison. Evidence stores comparison metrics and case identity, not body snapshots or rendered pixels. This is diagnostic geometry, not production 2D scene rendering. See D350 and [09.66](reports/09.66-physics2d-case-visual-state.md).
+
+## Visual state handoff for game-test suite cases (09.62–09.65)
+
+The Puzzle case carries its bounded final `PuzzleSnapshot`; a Campaign case carries the last successfully visited level snapshot; and a Puzzle Save/Load case carries only the snapshot returned by the real isolated SaveStore reload. Physics2D carries deterministic test-body geometry and Runtime Input carries bounded action frames. These are transient report fields consumed by the existing read-only Preview/Compare path. `recordGameTestSuiteCaseVisualResult` validates eligibility and metrics, then updates aggregate pass/fail counts. Serialized evidence v2 records provider-bound comparison metrics, never the snapshots or rendered image. C# still has no per-case visual result. See decisions D346–D351 and the [Stage 09 audit](reports/09-stage-completion-audit.md).
+
+## Automatic regression-suite Game View assertion (09.47)
+
+The Editor can opt in to capture one BGFX Game View frame after a project regression suite completes and compare it with a named read-only `Tests/AI/VisualBaselines/<id>.tga`. The comparison is folded into the suite evidence pass/fail and report log. Capture and GPU readback remain on the Editor frame thread; suite providers remain on their existing worker. This is a post-suite editor-view assertion, not a per-case render or a gameplay-state assertion: providers execute on copies and do not expose a rendered case state. A missing/invalid baseline or unavailable framebuffer fails the visual assertion. See D331 and [09.47](reports/09.47-automatic-suite-visual-check.md).
+
+## Optimization evidence digest verification (09.48)
+
+The paired benchmark writer emits a new-only SHA-256 sidecar for the exact UTF-8 report bytes. A separate bounded verifier checks the supplied digest, schema limits, fixed measurement set and any referenced TGA hashes/dimensions. This establishes byte consistency against a separately retained digest, not a trusted signature or producer identity: the pair runner has the current user's privileges, and a party able to change both files can recompute the digest. See D332 and [09.48](reports/09.48-optimization-report-integrity.md).
+
+## Project-local Game Test Suite (09.34)
+
+`GameTestSuiteRunner` composes only the already registered bounded Puzzle, campaign, Physics2D, input-map and Puzzle Save/Load providers. Its strict `Tests/AI/<id>.astro-game-test-suite` manifest contains safe scenario IDs rather than file paths or callbacks. The Editor starts the suite on the same cancellable worker used by individual AI Game Tester jobs and receives a report with case results and aggregate counts. Cancellation and ordinary per-case failure are distinct: cancellation stops the sequence, while a failed case is recorded and later cases continue. Reports identify providers that do not perform deterministic replay instead of labeling that as a replay mismatch, and retain each provider's log under a 4 KiB per-case cap. The suite does not execute project scripts, mutate the authoring Scene or provide an operating-system isolation boundary. See [AI_INTEGRATION.md](AI_INTEGRATION.md) and decisions D318–D320 in [DECISIONS.md](DECISIONS.md).
+
+## AI tester и оптимизационный review (09.4–09.18)
+
+`astro_ai_game_tester` — отдельная optional library над Puzzle и Physics2D runtime; сценарий работает на независимой копии Scene и имеет ограничение действий/шагов. `astro_ai_save_tester` использует real SaveStore/Puzzle adapter только в эксклюзивно созданном OS temporary directory, который очищает до успешного возврата. `astro_ai_runtime_tester` отдельно зависит от `RuntimeSession` и исполняет bounded frame-delta test через доверенный host fixed-step callback; target компилируется при отключённой Puzzle. `astro_ai_editor` также предоставляет `readCodexProjectFiles`: caller выдаёт конкретные относительные корни и файлы, функция проверяет canonical containment, denylist, byte budgets и ограниченный набор очевидных embedded-credential patterns; recursive enumeration отсутствует. Это in-process guardrail, не защита от TOCTOU/скомпрометированного процесса и не гарантия обнаружения всех секретов. `astro_ai_optimization_review` validates baseline/candidate measurements and behavior/visual evidence; its deterministic profile advisor receives measured geometry preparation/submission p95 from the fixed Release 3D Editor benchmark. It does not collect profiles from other systems or modify runtime/assets/project. These optional modules must not become required Core/Runtime dependencies and are not a transport/security boundary. Confirmed coverage and limits are listed in [AI_INTEGRATION.md](AI_INTEGRATION.md) and the [Stage 09 audit](reports/09-stage-completion-audit.md).
+`CodexProjectAdapter::dryRunPlan` исполняет только typed payload из текущей review allowlist и только на отдельной копии Scene; он возвращает preview Scene и созданные ID. `confirmAndApplyPlan` требует неизменённого exact Scene snapshot, заново проверяет dry-run и применяет команды через общий `CommandTransaction`: между шагами применяются только новые reversible actions, а после проверки итоговой Scene весь план попадает в один Undo/Redo history item. Ошибка до commit компенсируется откатом уже применённых шагов; при ошибке восстановления она передаётся вызывающему коду и история очищается существующим контрактом `TransactionHistory`. Вызов метода сам по себе не является согласием пользователя: его должен вызывать только UI после показа diff и явного подтверждения. Сам multi-step Editor UI пока отсутствует. Undo не переиспользует выданные stable IDs; операции восстановления компонента возвращают те же IDs при Redo.
+
+`CodexPlanReviewModel` holds one typed plan preview and binds it to caller-supplied project and Scene identities. It refuses confirmation when the active document identity changed, supports explicit cancel, and clears its state only after successful apply. It is an Editor-facing lifecycle model, not the visible multi-step diff UI or the AI plan source; Editor remains responsible for presenting changes and receiving user consent.
+
+## Runtime test log capture (Stage 09.28)
+
+The optional `runRuntimeFrameTestWithLogger` accepts a trusted host callback with an `astro::core::Logger&` scoped to that test run. Logger messages are copied into `RuntimeFrameTestReport.log`, which is already serialized by the Game Test evidence writer. The callback variant is additive; existing `runtime::FixedStep` callers keep their current signature. Capture is limited to 1,024 entries, 64 KiB total and 4 KiB per entry, and the report records when entries were dropped. This does not tap process-global output or route logs from arbitrary modules automatically. Project-authored `.astro-runtime-input-test` data cannot supply a callback, so the Editor file-based test remains an action-map test without gameplay logs. See [AI_INTEGRATION.md](AI_INTEGRATION.md), [D312](DECISIONS.md#d312--runtime-test-logs-are-bounded-and-host-supplied-stage-0928) and the [09.28 report](reports/09.28-runtime-test-log-capture.md).
+
+## Runtime Game View unlit vertex-color MASK (09.3ak)
+
+Runtime BGFX resolves a MASK base-color factor into the cached vertex data when no base-color texture is bound, then selects the untextured scene program. The smoke keeps the authored test material factor-only, starts an isolated Play copy, and requires one Runtime adapter draw, no texture submissions or cached textures, visible cyan coverage, and Game framebuffer/final-window readback including accepted alpha. This verifies the unlit Runtime MASK color route on Windows D3D11; it does not cover lit Runtime MASK or other backends. See [09.3ak report](reports/09.3ak-runtime-mask-vertex-color.md), D285.
+
+## Scene View MASK shader coverage (09.3ai–09.3aj)
+
+MASK coverage is selected per Scene View draw from lighting availability, mesh normals and whether its base color is sampled from a texture or vertex color. For a testable factor-only vertex-color case, the smoke fixture converts only its designated cached mesh to the vertex-color path; production material preparation and authored assets are unchanged. GPU acceptance is established by a per-entity shader-path submission counter plus Scene framebuffer/window readback, including alpha after cutoff. This verifies the four Scene View fragment variants on Windows D3D11; it does not establish parity for the separate Runtime BGFX renderer or other backends. See [09.3aj report](reports/09.3aj-unlit-mask-color-smoke.md), D284.
+
 ## Локальный Codex adapter (09.2)
 
 Опциональный `astro_ai_editor` зависит от `astro_scene` и использует `AIEditorApi` для read-only снимка активной загруженной сцены и каталога зарегистрированных команд. План содержит только описательные намерения, ID команд и версии схем; adapter проверяет их по текущему каталогу, но не исполняет и не сканирует файловую систему. Он не является границей безопасности. См. [AI_INTEGRATION.md](AI_INTEGRATION.md) и [D248](DECISIONS.md#d248--in-process-codex-project-context-and-plan-validation-092).
@@ -409,7 +568,7 @@ The Editor captures the enabled ScriptBehavior set against the current Scene, re
 
 # C# metadata inspection and process boundary (04.19 prototype)
 
-The Windows-only metadata-validator CLI runs `System.Reflection.Metadata` outside the Editor CLR. Its bounded request selects managed types from a single staged PE (maximum 64 MiB); the worker validates the three existing ABI v1 entry-point signatures and `UnmanagedCallersOnlyAttribute` without loading the inspected assembly. It runs in a temporary no-capability AppContainer with access only to its copied worker/runtime, selected input, and bounded response folder. A Job Object applies a 512 MiB process-memory limit and kills the worker at the request timeout. Request/response caps remain 16/32 KiB. One worker batch is bounded to 64 types and 8 KiB of UTF-8 type-name bytes; Editor permits up to 256 types in 128 KiB aggregate output. Runtime and worker files are copied for each batch; measured batching reduces process/staging overhead without adding persistent cache state or broader ACL access. See [D086](DECISIONS.md#d086--c-metadata-validation-batch-limits-0421) and [04.21 report](reports/04.21-csharp-metadata-batch-performance.md).
+The Windows-only metadata-validator CLI runs `System.Reflection.Metadata` outside the Editor CLR. Its bounded request selects managed types from a single staged PE (maximum 64 MiB); the worker validates the three existing ABI v1 entry-point signatures and `UnmanagedCallersOnlyAttribute` without loading the inspected assembly. It runs in a temporary no-capability AppContainer with access only to its copied worker/runtime, selected input, and bounded response folder. The explicit worker environment redirects user-profile paths and identity to temporary worker values instead of inheriting the Editor user's profile; Windows may still provide an AppContainer-specific `LOCALAPPDATA`, `TEMP`, and `TMP`. A Job Object applies a 512 MiB process-memory limit and kills the worker at the request timeout. Request/response caps remain 16/32 KiB. One worker batch is bounded to 64 types and 8 KiB of UTF-8 type-name bytes; Editor permits up to 256 types in 128 KiB aggregate output. Runtime and worker files are copied for each batch; measured batching reduces process/staging overhead without adding persistent cache state or broader ACL access. See [D086](DECISIONS.md#d086--c-metadata-validation-batch-limits-0421) and [04.21 report](reports/04.21-csharp-metadata-batch-performance.md).
 
 The integration test verifies file and loopback denial on this Windows machine, and a fixture whose module initializer throws proves the assembly is not initialized during metadata inspection. In 04.20 the Project panel invokes the worker only after an explicit user action and only against a fresh build plus registered bindings. The Editor runner accepts canonical outputs beneath `Library/Scripts`, rejects traversal and reparse points, and waits asynchronously; the C# build is disabled during validation. This does not certify all AppContainer/runtime attack surfaces; Microsoft explicitly says the low-level metadata reader is not designed for untrusted input. The existing in-process C# host ABI v1 remains unchanged and trusted-code-only. See [D085](DECISIONS.md#d085--project-panel-c-metadata-diagnostics-0420), [04.20 report](reports/04.20-csharp-project-metadata-diagnostics.md), [D084](DECISIONS.md#d084--windows-c-metadata-validator-worker-prototype-0419), and the [04.18 assessment](reports/04.18-csharp-metadata-isolation-assessment.md).
 
@@ -546,3 +705,115 @@ UI хранит локальный draft и snapshot выбранных Entity/T
 ### 09.3r — сброс draft при изменении группового выделения
 
 Smoke проверяет смену набора выбранных сущностей при активном Transform draft: значение очищается, UI показывает предупреждение и строит snapshot нового выделения. После возврата исходной группы редактирование начинается заново; публичные API и формат Scene не меняются. См. D266 и [09.3r report](reports/09.3r-multi-transform-selection-draft-discard.md).
+
+### 09.3s — смена состава выделения без изменения его размера
+
+Smoke заменяет выбранную пару сущностей другой парой из двух элементов при активном draft. Inspector сравнивает состав, а не только число выбранных объектов: draft сбрасывается, сообщение показывается, новый snapshot соответствует новой паре. Проверка не изменяет API сцены или команд. См. D267 и [09.3s report](reports/09.3s-multi-transform-same-count-selection.md).
+
+### 09.3t — удаление участника группового Transform
+
+Перед удалением проверяется draft для пары Entity. Smoke выполняет штатную команду `entity.delete_subtree` v1, убеждается, что оставшийся выбор очищает draft и показывает предупреждение, затем вызывает Undo. Snapshot-команда восстанавливает удалённую сущность, её стабильный Transform Component ID и значения на момент удаления. Публичные API, сериализация и модель команд не изменялись. См. D268 и [09.3t report](reports/09.3t-multi-transform-delete-selection.md).
+
+### 09.3u — удаление и восстановление поддерева
+
+В расширенной smoke сцене выбранный участник группового Transform — родитель дочерней сущности. Команда `entity.delete_subtree` удаляет оба узла; Inspector отбрасывает draft после изменения живого набора Entity ID. Undo восстанавливает родителя и потомка, их Entity/Transform Component ID, локальные значения и ссылку `child.parent`. Контракт команды и формат сцены прежние. Проверки: D269 и [09.3u report](reports/09.3u-multi-transform-subtree-delete.md).
+
+
+### 09.3v — реальный Hierarchy-контрол удаления
+
+Editor smoke отправляет SDL mouse move/down/up в центр видимой кнопки **Delete subtree** и подтверждает активацию именно зарегистрированного ImGui-контрола до проверки результата `entity.delete_subtree`. Это покрывает путь ввода до существующей типизированной команды; Command API и Scene не меняются. В тестовой сцене скрываются временные окна Open Scene, Game View и Settings, которые иначе перекрывают Hierarchy и перехватывают hit testing. После удаления проверяются сброс группового draft и Undo восстановления поддерева с исходными ID и локальными данными.
+
+### 09.3w — проверка в обычной док-раскладке
+
+В reset layout Game View получает собственную соседнюю область рядом с Visual Logic, вместо плавающего окна поверх Hierarchy или скрытой вкладки Scene View. Settings остаётся открытым и закреплённым в правой док-группе. Smoke не скрывает их и не форсирует фокус Hierarchy; если предыдущая проверка горячих клавиш открыла Open Scene, тест закрывает его настоящим нажатием на заголовок. Сохранение текущего CTest подтверждает Scene View, Game View и групповой Transform сценарии при этой раскладке.
+
+### 09.3x — нижняя док-область с измеряемыми пропорциями
+
+`EditorWorkspaceLayoutPlan::gameViewPaneFraction` задаёт долю Game View внутри нижнего центрального dock node: 55% compact и 50% wide. Unit test рассчитывает ожидаемую ширину из фактических пропорций левой/правой панелей. Workspace smoke считывает ImGui dock node после layout и проверяет минимальную ширину/высоту, отсутствие пересечения Game View с Hierarchy и минимальную ширину Visual Logic. Compact/HiDPI-request тесты также выполняются без изменения системных параметров дисплея.
+
+### 09.3z — граница экранного состава pixel-readback smoke
+
+Сопоставление BGFX Scene View framebuffer с захватом окна должно исключать временные ImGui overlays, которых нет в текстуре Scene View. Например, help tooltip при наведении не является частью framebuffer и может закрыть его участок в screen capture. В smoke скрывается только этот tooltip; интерактивный Editor оставляет его включённым. При несовпадении тест логирует viewport coordinates и рядные/точечные samples, чтобы отличать UI overlay от проблемы формата, ориентации или цвета. Пороги и данные рендерера не подменяются.
+
+### 09.3aa — DPI-проверка AI Transform review
+
+Сценарий подтверждения AI Transform diff должен помещаться в тестовом окне и при увеличенном системном масштабе ImGui. Высота окна в специальном smoke режиме составляет 1000 логических единиц; это не меняет обычную раскладку редактора, команды и модель сцены.
+
+### 09.3ab — раздельные временные каталоги Editor smoke
+
+Имена временных project fixtures сочетают SDL ticks и `std::chrono::steady_clock`, чтобы разные процессы не выбирали один и тот же оставшийся каталог после повторного запуска SDL. Если путь всё же занят, создание проекта завершается диагностикой и не перезаписывает содержимое. Очистка выполняется штатно только после успешного создания собственного проекта.
+
+### 09.3ac — предусловие реального mixed-DPI window smoke
+
+`editor.window_mixed_dpi.sdl.smoke` выполняет переход окна, только если SDL обнаружил минимум два дисплея с различным content scale. При одинаковом scale smoke возвращает специальный skip code 77 до перемещения окна; он не меняет настройки Windows. Текущие два SDL дисплея имеют scale 1.0, поэтому на этой конфигурации проверяется корректное обнаружение отсутствующего предусловия, но не переход между масштабами.
+
+### 09.3ad — реальный переход окна между scale 1.0 и 1.25
+
+На время smoke Windows display 3 был установлен на 125% при основном display 2 на 100%; SDL сообщил пару `1@1.0` и `2@1.25`. Окно прошло переход к целевому дисплею и обратно, `EditorUiScalePolicy` применил 1.25 и восстановил 1.0. Исходное значение 100% восстановлено после теста.
+
+### 09.3ae — Release-регрессия на Windows scale 125%
+
+Полный Release CTest при реальном масштабе основного дисплея 125% дал 130 passed и 3 failed из 133. Все три отказа — точное сравнение framebuffer Scene View для mask cutoff / mip boundary; при 100% эти же проверки прошли 3/3. Не менять допуск сравнения по результату одного DPI-прогона: сначала локализовать различие между BGRA readback и экранным sample при `displayScale=1.25`. После теста основной экран возвращён к 100%. Полный CTest при восстановленном 100% не запускался.
+
+### 09.3af — альфа-контракт MASK при композиции Scene View
+
+Точечные пробы подтвердили геометрически совпадающие окна/backbuffer (`1100×720`) и target/viewport (`596×354` target против `596×353` rectangle), при `displayScale=1.25`, `pixelDensity=1`. На точке ровно на MASK cutoff target сохраняет `BGRA 255,0,255,128`; после вывода Scene View через ImGui снимок имеет `147,19,147,191`. Все четыре fragment shader ветки MASK отбрасывают только alpha ниже cutoff и оставляют alpha прошедшего фрагмента как входное значение. Это нарушает контракт бинарной маски при последующем альфа-смешивании Scene View; при scale 100% дефект остаётся, но выбранная сетка сравнений даёт 758/768, а при 125% — 756/768 и пересекает установленный порог. Следующий шаг — отдельное исправление alpha output для прошедших MASK фрагментов с тестом Scene View и runtime пути. Порог не менять.
+
+### 09.3ag — контракт вывода alpha для MASK
+
+Во всех четырёх BGFX fragment shader путях (lit/unlit, textured/vertex-color) режим MASK отбрасывает фрагмент, если sampled alpha ниже cutoff, и устанавливает выходную alpha в `1.0` для оставшихся фрагментов. Это соответствует бинарному покрытию MASK при последующей композиции Scene View/Game View. Opaque и BLEND ветки, формат сцены и публичный API не изменялись. Scene/Game readback тесты контролируют alpha отдельно от RGB.
+
+### 09.3ah — границы проверки MASK shader variants
+
+MASK output alpha fix реализован во всех четырёх fragment shader. Существующая Scene View fixture использует glTF без NORMAL, а Runtime Game View mask fixture также не включает нормали и освещение. По условию выбора программы в `SceneViewTarget` и `BgfxSceneRenderer` эти тесты проверяют unlit ветви: vertex-color для factor-only материала и textured для материала с base-color texture. Lit textured и lit vertex-color с MASK cutoff не подтверждены этим тестовым набором. Они остаются production shader paths, но не заявляются как визуально smoke-tested до отдельного fixture с NORMAL и активным DirectionalLight3D.
+### Статус проверки lit MASK shader paths
+
+BGFX выбирает lit программу при наличии нормалей и активного света; textured/untextured вариант зависит от состояния материала в кэше Scene View. Factor-only материал преобразуется в 1×1 texture. Lit MASK smoke требуют точного shader-path submission и alpha/readback подтверждения, а не одного счётчика; эти критерии прошли в 09.3ai на Windows D3D11. См. D283. Unlit vertex-color MASK остаётся без отдельного GPU smoke.
+
+## AI test evidence
+
+The optional `astro_ai_game_tester` owns versioned report serialization and bounded project-local persistence. The Editor supplies a completed provider report only after the user requests export, and the writer limits output to `<project>/.astro/AIReports`. Provider reports remain independent of authored Scene/Assets and are not a security attestation. Full capture of Runtime frames, screenshots, and engine-wide logs remains a separate capability gap; see [AI Integration](AI_INTEGRATION.md) and [D297](DECISIONS.md#d297-game-tester-evidence-is-an-explicit-project-local-export-0914).
+
+After 09.58, the Game Test evidence envelope remains v1 unless a regression suite contains a visual comparison. Such suites use envelope v2 to persist metrics for the exact Puzzle scenario; the Editor's explicit Save action serializes the updated suite result. `parseGameTestEvidence` provides a bounded syntax-level reader for v1/v2 files and preserves ordered duplicate/unknown fields, but does not restore provider-specific report objects or migrate data. `readGameTestEvidence` adds read-only access for one canonical report path under the current project's `.astro/AIReports`; it does not follow final file symlinks or read attachments. Pixel buffers and Puzzle snapshots are not embedded. See [FILE_FORMATS.md](FILE_FORMATS.md#game-test-evidence-v1-and-v2-0958), D342, D344, and D345.
+
+## Isolated managed gameplay test worker (09.44)
+
+The optional Windows C# host exposes `loadManagedComponent` for a staged artifact only. The metadata-validator supervisor creates a temporary no-capability AppContainer and Job Object, and a native child verifies that both restrictions are present before loading the assembly. It loads a Scene copy, invokes the existing fixed-step lifecycle adapter, and returns bounded transform evidence. The normal Editor `loadScriptAsset` route still resolves a registered, current build through `AssetRegistry`; this worker is not wired into Editor Play or the AI Game Tester panel. It currently stages one assembly without arbitrary sidecar dependencies. See [D328](DECISIONS.md#d328-run-c-gameplay-smoke-only-in-a-bounded-appcontainer-child-stage-0944) and [report 09.44](reports/09.44-sandboxed-csharp-game-test.md).
+# Stage 09 — typed Codex plan review boundary (09.20)
+
+The Editor can read exactly one UTF-8 `.astro-codex-plan` from the open project's `AI/Plans` tree through the existing explicit-root `readCodexProjectFiles` policy. A bounded versioned parser creates only typed plan payloads; the existing Codex allowlist and dry-run remain responsible for command/schema validation. The editor displays the reviewed summary, steps, and Scene changes from the dry-run snapshot. A separate confirmation event applies the already reviewed plan as one transaction; cancel discards it. Project and Scene identities are checked again at confirmation.
+
+The plan reader is in-process policy, not an OS sandbox, and does not send files to Codex or a network. Plan generation/transport, broad capability enforcement, TOCTOU resistance and secrets embedded in ordinary text remain outside this boundary. See [AI Integration](AI_INTEGRATION.md), [Decision D304](DECISIONS.md#d304--codex-plan-file-interchange-and-explicit-editor-consent-stage-0920), and [09.20 report](reports/09.20-codex-plan-file-format.md).
+
+# Stage 09 — measured optimization focus (09.21)
+
+The fixed Release 3D benchmark passes measured p95 geometry-preparation and draw-submission timings into a deterministic advisor. It reports the larger measured stage, or asks for more evidence when data is absent. This is diagnostic guidance, not AI-model output or a claim that the named stage is the only bottleneck. The advisor does not edit code/assets or set performance budgets. Candidate review remains a separate evidence check requiring comparable measurements, behavior fingerprint and explicit visual tolerance. See [AI Integration](AI_INTEGRATION.md), [D305](DECISIONS.md#d305-optimization-focus-is-derived-from-measured-release-profile-stages-stage-0921), and [09.21 report](reports/09.21-profile-based-optimization-focus.md).
+The optional Stage 09 Codex adapter is a separate .NET stdio MCP process, not an Editor dependency. Its startup arguments bind one project root and explicit read roots; its tools list bounded text paths, read explicitly requested files under those roots, create a new Scene-plan draft, and create an inert C# change proposal for one existing granted `Scripts/*.cs` file. The bridge calculates the source SHA-256 and cannot modify that script, execute code/builds, or apply commands. The existing Editor plan parser, disposable-Scene dry-run, C# source-hash validation, diff review and separately confirmed Apply form the mutation boundary. See [CODEX_MCP_BRIDGE.md](CODEX_MCP_BRIDGE.md), [D323](DECISIONS.md#d323--codex-mcp-is-a-bounded-stdio-plan-bridge-stage-0939), and [D325](DECISIONS.md#d325-codex-can-create-only-hash-bound-inert-csharp-proposals-stage-0941).
+
+Stage 09.40 adds `entity.set_primitive_renderer` to the default-deny plan allowlist using a version-1 typed payload for an existing entity, primitive kind and visibility. Preview uses the disposable Scene and Apply dispatches the same transactional command used by the Editor. This does not grant create/delete or material-edit access; see [D324](DECISIONS.md#d324-review-existing-primitiverenderer-through-typed-codex-plans-stage-0940).
+
+Stage 09.42–09.43 adds a Windows-only pair-evidence collector around the fixed Release 3D benchmark. It runs two explicit Release Editor binaries serially, stores measured metrics and local context fingerprints, and can capture the four deterministic mesh-grid views during warm-up. Paired TGA files are compared by the existing bounded image comparator and summarized in the report; no gameplay behavior is inferred from renderer captures, and the unsigned report never applies or auto-accepts a proposal. See [D326](DECISIONS.md#d326-paired-optimization-capture-records-measurements-but-never-self-accepts-stage-0942) and [D327](DECISIONS.md#d327-fixed-optimization-benchmark-captures-are-bounded-visual-evidence-stage-0943).
+
+## Optimization review executable pair guard (09.49)
+
+The optimization review request carries separate baseline/candidate executable SHA-256 strings and rejects absent, malformed, or equal values. This is a caller-provided identity guard that prevents accidental self-pairs; it does not verify executable bytes or establish provenance between binaries and caller-supplied metrics/captures. See D333 and [09.49](reports/09.49-optimization-distinct-executable-review.md).
+### Stage 09.52 — offline MCP-to-Editor plan handoff
+
+An integration seam passes the bridge-created plan file to the existing Editor-side project-file policy, strict parser and typed dry-run review model. Dry-run operates on a disposable Scene; cancellation discards the pending preview. This verifies the file/API boundary only and does not invoke a model, apply a command, or prove live desktop MCP availability. See [09.52 report](reports/09.52-mcp-plan-handoff.md).
+### Stage 09.53 — confirmed MCP plan enters shared transaction history
+
+The offline handoff test now confirms a reviewed plan through `CodexPlanReviewModel::confirmAndApply` on a test-owned Scene and verifies the normal command-history Undo/Redo path. This adds no new production route: the Editor remains the explicit confirmation boundary and the MCP process still cannot apply directly. It does not test a live Codex client or external model. See [09.53 report](reports/09.53-mcp-plan-confirm-undo.md).
+### Per-case visual assertions — unresolved boundary (09.54)
+
+Current suite providers return domain reports, not a renderable Game View state. The suite worker cannot safely invoke BGFX; the Editor currently queues one capture after the complete suite. Reusing the active view once per case would misattribute the same frame and is not acceptable. A real implementation needs an immutable provider render request/result, cancellable worker-to-frame-thread scheduling, per-case baseline association, and cleanup when the project/view changes. See [09.54 assessment](reports/09.54-per-case-visual-assertion-assessment.md).
+### Stage 09.55 — Puzzle provider state handoff
+
+The Puzzle suite case carries a copy of the exact final `PuzzleSnapshot` produced by the deterministic provider. The snapshot is bounded by the existing level limit of 4,096 tiles and is transient; evidence serialization omits it. At this slice Campaign and other providers left the field empty; 09.62 later extends the field to the final Campaign visit. See [09.55 report](reports/09.55-puzzle-case-visual-state.md).
+
+### Stage 09.62 — Campaign final-visit visual state
+
+Each campaign visit report may carry the bounded final `PuzzleSnapshot` after that visit's actions and before its transition. The regression-suite Campaign case forwards only the final visit snapshot to the existing Puzzle Preview/Compare UI. No GPU work moves to the worker; the Editor continues capture on its frame thread. Intermediate visits are not captured individually, snapshots remain transient, and evidence/scenario formats are unchanged. See [09.62 report](reports/09.62-campaign-case-visual-state.md).
+
+Campaign visual metrics use the existing version-2 evidence rows and remain associated with the Campaign scenario ID. The envelope contains metrics, not snapshots. A dedicated Campaign UI capture smoke is not yet demonstrated; the provider/suite association and v2 serialization are covered by integration tests. See [09.63 report](reports/09.63-campaign-visual-evidence.md).
+
+Puzzle Save/Load suite cases now carry only the exact snapshot restored and verified by the isolated SaveStore adapter. It shares the read-only Puzzle Preview/Compare UI and evidence-v2 metric rows; the snapshot itself stays in memory. Physics, input and C# cases still have no rendered state handoff. See [09.64 report](reports/09.64-save-case-visual-state-and-linux-ctest.md).

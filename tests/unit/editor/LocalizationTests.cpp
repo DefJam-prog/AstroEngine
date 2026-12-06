@@ -37,6 +37,11 @@ int main()
         "English uses source text");
     check(std::string_view(translateEditorText("Hierarchy", EditorLanguage::Russian)) == "Иерархия###Hierarchy",
         "Russian translation preserves stable ImGui window identity");
+    check(std::string_view(translateEditorText("Current source fragment", EditorLanguage::Russian))
+            == "Текущий фрагмент исходника"
+        && std::string_view(translateEditorText("Proposed source fragment", EditorLanguage::Russian))
+            == "Предлагаемый фрагмент исходника",
+        "native v2 patch review labels are localized");
     check(std::string_view(translateEditorText("Proposed SpriteRenderer visibility", EditorLanguage::Russian))
             == "Новая видимость SpriteRenderer"
         && std::string_view(translateEditorText("Preview visibility change", EditorLanguage::Russian))
@@ -98,6 +103,34 @@ int main()
         "AI active Camera3D review controls and impact notices are localized");
     check(std::string_view(translateEditorText("Language", EditorLanguage::Russian)) == "Язык",
         "settings language label is translated");
+    check(std::string_view(translateEditorText("Preview Puzzle result", EditorLanguage::Russian))
+            == "Показать результат Puzzle"
+        && std::string_view(translateEditorText("Compare board pixels", EditorLanguage::Russian))
+            == "Сравнить пиксели поля"
+        && std::string_view(translateEditorText("Compare Physics2D pixels", EditorLanguage::Russian))
+            == "Сравнить пиксели Physics2D"
+        && std::string_view(translateEditorText(
+            "Diagnostic view; not a full gameplay frame.", EditorLanguage::Russian))
+            == "Диагностический вид, а не полный кадр игры."
+        && std::string_view(translateEditorText("Preview C# Transform result", EditorLanguage::Russian))
+            == "Показать результат Transform из C#"
+        && std::string_view(translateEditorText("Compare transform pixels", EditorLanguage::Russian))
+            == "Сравнить пиксели Transform"
+        && std::string_view(translateEditorText("Read-only C# Transform result preview", EditorLanguage::Russian))
+            == "Предпросмотр результата Transform из C# (только чтение)"
+        && std::string_view(translateEditorText(
+            "Read-only visual preview of the completed test case.", EditorLanguage::Russian))
+            == "Просмотр результата теста без возможности его изменить.",
+        "Puzzle per-case visual preview controls are localized");
+    check(std::string_view(translateEditorText("Runtime Input Map Test", EditorLanguage::Russian))
+            == "Тест карты ввода Runtime"
+        && std::string_view(translateEditorText("Run Runtime Input Map Test", EditorLanguage::Russian))
+            == "Запустить тест карты ввода Runtime"
+        && std::string_view(translateEditorText(
+            "Checks physical controls and action edges only; it does not execute game scripts.",
+            EditorLanguage::Russian))
+            == "Проверяет только физические кнопки и состояния действий; игровые скрипты не запускаются.",
+        "Runtime input test controls and scope explanation are localized");
     check(std::string_view(translateEditorText("Entities reparented: %zu", EditorLanguage::Russian))
             == "Переподчинено сущностей: %zu"
         && std::string_view(translateEditorText("Selected entities already have this parent", EditorLanguage::Russian))

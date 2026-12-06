@@ -394,6 +394,45 @@ void testTransactionHistory()
     check(!failedCommit && failedCommit.error().code == ErrorCode::IoError && state == 3
             && history.undoCount() == 1,
         "Failed transaction rolls back applied steps and does not enter history");
+
+    CommandTransaction staged("staged group");
+    check(staged.addStep("staged first", [&]() -> Result<void> {
+        state = 5;
+        return Result<void>::success();
+    }, [&]() -> Result<void> {
+        state = 3;
+        return Result<void>::success();
+    }).hasValue(), "Add first staged group step");
+    check(history.applyPending(staged).hasValue() && state == 5 && history.undoCount() == 1,
+        "Applying staged steps mutates state without recording partial undo history");
+    check(staged.addStep("staged second", [&]() -> Result<void> {
+        state = 6;
+        return Result<void>::success();
+    }, [&]() -> Result<void> {
+        state = 5;
+        return Result<void>::success();
+    }).hasValue(), "Add second staged group step");
+    check(history.commit(std::move(staged)).hasValue() && state == 6 && history.undoCount() == 2,
+        "Committing pre-applied stages records one grouped transaction");
+    check(history.undo().hasValue() && state == 3 && history.redo().hasValue() && state == 6,
+        "Grouped staged transaction supports one-step Undo and Redo");
+
+    CommandTransaction stagedFailure("staged group failure");
+    check(stagedFailure.addStep("applied prefix", [&]() -> Result<void> {
+        state = 7;
+        return Result<void>::success();
+    }, [&]() -> Result<void> {
+        state = 6;
+        return Result<void>::success();
+    }).hasValue() && history.applyPending(stagedFailure).hasValue() && state == 7,
+        "Apply prefix before staging a later failing step");
+    check(stagedFailure.addStep("late failure", []() -> Result<void> {
+        return Result<void>::failure({ErrorCode::IoError, "late staged apply failed"});
+    }, []() -> Result<void> { return Result<void>::success(); }).hasValue(),
+        "Add later failing staged step");
+    auto stagedCommitFailure = history.commit(std::move(stagedFailure));
+    check(!stagedCommitFailure && state == 6 && history.undoCount() == 2 && !history.canRedo(),
+        "A late grouped failure rolls back every earlier applied stage without partial history");
 }
 
 void testTransactionRecoveryFailures()

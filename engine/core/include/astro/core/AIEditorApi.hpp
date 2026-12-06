@@ -39,6 +39,20 @@ public:
         return commands_.template execute<Payload, Output>(id, schemaVersion, payload);
     }
 
+    template <typename Payload, typename Output>
+    Result<Output> stageTransactionalCommand(const std::string& id, std::uint32_t schemaVersion,
+        const Payload& payload, CommandTransaction& transaction)
+    {
+        return commands_.template stageTransactionalCommand<Payload, Output>(id, schemaVersion, payload, transaction);
+    }
+
+    Result<void> applyTransactionSteps(CommandTransaction& transaction)
+    { return commands_.applyTransactionSteps(transaction); }
+    Result<void> rollbackTransaction(CommandTransaction& transaction)
+    { return commands_.rollbackTransaction(transaction); }
+    Result<void> commitTransaction(CommandTransaction transaction)
+    { return commands_.commitTransaction(std::move(transaction)); }
+
 private:
     CommandRegistry& commands_;
 };

@@ -43,6 +43,18 @@ Create `.astro/csharp-build.json` in a project:
 }
 ```
 
+### Project-local managed DLL references
+
+The project build can also accept reviewed local managed references. Put a `.dll` directly in `Scripts/References/` and pin its SHA-256 in the manifest; do not use directory traversal or an absolute path:
+
+```json
+"managedReferences": [
+  { "path": "Scripts/References/GameSupport.dll", "sha256": "<64 lowercase hex characters>" }
+]
+```
+
+The builder rejects missing/reparse-point files and limits the set to 16 DLLs, 64 MiB each and 128 MiB total. It copies inputs into an isolated compile snapshot and publishes immutable copies beside the main assembly. The AI Game Tester stages only these hashed managed dependencies into its existing disposable Windows AppContainer worker. This does not enable NuGet, native DLLs, arbitrary files, or a sidecar loader in Editor Play; managed code remains untrusted and is not certified safe by this prototype. See the 09.69 report for the integration test and current platform limits.
+
 `scriptBindings` is optional. Each `sourcePath` must exactly match a compiled source below `Scripts/`; a source may be bound at most once. The managed type name must be nonempty UTF-8 (up to 512 bytes) without whitespace/control characters. The builder validates the binding's shape and source membership, not whether that type exists in the compiled assembly.
 
 With PowerShell 7 and the pinned SDK already available locally, build and check freshness:
@@ -116,3 +128,6 @@ There is now a Windows x64 validator at `tools/csharp/metadata-validator`. It in
 Manual CLI (run with the repository's local .NET 10 SDK/runtime): `dotnet AstroEngine.CSharpMetadataValidator.dll inspect --dotnet-root <dotnet-root> --assembly <path-to-dll> --type <Namespace.Type>`. For a single isolated batch use `inspect-many` and repeat `--type` up to 64 times, keeping total UTF-8 type-name data at or below 8 KiB. This command is Windows x64 only. The Editor integration does not alter the runtime host ABI. See [benchmark instructions](TESTING.md#04.21--c-metadata-batch-profile).
 
 The runtime host implemented through 04.13 remains in-process for compatibility and executes with Editor/user privileges. Consent is an explicit execution UX gate, not isolation. Do not use it for untrusted scripts. A future out-of-process runtime requires a separately versioned IPC contract and opt-in migration; ABI v1 remains unchanged until that work is approved.
+## POSIX source-file persistence (09.112)
+
+On Linux, C# source creation is exclusive and editor saves publish through a temporary file followed by atomic replacement. Saves retain the source file's permission bits, sync file contents and the parent directory, and continue rejecting a stale editor snapshot if the source changed externally. The same workspace unit test runs on Windows and WSL. This only handles source files: script building/running, sandboxing, extended ACL/xattr preservation and macOS verification are not included. See [D395](DECISIONS.md#d395--posix-c-workspace-save-transaction-09112), [TESTING.md](TESTING.md#09112--posix-c-source-workspace-writes), and [09.112 report](reports/09.112-posix-csharp-workspace-writes.md).

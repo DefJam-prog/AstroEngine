@@ -1,0 +1,5 @@
+ASTRO_SCENE 13
+SCENE 8101 "Sandboxed C# runtime"
+ENTITY 81001 0 "Scripted Ω"
+COMPONENT 81101 81001 "astro.Transform" 1 4 0 0 0 0 0 1 1 1
+END

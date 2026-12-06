@@ -54,32 +54,89 @@ Result<void> TransactionHistory::commit(CommandTransaction transaction)
     }
     catch (const std::exception& error)
     {
-        return Result<void>::failure({ErrorCode::InternalError, std::string("Cannot reserve transaction history: ") + error.what()});
+        Error primary{ErrorCode::InternalError, std::string("Cannot reserve transaction history: ") + error.what()};
+        const auto rolledBack = rollback(transaction);
+        if (!rolledBack) primary = appendRecoveryErrors(std::move(primary), {rolledBack.error()}, transaction.label_);
+        return Result<void>::failure(std::move(primary));
     }
 
-    std::size_t appliedCount = 0;
-    for (const auto& step : transaction.steps_)
+    auto applied = applyPending(transaction);
+    if (!applied)
     {
-        auto result = invoke(step.apply, transaction.label_, step.label, "apply");
-        if (!result)
-        {
-            std::vector<Error> recoveryErrors;
-            while (appliedCount > 0)
-            {
-                --appliedCount;
-                const auto& applied = transaction.steps_[appliedCount];
-                auto rollback = invoke(applied.undo, transaction.label_, applied.label, "rollback");
-                if (!rollback) recoveryErrors.push_back(rollback.error());
-            }
-            if (!recoveryErrors.empty()) clear();
-            return Result<void>::failure(appendRecoveryErrors(result.error(), recoveryErrors, transaction.label_));
-        }
-        ++appliedCount;
+        Error primary = applied.error();
+        const auto rolledBack = rollback(transaction);
+        if (!rolledBack) primary = appendRecoveryErrors(std::move(primary), {rolledBack.error()}, transaction.label_);
+        return Result<void>::failure(std::move(primary));
     }
 
     history_.erase(history_.begin() + static_cast<std::ptrdiff_t>(cursor_), history_.end());
     history_.push_back(std::move(transaction));
     cursor_ = history_.size();
+    return Result<void>::success();
+}
+
+Result<void> TransactionHistory::applyPending(CommandTransaction& transaction)
+{
+    if (transaction.label_.empty())
+        return Result<void>::failure({ErrorCode::InvalidArgument, "Transaction label cannot be empty"});
+    if (transaction.appliedCount_ > transaction.steps_.size())
+        return Result<void>::failure({ErrorCode::InvalidState, "Transaction applied-step cursor is invalid"});
+
+    const auto alreadyApplied = transaction.appliedCount_;
+    while (transaction.appliedCount_ < transaction.steps_.size())
+    {
+        const auto& step = transaction.steps_[transaction.appliedCount_];
+        auto result = invoke(step.apply, transaction.label_, step.label, "apply");
+        if (!result)
+        {
+            std::vector<Error> recoveryErrors;
+            while (transaction.appliedCount_ > alreadyApplied)
+            {
+                --transaction.appliedCount_;
+                const auto& applied = transaction.steps_[transaction.appliedCount_];
+                auto rollbackResult = invoke(applied.undo, transaction.label_, applied.label, "rollback");
+                if (!rollbackResult) recoveryErrors.push_back(rollbackResult.error());
+            }
+            if (!recoveryErrors.empty()) clear();
+            return Result<void>::failure(appendRecoveryErrors(result.error(), recoveryErrors, transaction.label_));
+        }
+        ++transaction.appliedCount_;
+    }
+    return Result<void>::success();
+}
+
+Result<void> TransactionHistory::rollback(CommandTransaction& transaction)
+{
+    if (transaction.appliedCount_ > transaction.steps_.size())
+        return Result<void>::failure({ErrorCode::InvalidState, "Transaction applied-step cursor is invalid"});
+
+    const auto originalAppliedCount = transaction.appliedCount_;
+    std::vector<std::size_t> undoneSteps;
+    while (transaction.appliedCount_ > 0)
+    {
+        const auto stepIndex = transaction.appliedCount_ - 1;
+        const auto& step = transaction.steps_[stepIndex];
+        auto result = invoke(step.undo, transaction.label_, step.label, "rollback");
+        if (!result)
+        {
+            std::vector<Error> recoveryErrors;
+            for (auto redo = undoneSteps.rbegin(); redo != undoneSteps.rend(); ++redo)
+            {
+                const auto& recoveryStep = transaction.steps_[*redo];
+                auto recovery = invoke(recoveryStep.apply, transaction.label_, recoveryStep.label, "rollback recovery");
+                if (!recovery) recoveryErrors.push_back(recovery.error());
+            }
+            if (recoveryErrors.empty()) transaction.appliedCount_ = originalAppliedCount;
+            else
+            {
+                transaction.appliedCount_ = 0;
+                clear();
+            }
+            return Result<void>::failure(appendRecoveryErrors(result.error(), recoveryErrors, transaction.label_));
+        }
+        undoneSteps.push_back(stepIndex);
+        --transaction.appliedCount_;
+    }
     return Result<void>::success();
 }
 

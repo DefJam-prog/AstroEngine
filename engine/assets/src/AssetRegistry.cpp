@@ -40,6 +40,8 @@ constexpr std::size_t MaxMaterialSourceBytes = 64ull * 1024ull;
 constexpr std::size_t MaxManagedTypeNameBytes = 512;
 constexpr std::size_t MaxScriptBuildStateBytes = 4ull * 1024ull * 1024ull;
 constexpr std::size_t MaxScriptBuildSources = 4096;
+constexpr std::size_t MaxScriptManagedDependencies = 16;
+constexpr std::uint64_t MaxScriptManagedDependencyBytes = 128ull * 1024ull * 1024ull;
 constexpr std::uint64_t MaxScriptBuildOutputBytes = 512ull * 1024ull * 1024ull;
 constexpr std::uint64_t MaxPixels = 268435456ull;
 constexpr std::uint32_t MaxDimension = 65535;
@@ -656,6 +658,12 @@ struct ScriptBuildBindingRecord
     std::string managedTypeName;
 };
 
+struct ScriptBuildManagedDependencyRecord
+{
+    std::string relativePath;
+    std::string sha256;
+};
+
 struct ScriptBuildStateData
 {
     std::string fingerprint;
@@ -669,6 +677,7 @@ struct ScriptBuildStateData
     std::string runtimeConfigSha256;
     std::map<std::string, std::string> sources;
     std::vector<ScriptBuildBindingRecord> bindings;
+    std::vector<ScriptBuildManagedDependencyRecord> managedDependencies;
 };
 
 core::Result<ScriptBuildStateData> scriptBuildStateError(const core::ErrorCode code, std::string message)
@@ -746,7 +755,8 @@ core::Result<ScriptBuildStateData> readScriptBuildState(const std::filesystem::p
         std::istringstream header;
         if (!nextLine()) return scriptBuildStateError(core::ErrorCode::ParseError, "C# build state header is missing");
         header.str(line);
-        if (!(header >> magic >> version) || magic != "ASTRO_CSHARP_PROJECT_BUILD" || version != 1 || hasExtra(header))
+        if (!(header >> magic >> version) || magic != "ASTRO_CSHARP_PROJECT_BUILD"
+            || (version != 1 && version != 2) || hasExtra(header))
             return scriptBuildStateError(core::ErrorCode::ParseError, "C# build state header is invalid or unsupported");
     }
     ScriptBuildStateData state;
@@ -770,6 +780,51 @@ core::Result<ScriptBuildStateData> readScriptBuildState(const std::filesystem::p
                 || c == '_' || c == '.' || c == '-';
         }))
         return scriptBuildStateError(core::ErrorCode::ValidationError, "C# build state SDK/framework/assembly metadata is invalid");
+
+    if (version >= 2)
+    {
+        std::size_t dependencyCount = 0;
+        if (!nextLine() || !parseCountLine(line, "MANAGED_DEPENDENCY_COUNT", dependencyCount)
+            || dependencyCount > MaxScriptManagedDependencies)
+            return scriptBuildStateError(core::ErrorCode::ParseError, "C# managed dependency count is invalid");
+        std::set<std::string> dependencyNames;
+        auto assemblyLeaf = state.assemblyName + ".dll";
+        std::transform(assemblyLeaf.begin(), assemblyLeaf.end(), assemblyLeaf.begin(), [](const unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        dependencyNames.insert(std::move(assemblyLeaf));
+        for (std::size_t index = 0; index < dependencyCount; ++index)
+        {
+            if (!nextLine()) return scriptBuildStateError(core::ErrorCode::ParseError,
+                "C# managed dependency list is truncated");
+            std::istringstream record(line);
+            std::string tag, relative, hash, extra;
+            if (!(record >> tag >> std::quoted(relative) >> hash) || tag != "MANAGED_DEPENDENCY"
+                || (record >> extra) || !validHash(hash))
+                return scriptBuildStateError(core::ErrorCode::ValidationError,
+                    "C# build state contains a malformed managed dependency");
+            const auto dependencyPath = fromUtf8(relative);
+            const auto leaf = utf8(dependencyPath.filename());
+            if (!validUtf8(relative) || relative.find('\\') != std::string::npos
+                || !validRelative(dependencyPath) || dependencyPath != dependencyPath.lexically_normal()
+                || !hasPathPrefix(dependencyPath, std::filesystem::path("Library") / "Scripts")
+                || dependencyPath.parent_path() != fromUtf8(state.assemblyRelativePath).parent_path()
+                || utf8(dependencyPath.extension()) != ".dll" || leaf.empty() || leaf.size() > 128
+                || !std::all_of(leaf.begin(), leaf.end(), [](const unsigned char ch) {
+                    return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+                        || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.' || ch == '-';
+                }) || [&] {
+                    auto folded = leaf;
+                    std::transform(folded.begin(), folded.end(), folded.begin(), [](const unsigned char c) {
+                        return static_cast<char>(std::tolower(c));
+                    });
+                    return !dependencyNames.insert(std::move(folded)).second;
+                }())
+                return scriptBuildStateError(core::ErrorCode::ValidationError,
+                    "C# build state contains an unsafe or duplicate managed dependency path");
+            state.managedDependencies.push_back({std::move(relative), std::move(hash)});
+        }
+    }
 
     std::size_t sourceCount = 0;
     if (!nextLine() || !parseCountLine(line, "SOURCE_COUNT", sourceCount)
@@ -1006,6 +1061,25 @@ core::Result<void> validateScriptBuildState(const std::filesystem::path& project
     if (!runtimeConfigBytes || sha256Hex(runtimeConfigBytes.value()) != state.runtimeConfigSha256)
         return core::Result<void>::failure({core::ErrorCode::InvalidState,
             "Managed runtimeconfig is missing or its hash changed after build"});
+    std::uint64_t dependencyBytesTotal = 0;
+    for (const auto& dependency : state.managedDependencies)
+    {
+        auto path = resolveProjectFile(projectRoot, fromUtf8(dependency.relativePath),
+            std::filesystem::path("Library") / "Scripts", ".dll", "Managed dependency");
+        if (!path) return core::Result<void>::failure({core::ErrorCode::InvalidState,
+            path.error().message});
+        std::error_code sizeError;
+        const auto size = std::filesystem::file_size(path.value(), sizeError);
+        if (sizeError || size == 0 || size > MaxScriptBuildOutputBytes
+            || size > MaxScriptManagedDependencyBytes - dependencyBytesTotal)
+            return core::Result<void>::failure({core::ErrorCode::ValidationError,
+                "Managed dependency is empty or exceeds its individual/aggregate byte limit"});
+        dependencyBytesTotal += size;
+        auto bytes = readBoundedFile(path.value(), MaxScriptBuildOutputBytes, "Managed dependency");
+        if (!bytes || sha256Hex(bytes.value()) != dependency.sha256)
+            return core::Result<void>::failure({core::ErrorCode::InvalidState,
+                "Managed dependency is missing or its hash changed after build"});
+    }
     for (const auto& binding : state.bindings)
     {
         if (!state.sources.contains(binding.sourceRelativePath) || !validManagedTypeName(binding.managedTypeName))
@@ -1511,6 +1585,9 @@ ScriptBuildReport AssetRegistry::inspectScriptBuild() const
     report.assemblySha256 = state.value().assemblySha256;
     report.runtimeConfigRelativePath = state.value().runtimeConfigRelativePath;
     report.runtimeConfigSha256 = state.value().runtimeConfigSha256;
+    for (const auto& dependency : state.value().managedDependencies)
+        report.managedDependencies.push_back({dependency.relativePath, dependency.sha256,
+            projectRoot_ / fromUtf8(dependency.relativePath)});
     const auto validated = validateScriptBuildState(projectRoot_, state.value());
     if (!validated)
     {

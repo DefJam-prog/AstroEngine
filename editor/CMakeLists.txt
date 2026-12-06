@@ -9,7 +9,8 @@ set(imgui "${ASTRO_SPIKE_DEPS}/imgui")
 add_executable(astro_editor main.cpp ProjectFile.cpp ProjectPathPolicy.cpp SdlBgfxWindowContext.cpp Localization.cpp AssetBrowserModel.cpp SceneViewRenderPolicy.cpp EditorUiScalePolicy.cpp EditorWorkspaceLayoutPolicy.cpp CSharpPlayApproval.cpp CSharpCodeWorkspace.cpp CSharpCodeChangeReview.cpp CSharpBuildManifest.cpp CSharpMetadataDiagnostics.cpp VulkanSurfaceFormatProbe.cpp)
 target_compile_features(astro_editor PRIVATE cxx_std_20)
 set_target_properties(astro_editor PROPERTIES CXX_EXTENSIONS OFF)
-target_compile_options(astro_editor PRIVATE /W4 /EHsc /utf-8 /Zc:__cplusplus /Zc:preprocessor)
+include("${PROJECT_SOURCE_DIR}/cmake/AstroEditorPlatform.cmake")
+astro_configure_editor_platform(astro_editor)
 file(TO_CMAKE_PATH "${PROJECT_SOURCE_DIR}" _astro_editor_repository_root)
 target_compile_definitions(astro_editor PRIVATE "ASTRO_EDITOR_REPOSITORY_ROOT=\"${_astro_editor_repository_root}\"")
 target_compile_definitions(astro_editor PRIVATE BX_CONFIG_DEBUG=$<IF:$<CONFIG:Debug>,1,0>)
@@ -18,8 +19,7 @@ target_include_directories(astro_editor PRIVATE
     "${ASTRO_SPIKE_DEPS}/bgfx/include" "${ASTRO_SPIKE_DEPS}/bgfx/3rdparty/khronos/vulkan-local"
     "${ASTRO_SPIKE_DEPS}/bx/include"
     "${ASTRO_SPIKE_DEPS}/bgfx/examples/common/imgui")
-target_link_libraries(astro_editor PRIVATE astro_ai_editor astro_ai_optimization_review astro_core astro_scene astro_scene_render2d astro_visual_logic astro_ui_editor astro_runtime_session astro_runtime_animation astro_runtime_camera astro_runtime_sdl_input astro_save_editor spike_imgui spike_bgfx spike_bimg spike_bx
-    d3d11 dxgi dxguid psapi windowscodecs ole32)
+target_link_libraries(astro_editor PRIVATE astro_ai_editor astro_ai_optimization_review astro_core astro_scene astro_scene_render2d astro_visual_logic astro_ui_editor astro_runtime_session astro_runtime_animation astro_runtime_camera astro_runtime_sdl_input astro_save_editor spike_imgui spike_bgfx spike_bimg spike_bx)
 if(WIN32 AND ASTRO_PWSH_EXECUTABLE AND (ASTRO_GIT_EXECUTABLE OR ASTRO_CANDIDATE_SNAPSHOT_MANIFEST))
     set(_astro_optimization_provenance_script
         "${PROJECT_SOURCE_DIR}/scripts/write-optimization-build-provenance.ps1")

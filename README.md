@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — Editor platform CMake policy (09.117)
+
+The Editor's warning flags and Windows graphics/system libraries now come from `cmake/AstroEditorPlatform.cmake`; Windows/MSVC settings are preserved, and a standalone policy fixture configures/builds on both Windows and WSL/Linux. Windows `astro_editor` relinked successfully; full Release CTest passed 179/180 with zero failures and one conditional mixed-DPI skip. Linux Editor is still not enabled: the existing 00.3 stack-spike dependency setup stops configuration first. See [09.117](docs/reports/09.117-editor-platform-cmake-policy.md) and D400.
+
 ## Stage 09 continuation — Linux Vulkan shader CMake (09.116)
 
 The Linux Vulkan Scene View shader path now uses a build-tree CMake target to compile the ten SPIR-V outputs from the local BGFX `shadercRelease`. The WSL CMake/CTest fixture generated all ten, passed its output validation, and matched SHA-256 against the existing manual build. Windows x64 Release regression passed 179/180 tests with zero failures and one conditional equal-scale mixed-DPI skip. This is shader-generation evidence only: `astro_editor` still has a Windows/MSVC platform gate and has not been built on Linux. See [09.116](docs/reports/09.116-linux-editor-shader-cmake.md) and D399.

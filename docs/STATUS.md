@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.117 Editor platform CMake policy
+
+Параметры компилятора и системные Windows-библиотеки основного `astro_editor` вынесены в `cmake/AstroEditorPlatform.cmake`. Windows/MSVC сохраняет прежний набор `/W4 /EHsc /utf-8 /Zc:__cplusplus /Zc:preprocessor` и D3D11/DXGI/DXGUID/PSAPI/WIC/OLE libraries; Linux/GCC fixture получает `-Wall -Wextra -Wpedantic`. Изолированные Windows и WSL fixture собраны и CTest прошёл **1/1 на каждой платформе**; Windows `astro_editor` собран/перелинкован. Полный Windows Release CTest: **179 passed, 0 failed, 1 условный пропуск из 180 за 388,81 с**; mixed-DPI не запускался из-за одинакового масштаба дисплеев. Лог: `build/07.2d-release-clean/09.117-full-ctest.log`. Пробная Linux Editor конфигурация всё ещё завершается на `samples/stack_spike/CMakeLists.txt:2` из-за действующего требования Windows x64 MSVC. Linux Editor не включён. См. D400 и [09.117](reports/09.117-editor-platform-cmake-policy.md).
+
 ## Stage 09 continuation — 09.116 Linux Vulkan Scene View shader CMake
 
 Выделен Linux путь генерации BGFX shader outputs: CMake запускает только локальный Linux `shadercRelease`, компилирует десять файлов с `--platform linux -p spirv` и сохраняет их в output подкаталог build. Изолированный WSL CMake fixture сгенерировал **10/10**; CTest проверил наличие/ненулевой размер **1/1**. SHA-256 каждого бинарника совпал с прежним ручным Linux build 09.110. Windows Release Editor не изменил shader pipeline; default/Vulkan/material focused smokes прошли **3/3**. Полный Windows x64 Release CTest: **179 passed, 0 failed, 1 условный пропуск из 180 за 332,86 с**; пропущен mixed-DPI smoke, потому что доступные дисплеи одного масштаба. Лог: `build/07.2d-release-clean/09.116-full-ctest.log`. Linux Editor остаётся выключенным и не собирался: данный подэтап покрывает shader CMake лишь. См. D399 и [09.116](reports/09.116-linux-editor-shader-cmake.md).

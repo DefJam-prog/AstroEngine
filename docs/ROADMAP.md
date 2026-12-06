@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.117 Editor platform CMake policy
+
+Extracted the main Editor target's compiler options and Windows system libraries into a platform helper. An isolated fixture configured, built and passed CTest on both Windows/MSVC and WSL/Linux/GCC (**1/1 each**); Windows `astro_editor` relinked successfully. Full Windows Release CTest passed **179, failed 0, skipped 1 of 180 in 388.81 s**. A fresh Linux Editor configure still fails at `samples/stack_spike/CMakeLists.txt:2` with its existing Windows x64 MSVC requirement. No Linux Editor build is claimed. Stage 09 remains open; see D400 and [09.117 report](reports/09.117-editor-platform-cmake-policy.md).
+
 ## Stage 09 continuation — 09.116 Linux Vulkan Scene View shader CMake
 
 Added a reusable CMake target for the ten Linux Vulkan shader binaries consumed by the Scene View. A clean WSL fixture configured and generated all ten using local `shadercRelease`; CTest passed 1/1 and all ten SHA-256 values match the prior 09.110 manual Linux outputs. Windows Editor configuration was rebuilt and the focused default/Vulkan/material smokes passed 3/3. Full Windows x64 Release CTest passed **179, failed 0, skipped 1 of 180 in 332.86 s**; only the equal-scale mixed-DPI test was conditionally skipped. This does not enable or compile the Editor on Linux; its platform gate, Win32 services and dependency CMake remain. Stage 09 remains open; see D399 and [09.116 report](reports/09.116-linux-editor-shader-cmake.md).

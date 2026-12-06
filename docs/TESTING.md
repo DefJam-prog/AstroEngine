@@ -1,5 +1,17 @@
 # Проверки и критерии готовности функций
 
+## 09.117 — Editor platform CMake policy
+
+Run the isolated fixture on Windows/MSVC or WSL/Linux/GCC:
+
+```powershell
+cmake -S tests/platform/editor_platform_cmake -B build/09.117-editor-platform -G Ninja -DBUILD_TESTING=ON
+cmake --build build/09.117-editor-platform --parallel 8
+ctest --test-dir build/09.117-editor-platform --output-on-failure
+```
+
+Observed: configure/build and CTest passed **1/1** on Windows/MSVC and **1/1** on WSL/GCC. Windows `astro_editor` relinked successfully. Full Windows Release CTest passed **179, failed 0, skipped 1 of 180 in 388.81 s**. A Linux Editor configure probe remains blocked at the existing `samples/stack_spike/CMakeLists.txt:2` platform guard; the fixture does not test Editor source compilation or startup. Full log: `build/07.2d-release-clean/09.117-full-ctest.log`.
+
 ## 09.116 — Linux Vulkan Editor shader generation
 
 Run the isolated CMake/CTest fixture inside WSL with the locally prepared BGFX Linux cache:

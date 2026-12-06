@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Editor compiler and system-library policy (09.117)
+
+`cmake/AstroEditorPlatform.cmake` owns compiler warning flags and platform system libraries for the `astro_editor` executable. Windows/MSVC keeps its existing warning/UTF-8 options and D3D11/DXGI/WIC/OLE libraries. Linux/GCC-or-Clang receives GNU-style warnings but no assumed system graphics libraries. A standalone CMake fixture validates target properties and compiles a minimal program on both platforms. This policy extraction alone does not make the Editor target portable: the stack-spike dependency layer still requires Windows x64 MSVC, so Linux Editor configuration remains blocked. See D400 and [09.117 report](reports/09.117-editor-platform-cmake-policy.md).
+
 ## Platform-specific Scene View shader generation (09.116)
 
 Linux Vulkan shader compilation is described by `cmake/AstroEditorShaderTargets.cmake`, which generates the same ten Scene View, ImGui, cube and stencil SPIR-V files into the build tree. Windows retains its existing DXBC/HLSL plus Vulkan SPIR-V shader path. A separate WSL fixture builds the Linux target and verifies all outputs; their SHA-256 values match the existing 09.110 manual Linux shader build. This validates shader generation only. The Editor target remains Windows-gated and Linux Editor startup/runtime is not enabled. See D399 and [09.116 report](reports/09.116-linux-editor-shader-cmake.md).

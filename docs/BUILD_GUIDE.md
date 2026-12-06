@@ -1,5 +1,17 @@
 # Сборка минимального приложения
 
+## Editor platform policy fixture (09.117)
+
+The fixture checks the compiler flags/system libraries selected for the Editor and builds a minimal C++ target. From Windows PowerShell with CMake and an available compiler:
+
+```powershell
+cmake -S tests/platform/editor_platform_cmake -B build/09.117-editor-platform-windows -G Ninja -DBUILD_TESTING=ON
+cmake --build build/09.117-editor-platform-windows --parallel 8
+ctest --test-dir build/09.117-editor-platform-windows --output-on-failure
+```
+
+Under WSL/Linux, the same commands can use a separate `build/09.117-editor-platform-wsl` directory and the Ninja/GCC toolchain. This validates only the platform-policy helper; it does not configure or build the Linux Editor. See [09.117 report](reports/09.117-editor-platform-cmake-policy.md).
+
 ## Linux Vulkan Editor shader CMake target (09.116)
 
 With the already prepared local Linux BGFX/shaderc cache, configure, build and test only the shader-generation CMake fixture:

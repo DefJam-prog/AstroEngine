@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Current Editor native-service boundary (09.120)
+
+The Linux X11/Vulkan smoke validates the renderer bridge only. The actual Editor still contains unguarded Win32 process and AppContainer services in `editor/main.cpp`; `CSharpMetadataDiagnostics.cpp` and `CSharpSandboxGameTest.cpp` use Windows process APIs, and `astro_runtime_csharp` is gated to Windows. Project creation/settings and several save/workspace writers have POSIX implementations, but that does not make the Editor target portable. Keep Linux Editor disabled until native process, path, sandbox availability and UI startup boundaries are explicit and tested. D403 and [09.120 report](reports/09.120-editor-native-service-portability.md) record the current inventory.
+
 ## Opt-in Linux SDL/BGFX/Vulkan integration smoke (09.119)
 
 `ASTRO_BUILD_LINUX_GRAPHICS_SMOKE` selects a local x64 GCC Release profile using SDL3 source plus cached Linux Release BGFX/BIMG/BX archives, Vulkan and X11. It builds only the existing SDL→BGFX window-context/surface-format integration smoke. The profile rejects Editor, Windows stack-spike, and SDL runtime demo options; it does not provide ImGui backend targets or claim Linux Editor support. Dependencies remain offline/local and the option defaults off. See D402 and [09.119 report](reports/09.119-linux-graphics-smoke-cmake.md).

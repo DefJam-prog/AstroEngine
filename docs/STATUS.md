@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.120 Editor native-service portability audit
+
+Обновлена карта Win32-only сервисов Editor. `editor/main.cpp` напрямую использует Win32 process/AppContainer APIs; `CSharpMetadataDiagnostics.cpp` и `CSharpSandboxGameTest.cpp` реализуют Windows worker; `astro_runtime_csharp` ограничен Windows. POSIX ProjectFile/settings и часть Save/Workspace writer уже есть, но полноценная Linux Editor сборка не подтверждена. Код и platform gate не менялись; AppContainer не ослаблялся. См. D403 и [09.120](reports/09.120-editor-native-service-portability.md).
+
 ## Stage 09 continuation — 09.119 Linux graphics smoke profile
 
 Добавлена opt-in опция `ASTRO_BUILD_LINUX_GRAPHICS_SMOKE`: локальная SDL3 сборка и cached Linux BGFX/BIMG/BX Release archives подключаются только для X11/Vulkan integration smoke. WSLg: Release build **225/225 targets**, полный CTest **67/67**; окно X11 и два Vulkan кадра проверены. Windows Editor/spike focused CTest: **4/4**. Комбинация Linux smoke + `ASTRO_BUILD_EDITOR=ON` намеренно отклоняется. Это не Linux Editor/Wayland/macOS/mobile support. См. D402 и [09.119](reports/09.119-linux-graphics-smoke-cmake.md).

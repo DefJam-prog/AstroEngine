@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.120 Editor native-service portability boundary
+
+Source/CMake audit found the remaining non-graphics Linux Editor blockers: unguarded Win32 worker/process/AppContainer paths in `editor/main.cpp`, Windows-only C# metadata/game-test workers, and Windows-gated C# host. Project/Save/workspace persistence already has POSIX paths, but no whole Editor build or GUI smoke is established. No product code changed. Next: isolate process execution and sandbox capability reporting behind an OS service contract, preserving the existing Windows restrictions before considering a Linux implementation. Linux Editor remains gated; see D403 and [09.120 report](reports/09.120-editor-native-service-portability.md).
+
 ## Stage 09 continuation — 09.119 opt-in Linux graphics smoke profile
 
 Added a separate opt-in x64 Linux GCC Release dependency profile that builds only the SDL3→BGFX Vulkan/X11 integration smoke from local dependencies; `ASTRO_BUILD_EDITOR` and runtime demos remain rejected by this profile. WSLg Release built all 225 targets and passed full portable CTest **67/67**; the graphics integration itself opened an X11 window and submitted two Vulkan frames. Windows Editor/spike/AppContainer focused regression passed **4/4**. Linux Editor, Wayland, macOS and mobile remain unsupported/unverified. Stage 09 remains open; see D402 and [09.119 report](reports/09.119-linux-graphics-smoke-cmake.md).

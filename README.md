@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — Editor native-service portability boundary (09.120)
+
+Updated the current Windows/Linux Editor portability map from source and CMake inspection. Linux SDL/BGFX/Vulkan smoke exists, but `editor/main.cpp`, C# metadata worker and game-test sandbox still compile/use Win32 process and AppContainer APIs; the C# host is Windows-gated. POSIX project/save/workspace file paths are already implemented. No behavior or platform gate changed. See [09.120](docs/reports/09.120-editor-native-service-portability.md) and D403.
+
 ## Stage 09 continuation — opt-in Linux graphics smoke (09.119)
 
 Added `ASTRO_BUILD_LINUX_GRAPHICS_SMOKE` for the local SDL3 + BGFX + Vulkan + X11 integration smoke on Linux x64; it is off by default and explicitly refuses to configure alongside `ASTRO_BUILD_EDITOR`. WSLg Release built the full portable targets and passed CTest **67/67**, including a two-frame BGFX Vulkan/X11 window smoke. Windows Editor/spike focused regression passed **4/4**. This does not enable Linux Editor or Wayland/macOS/mobile support. See [09.119](docs/reports/09.119-linux-graphics-smoke-cmake.md) and D402.

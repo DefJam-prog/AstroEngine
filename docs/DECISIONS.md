@@ -2254,3 +2254,7 @@ Move local SDL3 configuration, BGFX/BIMG/BX imported libraries and the ImGui SDL
 # D402 — Add a bounded Linux graphics smoke profile (09.119)
 
 Allow Linux x64 GCC Release to configure a separate opt-in SDL3/BGFX/Vulkan/X11 integration smoke using the local SDL source and prebuilt Linux Release BGFX/BIMG/BX archives. Keep this profile disabled by default; refuse other operating systems, toolchains/build types, Editor, Windows stack-spike, and SDL runtime-demo options. Do not configure ImGui or AppContainer targets on Linux and do not claim a Linux Editor. Validate a clean disconnected WSL configure/build/full portable CTest, the live X11/Vulkan smoke, the explicit Editor refusal, and Windows target regression. See [09.119 report](reports/09.119-linux-graphics-smoke-cmake.md).
+
+# D403 — Preserve the Editor's Windows process-isolation boundary (09.120)
+
+Do not make the Linux Editor appear buildable by merely excluding `CSharpMetadataDiagnostics`, `CSharpSandboxGameTest`, or AppContainer/process code from `editor/main.cpp`: these provide current Editor behavior and worker security. The C# script host and its sandbox remain Windows-only until a platform-native process model and explicit capability/availability diagnostics are designed and tested. Keep portable ProjectFile, save, locale and workspace POSIX code as-is. The Linux graphics smoke does not constitute Editor portability evidence. This is a read-only source/CMake audit; it changes no behavior. See [09.120 report](reports/09.120-editor-native-service-portability.md).

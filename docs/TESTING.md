@@ -1,5 +1,16 @@
 # Проверки и критерии готовности функций
 
+## 09.120 — Editor native-service portability audit
+
+Read-only source/CMake checks:
+
+```powershell
+rg -n "windows\.h|CreateProcessW|AppContainer|GetModuleFileNameW" editor/main.cpp editor/CSharpMetadataDiagnostics.cpp editor/CSharpSandboxGameTest.cpp
+rg -n "ASTRO_BUILD_CSHARP_RUNTIME|astro_runtime_csharp|windowscodecs|d3d11|find_program\(ASTRO_PWSH" editor/CMakeLists.txt engine/runtime/CMakeLists.txt
+```
+
+Findings: the main Editor source directly uses Windows process and AppContainer services; the C# metadata and sandbox game-test worker files include/use Win32 process APIs; C# runtime CMake is Windows-only. `ProjectFile.cpp`, SaveStore/campaign paths and C# source workspace contain POSIX implementations. No build/test was run for this documentation-only audit; the immediately preceding 09.119 baseline on the same source revision passed Linux portable CTest **67/67** and Windows focused CTest **4/4**. See [09.120 report](reports/09.120-editor-native-service-portability.md).
+
 ## 09.119 — opt-in Linux SDL/BGFX/Vulkan/X11 integration smoke
 
 Run from the repository root in WSL2 Ubuntu 24.04 with the local `build/spike-deps` cache and WSLg X11 display. No network fetch or package installation is used:

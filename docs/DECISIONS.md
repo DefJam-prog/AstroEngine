@@ -2250,3 +2250,7 @@ Move the main `astro_editor` executable's compiler warning options and Windows g
 # D401 — Separate stack graphics dependency setup from Windows application targets (09.118)
 
 Move local SDL3 configuration, BGFX/BIMG/BX imported libraries and the ImGui SDL backend into `cmake/AstroStackGraphicsDependencies.cmake`. Keep the stack-spike executable, window-context test and optional AppContainer graphics probe in a separate Windows targets file. Preserve target names, sources, compile/link options and the Windows x64 MSVC gate; this refactor does not add a Linux dependency graph or enable Linux Editor. Validate Windows configure/build, the stack-spike/window/AppContainer focused tests, and full Release CTest. See [09.118 report](reports/09.118-stack-spike-cmake-separation.md).
+
+# D402 — Add a bounded Linux graphics smoke profile (09.119)
+
+Allow Linux x64 GCC Release to configure a separate opt-in SDL3/BGFX/Vulkan/X11 integration smoke using the local SDL source and prebuilt Linux Release BGFX/BIMG/BX archives. Keep this profile disabled by default; refuse other operating systems, toolchains/build types, Editor, Windows stack-spike, and SDL runtime-demo options. Do not configure ImGui or AppContainer targets on Linux and do not claim a Linux Editor. Validate a clean disconnected WSL configure/build/full portable CTest, the live X11/Vulkan smoke, the explicit Editor refusal, and Windows target regression. See [09.119 report](reports/09.119-linux-graphics-smoke-cmake.md).

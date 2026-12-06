@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — opt-in Linux graphics smoke (09.119)
+
+Added `ASTRO_BUILD_LINUX_GRAPHICS_SMOKE` for the local SDL3 + BGFX + Vulkan + X11 integration smoke on Linux x64; it is off by default and explicitly refuses to configure alongside `ASTRO_BUILD_EDITOR`. WSLg Release built the full portable targets and passed CTest **67/67**, including a two-frame BGFX Vulkan/X11 window smoke. Windows Editor/spike focused regression passed **4/4**. This does not enable Linux Editor or Wayland/macOS/mobile support. See [09.119](docs/reports/09.119-linux-graphics-smoke-cmake.md) and D402.
+
 ## Stage 09 continuation — stack-spike CMake separation (09.118)
 
 SDL/BGFX/ImGui dependency setup is now in `cmake/AstroStackGraphicsDependencies.cmake`; the Windows-only stack-spike executable, AppContainer graphics probe and SDL/BGFX window-context test are in `samples/stack_spike/WindowsTargets.cmake`. Focused Windows checks passed 4/4. Full Release CTest passed 179 tests, 0 failed, with one conditional mixed-DPI skip (180 total, 353.20 s). Linux Editor remains disabled at the explicit Windows x64 MSVC dependency gate. See [09.118](docs/reports/09.118-stack-spike-cmake-separation.md) and D401.

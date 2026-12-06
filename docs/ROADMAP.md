@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.119 opt-in Linux graphics smoke profile
+
+Added a separate opt-in x64 Linux GCC Release dependency profile that builds only the SDL3→BGFX Vulkan/X11 integration smoke from local dependencies; `ASTRO_BUILD_EDITOR` and runtime demos remain rejected by this profile. WSLg Release built all 225 targets and passed full portable CTest **67/67**; the graphics integration itself opened an X11 window and submitted two Vulkan frames. Windows Editor/spike/AppContainer focused regression passed **4/4**. Linux Editor, Wayland, macOS and mobile remain unsupported/unverified. Stage 09 remains open; see D402 and [09.119 report](reports/09.119-linux-graphics-smoke-cmake.md).
+
 ## Stage 09 continuation — 09.118 stack-spike CMake separation
 
 Moved static SDL3/BGFX/BIMG/BX/ImGui dependency setup to `cmake/AstroStackGraphicsDependencies.cmake` and Windows-only spike, adapter-test and AppContainer targets to `samples/stack_spike/WindowsTargets.cmake`. Windows Release Editor/spike/AppContainer target build succeeded; focused checks passed **4/4**, including the refreshed Editor provenance integration. Full Release CTest passed **179 passed, 0 failed, 1 conditional mixed-DPI skip (180 total) in 353.20 s**. The Linux Editor probe still fails intentionally at the explicit Windows x64 MSVC gate. Stage 09 remains open; see D401 and [09.118 report](reports/09.118-stack-spike-cmake-separation.md).

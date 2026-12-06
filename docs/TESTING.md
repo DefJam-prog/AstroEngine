@@ -1,5 +1,17 @@
 # Проверки и критерии готовности функций
 
+## 09.119 — opt-in Linux SDL/BGFX/Vulkan/X11 integration smoke
+
+Run from the repository root in WSL2 Ubuntu 24.04 with the local `build/spike-deps` cache and WSLg X11 display. No network fetch or package installation is used:
+
+```bash
+cmake -S . -B build/09.119-linux-graphics -G Ninja -DASTRO_BUILD_LINUX_GRAPHICS_SMOKE=ON -DASTRO_BUILD_EDITOR=OFF -DASTRO_BUILD_STACK_SPIKE=OFF -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/09.119-linux-graphics --parallel 8
+ctest --test-dir build/09.119-linux-graphics --output-on-failure --parallel 8
+```
+
+Observed: build completed **225/225 targets**; full CTest passed **67/67 in 1.32 s**, including `editor.sdl_bgfx_window.x11_vulkan.integration` (**1/1**, 0.22 s). The smoke creates a hidden SDL Vulkan X11 window, validates SDL native handles, initializes BGFX Vulkan, submits two frames, and queries the selected device's Vulkan surface formats. Setting both Linux smoke and `ASTRO_BUILD_EDITOR=ON`, or selecting Debug with Release-only archives, was rejected at the dependency profile guard as expected. Windows Editor/spike/AppContainer focused CTest passed **4/4** after rebuilding through the x64 MSVC developer environment. Linux Editor and Wayland were not tested as supported targets. Log: `build/09.119-linux-graphics/09.119-linux-full-ctest.log`; report: [09.119](reports/09.119-linux-graphics-smoke-cmake.md).
+
 ## 09.118 — stack-spike CMake separation
 
 Windows x64 MSVC configure/build of `astro_editor`, `astro_stack_spike`, and `astro_appcontainer_graphics_probe`:

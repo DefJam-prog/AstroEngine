@@ -1,5 +1,17 @@
 # Сборка минимального приложения
 
+## Linux graphics integration smoke (09.119)
+
+This opt-in WSL/Linux profile uses the local SDL3 source, prebuilt Linux BGFX/BIMG/BX Release archives, and installed Vulkan/X11 development files. It builds the graphics integration smoke only; it cannot be combined with the Editor or runtime demos. From the repository root in WSL2 with WSLg enabled:
+
+```bash
+cmake -S . -B build/09.119-linux-graphics -G Ninja -DASTRO_BUILD_LINUX_GRAPHICS_SMOKE=ON -DASTRO_BUILD_EDITOR=OFF -DASTRO_BUILD_STACK_SPIKE=OFF -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/09.119-linux-graphics --parallel 8
+ctest --test-dir build/09.119-linux-graphics --output-on-failure --parallel 8
+```
+
+The configure can take several minutes because SDL probes the Linux platform and libc. This profile requires x64 GCC, Release and locally prebuilt `linux64_gcc` BGFX archives; it rejects Clang, Debug, other platforms, Editor and runtime demos. Missing optional ALSA, Wayland and OpenGL development packages disable those SDL backends; the validated profile uses X11 and Vulkan. This is not a Linux Editor build. See D402 and [09.119 report](reports/09.119-linux-graphics-smoke-cmake.md).
+
 ## Stack SDL/BGFX dependency setup (09.118)
 
 From an x64 MSVC developer shell with the existing Release build tree, use the local `build/spike-deps` cache. The dependency module validates the local source cache and never downloads dependencies:

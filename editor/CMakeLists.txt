@@ -15,7 +15,8 @@ set_property(TARGET astro_editor APPEND PROPERTY LINK_DEPENDS
     "${PROJECT_SOURCE_DIR}/cmake/AstroEditorPlatform.cmake"
     "${PROJECT_SOURCE_DIR}/cmake/AstroStackGraphicsDependencies.cmake"
     "${PROJECT_SOURCE_DIR}/samples/stack_spike/CMakeLists.txt"
-    "${PROJECT_SOURCE_DIR}/samples/stack_spike/WindowsTargets.cmake")
+    "${PROJECT_SOURCE_DIR}/samples/stack_spike/WindowsTargets.cmake"
+    "${PROJECT_SOURCE_DIR}/samples/stack_spike/LinuxTargets.cmake")
 include("${PROJECT_SOURCE_DIR}/cmake/AstroEditorPlatform.cmake")
 astro_configure_editor_platform(astro_editor)
 file(TO_CMAKE_PATH "${PROJECT_SOURCE_DIR}" _astro_editor_repository_root)

@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Opt-in Linux SDL/BGFX/Vulkan integration smoke (09.119)
+
+`ASTRO_BUILD_LINUX_GRAPHICS_SMOKE` selects a local x64 GCC Release profile using SDL3 source plus cached Linux Release BGFX/BIMG/BX archives, Vulkan and X11. It builds only the existing SDL→BGFX window-context/surface-format integration smoke. The profile rejects Editor, Windows stack-spike, and SDL runtime demo options; it does not provide ImGui backend targets or claim Linux Editor support. Dependencies remain offline/local and the option defaults off. See D402 and [09.119 report](reports/09.119-linux-graphics-smoke-cmake.md).
+
 ## Stack graphics dependencies and Windows-only applications (09.118)
 
 `cmake/AstroStackGraphicsDependencies.cmake` now configures the local static SDL3 target, imported BGFX/BIMG/BX libraries and shared ImGui SDL backend as dependency setup. `samples/stack_spike/WindowsTargets.cmake` owns the Windows stack experiment executable, its smoke test, the SDL/BGFX adapter unit target, and the optional AppContainer graphics probe. The dependency file retains an explicit Windows x64 MSVC gate. This is a CMake boundary refactor only: it does not add Linux dependency targets or enable the Linux Editor. See D401 and [09.118 report](reports/09.118-stack-spike-cmake-separation.md).

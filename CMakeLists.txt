@@ -37,6 +37,7 @@ option(ASTRO_BUILD_AI_TESTER_CLI "Build the optional deterministic AI game test 
 option(ASTRO_BUILD_2D_PLAYGROUND "Build the optional SDL3 2D Play/render playground" OFF)
 option(ASTRO_BUILD_VISUAL_LOGIC "Build the optional typed Visual Logic graph runtime" OFF)
 option(ASTRO_BUILD_STACK_SPIKE "Build the isolated Windows SDL3/bgfx/ImGui experiment" OFF)
+option(ASTRO_BUILD_LINUX_GRAPHICS_SMOKE "Build the opt-in Linux SDL3/bgfx/Vulkan/X11 integration smoke" OFF)
 option(ASTRO_BUILD_EDITOR "Build Windows editor" OFF)
 option(ASTRO_BUILD_GAME_UI_DEMO "Build optional SDL3/ImGui runtime Game UI demo" OFF)
 option(ASTRO_BUILD_CSHARP_RUNTIME "Build the experimental Windows C# scripting host" OFF)
@@ -77,7 +78,7 @@ if(BUILD_TESTING)
 endif()
 
 option(ASTRO_BUILD_WINDOWS_RUNTIME_PACKAGE "Package the optional Game UI runtime demo as a standalone Windows ZIP" OFF)
-if(ASTRO_BUILD_STACK_SPIKE OR ASTRO_BUILD_EDITOR OR ASTRO_BUILD_GAME_UI_DEMO OR ASTRO_BUILD_2D_PLAYGROUND)
+if(ASTRO_BUILD_STACK_SPIKE OR ASTRO_BUILD_LINUX_GRAPHICS_SMOKE OR ASTRO_BUILD_EDITOR OR ASTRO_BUILD_GAME_UI_DEMO OR ASTRO_BUILD_2D_PLAYGROUND)
     add_subdirectory(samples/stack_spike)
 endif()
 

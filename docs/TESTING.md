@@ -1,5 +1,17 @@
 # Проверки и критерии готовности функций
 
+## 09.123 — metadata worker restricted-handle regression
+
+From an x64 Visual Studio 2022 Developer environment:
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_csharp_metadata_diagnostics_tests --parallel 8
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^editor\.csharp_metadata_diagnostics\.unit$"
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1
+```
+
+The test copies its own executable into a unique temporary directory as `dotnet.exe`, starts it through the production metadata validator path, and confirms UTF-8/Unicode arguments, `NUL` stdin EOF, captured output, and denial of a separately created inheritable Event handle. It does not execute user assemblies or actual .NET. The final full-suite result is in [09.123 report](reports/09.123-metadata-worker-handle-inheritance.md).
+
 ## 09.122 — Editor C# project-build process service
 
 From an x64 Visual Studio 2022 Developer environment:

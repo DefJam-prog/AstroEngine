@@ -1,5 +1,16 @@
 # Сборка минимального приложения
 
+## Metadata validator handle-inheritance test (09.123)
+
+From an x64 Visual Studio 2022 Developer environment, build and run the Windows process-boundary test:
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_csharp_metadata_diagnostics_tests --parallel 8
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^editor\.csharp_metadata_diagnostics\.unit$"
+```
+
+The test uses a controlled child executable copied into its own temporary fixture. It does not require PowerShell or run user C# code; it checks the existing restricted handle list and output path. See D406 and [09.123 report](reports/09.123-metadata-worker-handle-inheritance.md).
+
 ## Editor C# project-build process service (09.122)
 
 The service is part of `astro_editor`; its Windows unit test launches a controlled copy of its own test binary as a fake PowerShell child. Build and run the focused integration set from an x64 Visual Studio 2022 Developer environment:

@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Metadata validator worker handle boundary (09.123)
+
+The metadata worker's Windows launcher retains `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` for its `NUL` stdin and temporary output file. The expanded unit test runs a controlled fake `dotnet.exe`, writes through the permitted output handle, and checks that a separate inheritable parent Event handle is not visible in the child. No process policy or AppContainer setting changed. This protects the existing explicit handle allow-list; it does not claim that metadata inspection is an AppContainer sandbox. See D406 and [09.123 report](reports/09.123-metadata-worker-handle-inheritance.md).
+
 ## Editor C# project-build process boundary (09.122)
 
 `buildCSharpProjectWin32()` owns only the existing click-triggered PowerShell project-build process and returns its exit code plus captured output. It preserves `SearchPathW(pwsh.exe)`, inherited standard handles (`NUL` input and a temporary combined stdout/stderr log), the project-root working directory, `CreateProcessW`, and the 300-second timeout/124 termination code. This is not a sandbox and does not execute editor AI proposals. Metadata validation, AppContainer, and game-test worker launch remain separate Windows-specific paths. See D405 and [09.122 report](reports/09.122-csharp-project-build-process-service.md).

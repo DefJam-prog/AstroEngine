@@ -2266,3 +2266,7 @@ Move `GetModuleFileNameW` into `EditorExecutablePathWin32.cpp` and expose a chec
 # D405 — Isolate the existing Editor C# project-build process (09.122)
 
 Move only the click-triggered C# project-build `CreateProcessW` flow into `CSharpProjectBuildWin32`. Preserve `pwsh.exe` lookup, argument order/quoting, inherited `NUL` input and combined temporary output handles, project-root working directory, 300000 ms timeout, termination code 124, exit-code reporting and diagnostics. Verify process argument parsing and captured output through a controlled fake child, alongside the existing C# build and AppContainer regressions. Do not treat this ordinary project build as a sandbox and do not change metadata-validation or game-test worker isolation. This does not enable non-Windows Editor. See [09.122 report](reports/09.122-csharp-project-build-process-service.md).
+
+# D406 — Verify the metadata worker's inherited-handle allow-list (09.123)
+
+Keep `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` in the metadata validator launcher and add an end-to-end Windows test using a controlled fake `dotnet.exe`. Pass only the existing `NUL` stdin and temporary output file; create an additional inheritable parent Event handle and require the child to report that it cannot access it. Also verify the allowed output works and Unicode command arguments survive. Do not change the worker security policy or claim this path is an AppContainer sandbox. See [09.123 report](reports/09.123-metadata-worker-handle-inheritance.md).

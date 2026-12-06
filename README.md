@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — metadata worker handle-inheritance test (09.123)
+
+Extended the Windows metadata-validation test to launch a controlled fake `dotnet.exe` and verify the worker receives its intended `NUL` input and output handles, while an unrelated inheritable Event handle remains absent. It also checks parsed Unicode paths and the managed type argument. The production process launcher and its restricted handle list are unchanged. Focused test passed **1/1**; full Windows Release CTest passed **181/182**, zero failures and one conditional mixed-DPI skip. See D406 and [09.123](docs/reports/09.123-metadata-worker-handle-inheritance.md).
+
 ## Stage 09 continuation — C# project-build process service (09.122)
 
 The Editor's project-build button now calls a small Win32 service instead of keeping PowerShell process setup in `editor/main.cpp`. It retains `pwsh.exe` lookup, non-interactive standard handles, project-root working directory, five-minute timeout, exit code, and captured log. A Windows test launches a controlled fake `pwsh.exe` and checks argument parsing for Unicode/space-containing paths and captured output. Focused regression passed **5/5**; full Windows Release CTest passed **181/182**, with one conditional mixed-DPI skip and zero failures. This remains a normal user-triggered project build, not a sandbox; metadata and game-test workers were not changed. See D405 and [09.122](docs/reports/09.122-csharp-project-build-process-service.md).

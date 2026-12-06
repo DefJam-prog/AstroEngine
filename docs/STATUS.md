@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.123 metadata worker handle inheritance
+
+Expanded the Windows metadata-validation test to exercise the real restricted-handle process launch with a controlled child. Focused test passed **1/1** and confirmed the unrelated inheritable handle was not passed. Full Windows x64 Release CTest passed **181, failed 0, skipped 1 of 182 in 336.76 s**; the conditional mixed-DPI smoke skipped because available displays shared one scale. Production worker code is unchanged. Stage 09 remains open; see D406 and [09.123](reports/09.123-metadata-worker-handle-inheritance.md).
+
 ## Stage 09 continuation — 09.122 C# project-build process service
 
 Implemented the Win32 process boundary for the existing C# project-build action. Editor Release build succeeded; focused regression passed **5/5**. Full Windows x64 Release CTest passed **181, failed 0, skipped 1 of 182 in 336.95 s**; the conditional mixed-DPI smoke skipped because available displays shared one scale. The service preserves current child arguments, inherited standard handles, project working directory, temporary-log capture, five-minute timeout and exit behavior. No C# metadata/game-test sandbox code changed. Stage 09 remains open; see D405 and [09.122](reports/09.122-csharp-project-build-process-service.md).

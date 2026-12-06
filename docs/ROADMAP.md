@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.123 metadata worker handle inheritance
+
+Expanded `editor.csharp_metadata_diagnostics.unit` with a controlled fake `dotnet.exe` child. The test verifies the metadata command arguments and Unicode paths, reads EOF from the inherited `NUL` stdin, writes output through the explicitly allowed output handle, and confirms an unrelated inheritable Event handle was excluded. Focused test passed **1/1**. Full Windows Release CTest passed **181/182**, with zero failures and one conditional mixed-DPI skip. No production worker code or security policy changed. See D406 and [09.123](reports/09.123-metadata-worker-handle-inheritance.md).
+
 ## Stage 09 continuation — 09.122 C# project-build process service
 
 Extracted the existing Windows PowerShell project-build child process from `editor/main.cpp` into `CSharpProjectBuildWin32`. The fake-child unit test covers command-line parsing with Unicode/space-containing paths, non-interactive input, combined output, exit-code propagation, and the no-SDK diagnostic. Focused regression passed **5/5**; full Windows Release CTest passed **181/182**, with zero failures and one conditional mixed-DPI skip. Existing C# build integration and AppContainer benchmark remain regression checks. This narrows the Editor source boundary; it does not provide a sandbox or enable Linux Editor. See D405 and [09.122 report](reports/09.122-csharp-project-build-process-service.md).

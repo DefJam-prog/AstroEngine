@@ -6,7 +6,7 @@ endif()
 set(ASTRO_CANDIDATE_SNAPSHOT_MANIFEST "" CACHE FILEPATH
     "Explicit native candidate snapshot manifest for post-build provenance")
 set(imgui "${ASTRO_SPIKE_DEPS}/imgui")
-add_executable(astro_editor main.cpp ProjectFile.cpp ProjectPathPolicy.cpp SdlBgfxWindowContext.cpp Localization.cpp AssetBrowserModel.cpp SceneViewRenderPolicy.cpp EditorUiScalePolicy.cpp EditorWorkspaceLayoutPolicy.cpp CSharpPlayApproval.cpp CSharpCodeWorkspace.cpp CSharpCodeChangeReview.cpp CSharpBuildManifest.cpp CSharpMetadataDiagnostics.cpp VulkanSurfaceFormatProbe.cpp)
+add_executable(astro_editor main.cpp EditorExecutablePathWin32.cpp ProjectFile.cpp ProjectPathPolicy.cpp SdlBgfxWindowContext.cpp Localization.cpp AssetBrowserModel.cpp SceneViewRenderPolicy.cpp EditorUiScalePolicy.cpp EditorWorkspaceLayoutPolicy.cpp CSharpPlayApproval.cpp CSharpCodeWorkspace.cpp CSharpCodeChangeReview.cpp CSharpBuildManifest.cpp CSharpMetadataDiagnostics.cpp VulkanSurfaceFormatProbe.cpp)
 target_compile_features(astro_editor PRIVATE cxx_std_20)
 set_target_properties(astro_editor PROPERTIES CXX_EXTENSIONS OFF)
 set_property(TARGET astro_editor APPEND PROPERTY LINK_DEPENDS
@@ -16,7 +16,9 @@ set_property(TARGET astro_editor APPEND PROPERTY LINK_DEPENDS
     "${PROJECT_SOURCE_DIR}/cmake/AstroStackGraphicsDependencies.cmake"
     "${PROJECT_SOURCE_DIR}/samples/stack_spike/CMakeLists.txt"
     "${PROJECT_SOURCE_DIR}/samples/stack_spike/WindowsTargets.cmake"
-    "${PROJECT_SOURCE_DIR}/samples/stack_spike/LinuxTargets.cmake")
+    "${PROJECT_SOURCE_DIR}/samples/stack_spike/LinuxTargets.cmake"
+    "${PROJECT_SOURCE_DIR}/editor/EditorExecutablePath.hpp"
+    "${PROJECT_SOURCE_DIR}/editor/EditorExecutablePathWin32.cpp")
 include("${PROJECT_SOURCE_DIR}/cmake/AstroEditorPlatform.cmake")
 astro_configure_editor_platform(astro_editor)
 file(TO_CMAKE_PATH "${PROJECT_SOURCE_DIR}" _astro_editor_repository_root)
@@ -306,6 +308,19 @@ if(TARGET astro_runtime_puzzle_save)
     target_compile_definitions(astro_editor PRIVATE ASTRO_EDITOR_HAS_PUZZLE_SAVE=1)
 endif()
 if(BUILD_TESTING)
+    add_executable(astro_editor_executable_path_tests
+        ../tests/unit/editor/EditorExecutablePathTests.cpp EditorExecutablePathWin32.cpp)
+    target_link_libraries(astro_editor_executable_path_tests PRIVATE astro_core)
+    target_include_directories(astro_editor_executable_path_tests PRIVATE .)
+    target_compile_features(astro_editor_executable_path_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(astro_editor_executable_path_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+    else()
+        target_compile_options(astro_editor_executable_path_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME editor.executable_path.unit COMMAND astro_editor_executable_path_tests)
+    set_tests_properties(editor.executable_path.unit PROPERTIES LABELS "unit;editor;platform;windows" TIMEOUT 15)
+
     add_executable(astro_editor_asset_browser_tests
         ../tests/unit/editor/AssetBrowserModelTests.cpp AssetBrowserModel.cpp)
     target_link_libraries(astro_editor_asset_browser_tests PRIVATE astro_assets)

@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Editor executable path boundary (09.121)
+
+`resolveCurrentEditorExecutablePath()` exposes the running executable path through `astro::core::Result<std::filesystem::path>`. The Win32 implementation is isolated in `EditorExecutablePathWin32.cpp`; Editor benchmark capture validation, optimization evidence sizing and TGA comparison use the same validated result. This extracts only executable-path lookup. Process creation, AppContainer checks, metadata workers and C# game-test sandbox remain Windows-specific and are not represented as portable. See D404 and [09.121 report](reports/09.121-editor-executable-path-service.md).
+
 ## Current Editor native-service boundary (09.120)
 
 The Linux X11/Vulkan smoke validates the renderer bridge only. The actual Editor still contains unguarded Win32 process and AppContainer services in `editor/main.cpp`; `CSharpMetadataDiagnostics.cpp` and `CSharpSandboxGameTest.cpp` use Windows process APIs, and `astro_runtime_csharp` is gated to Windows. Project creation/settings and several save/workspace writers have POSIX implementations, but that does not make the Editor target portable. Keep Linux Editor disabled until native process, path, sandbox availability and UI startup boundaries are explicit and tested. D403 and [09.120 report](reports/09.120-editor-native-service-portability.md) record the current inventory.

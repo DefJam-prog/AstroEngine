@@ -1,5 +1,16 @@
 # Сборка минимального приложения
 
+## Editor executable-path service (09.121)
+
+The helper is part of `astro_editor`; its Windows unit test checks the running executable path. From an x64 MSVC developer shell:
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_editor astro_editor_executable_path_tests --parallel 8
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure -R "^(editor\.executable_path\.unit|editor\.scene_view3d\.benchmark\.smoke|editor\.native_editor_appcontainer_benchmark\.integration|editor\.ai_optimization_pair\.integration)$"
+```
+
+This isolates only the current executable-path lookup; the remaining process/AppContainer implementation stays Windows-specific. See D404 and [09.121 report](reports/09.121-editor-executable-path-service.md).
+
 ## Linux graphics integration smoke (09.119)
 
 This opt-in WSL/Linux profile uses the local SDL3 source, prebuilt Linux BGFX/BIMG/BX Release archives, and installed Vulkan/X11 development files. It builds the graphics integration smoke only; it cannot be combined with the Editor or runtime demos. From the repository root in WSL2 with WSLg enabled:

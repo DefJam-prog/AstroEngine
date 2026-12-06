@@ -1,5 +1,17 @@
 # Проверки и критерии готовности функций
 
+## 09.121 — Editor executable-path service
+
+Build in the Visual Studio 2022 x64 developer environment and run the focused set:
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_editor astro_editor_executable_path_tests --parallel 8
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(editor\.executable_path\.unit|editor\.scene_view3d\.benchmark\.smoke|editor\.native_editor_appcontainer_benchmark\.integration|editor\.ai_optimization_pair\.integration)$"
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1
+```
+
+Observed: build succeeded and refreshed Editor provenance. Focused set passed **4/4**. Full CTest passed **180/181**, 0 failed, in **339.25 s**; `editor.window_mixed_dpi.sdl.smoke` was skipped because a differently scaled monitor pair was unavailable. The new unit verifies absolute path resolution and that the path identifies the running executable. Full log: `build/07.2d-release-clean/09.121-full-ctest.log`; report: [09.121](reports/09.121-editor-executable-path-service.md). This test does not validate general process launch or Linux Editor support.
+
 ## 09.120 — Editor native-service portability audit
 
 Read-only source/CMake checks:

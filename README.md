@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — Editor executable-path service (09.121)
+
+Moved the three Editor `GetModuleFileNameW` lookups into `EditorExecutablePathWin32.cpp` behind a `Result<filesystem::path>` interface. Benchmark capture validation, optimization-report executable size, and TGA comparison preserve their prior behavior. The new path unit test passed, focused benchmark/AppContainer checks passed **4/4**, and full Windows Release CTest passed **180 passed, 0 failed, 1 conditional mixed-DPI skip of 181 in 339.25 s**. Other process and AppContainer calls remain Win32-specific; Linux Editor is still gated. See [09.121](docs/reports/09.121-editor-executable-path-service.md), D404.
+
 ## Stage 09 continuation — Editor native-service portability boundary (09.120)
 
 Updated the current Windows/Linux Editor portability map from source and CMake inspection. Linux SDL/BGFX/Vulkan smoke exists, but `editor/main.cpp`, C# metadata worker and game-test sandbox still compile/use Win32 process and AppContainer APIs; the C# host is Windows-gated. POSIX project/save/workspace file paths are already implemented. No behavior or platform gate changed. See [09.120](docs/reports/09.120-editor-native-service-portability.md) and D403.

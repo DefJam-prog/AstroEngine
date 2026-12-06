@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.121 Editor executable-path service
+
+Centralized the three Editor executable-path queries behind `resolveCurrentEditorExecutablePath()` and a Win32-only implementation; call sites retain their prior failure diagnostics and fallback behavior. The new Windows unit test and benchmark/AppContainer focused set passed **4/4**. Full Release CTest passed **180 passed, 0 failed, 1 conditional equal-scale mixed-DPI skip (181 total) in 339.25 s**. Other process/sandbox APIs remain Windows-specific, so Linux Editor remains gated. See D404 and [09.121 report](reports/09.121-editor-executable-path-service.md).
+
 ## Stage 09 continuation — 09.120 Editor native-service portability boundary
 
 Source/CMake audit found the remaining non-graphics Linux Editor blockers: unguarded Win32 worker/process/AppContainer paths in `editor/main.cpp`, Windows-only C# metadata/game-test workers, and Windows-gated C# host. Project/Save/workspace persistence already has POSIX paths, but no whole Editor build or GUI smoke is established. No product code changed. Next: isolate process execution and sandbox capability reporting behind an OS service contract, preserving the existing Windows restrictions before considering a Linux implementation. Linux Editor remains gated; see D403 and [09.120 report](reports/09.120-editor-native-service-portability.md).

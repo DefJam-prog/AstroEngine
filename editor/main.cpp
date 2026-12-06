@@ -11,6 +11,7 @@
 #include "CSharpCodeChangeReview.hpp"
 #include "CSharpBuildManifest.hpp"
 #include "CSharpMetadataDiagnostics.hpp"
+#include "EditorExecutablePath.hpp"
 #if defined(ASTRO_EDITOR_CSHARP_SANDBOX_WORKER) && defined(ASTRO_EDITOR_METADATA_VALIDATOR_DLL) && defined(ASTRO_EDITOR_DOTNET_ROOT)
 #include "CSharpSandboxGameTest.hpp"
 #endif
@@ -7174,12 +7175,10 @@ public:
                 if (pathError || !std::filesystem::is_directory(benchmarkCaptureDirectory))
                     throw std::runtime_error("3D benchmark capture directory must already exist");
 
-                std::array<wchar_t, 32768> executablePath{};
-                const auto executablePathLength = GetModuleFileNameW(nullptr, executablePath.data(),
-                    static_cast<DWORD>(executablePath.size()));
-                if (executablePathLength == 0 || executablePathLength >= executablePath.size())
+                const auto executablePath = astro::editor::resolveCurrentEditorExecutablePath();
+                if (!executablePath)
                     throw std::runtime_error("Could not locate the benchmark executable for capture path validation");
-                auto buildRoot = std::filesystem::path(executablePath.data()).parent_path();
+                auto buildRoot = executablePath.value().parent_path();
                 while (!buildRoot.empty() && buildRoot.filename() != L"build")
                 {
                     const auto parent = buildRoot.parent_path();
@@ -18597,13 +18596,10 @@ public:
                     memory.cb = sizeof(memory);
                     const bool memoryAvailable = GetProcessMemoryInfo(GetCurrentProcess(),
                         reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory)) != FALSE;
-                    std::array<wchar_t, 32768> executablePath{};
-                    const auto executablePathLength = GetModuleFileNameW(nullptr, executablePath.data(),
-                        static_cast<DWORD>(executablePath.size()));
+                    const auto executablePath = astro::editor::resolveCurrentEditorExecutablePath();
                     std::error_code executableSizeError;
-                    const auto executableBytes = executablePathLength > 0
-                            && executablePathLength < executablePath.size()
-                        ? std::filesystem::file_size(std::filesystem::path(executablePath.data()), executableSizeError)
+                    const auto executableBytes = executablePath
+                        ? std::filesystem::file_size(executablePath.value(), executableSizeError)
                         : std::uintmax_t{};
                     const auto wallP50 = percentile(fullFrameWallMs, 0.50);
                     const astro::ai::OptimizationProfile optimizationProfile{
@@ -20390,16 +20386,14 @@ int compareBenchmarkCaptureFiles()
         return 2;
     }
 
-    std::array<wchar_t, 32768> executablePath{};
-    const auto executablePathLength = GetModuleFileNameW(nullptr, executablePath.data(),
-        static_cast<DWORD>(executablePath.size()));
-    if (executablePathLength == 0 || executablePathLength >= executablePath.size())
+    const auto executablePath = astro::editor::resolveCurrentEditorExecutablePath();
+    if (!executablePath)
     {
         std::cerr << "Could not locate the comparison executable\n";
         return 2;
     }
     std::error_code error;
-    auto buildRoot = std::filesystem::path(executablePath.data()).parent_path();
+    auto buildRoot = executablePath.value().parent_path();
     while (!buildRoot.empty() && buildRoot.filename() != L"build")
     {
         const auto parent = buildRoot.parent_path();

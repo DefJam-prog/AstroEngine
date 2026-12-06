@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.121 Editor executable-path service
+
+Три вызова `GetModuleFileNameW` перенесены в `EditorExecutablePathWin32.cpp`; `main.cpp` использует проверяемый `Result<filesystem::path>`. Поведение benchmark capture, размера exe в optimization report и TGA comparison сохранено. Новый unit и focused benchmark/AppContainer набор: **4/4**. Полный Windows Release CTest: **180 passed, 0 failed, 1 условный equal-scale mixed-DPI skip из 181 за 339.25 s**. Остальные process/AppContainer/C# worker API ещё Windows-only; Linux Editor не включён. См. D404 и [09.121](reports/09.121-editor-executable-path-service.md).
+
 ## Stage 09 continuation — 09.120 Editor native-service portability audit
 
 Обновлена карта Win32-only сервисов Editor. `editor/main.cpp` напрямую использует Win32 process/AppContainer APIs; `CSharpMetadataDiagnostics.cpp` и `CSharpSandboxGameTest.cpp` реализуют Windows worker; `astro_runtime_csharp` ограничен Windows. POSIX ProjectFile/settings и часть Save/Workspace writer уже есть, но полноценная Linux Editor сборка не подтверждена. Код и platform gate не менялись; AppContainer не ослаблялся. См. D403 и [09.120](reports/09.120-editor-native-service-portability.md).

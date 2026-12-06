@@ -2258,3 +2258,7 @@ Allow Linux x64 GCC Release to configure a separate opt-in SDL3/BGFX/Vulkan/X11 
 # D403 — Preserve the Editor's Windows process-isolation boundary (09.120)
 
 Do not make the Linux Editor appear buildable by merely excluding `CSharpMetadataDiagnostics`, `CSharpSandboxGameTest`, or AppContainer/process code from `editor/main.cpp`: these provide current Editor behavior and worker security. The C# script host and its sandbox remain Windows-only until a platform-native process model and explicit capability/availability diagnostics are designed and tested. Keep portable ProjectFile, save, locale and workspace POSIX code as-is. The Linux graphics smoke does not constitute Editor portability evidence. This is a read-only source/CMake audit; it changes no behavior. See [09.120 report](reports/09.120-editor-native-service-portability.md).
+
+# D404 — Centralize Editor executable-path lookup (09.121)
+
+Move `GetModuleFileNameW` into `EditorExecutablePathWin32.cpp` and expose a checked `Result<filesystem::path>` to Editor call sites. Preserve the existing 32768-character bound and each caller's diagnostic behavior. Cover the resolved path with a Windows unit test and run benchmark/AppContainer and full Release regressions. This is a narrow Windows implementation boundary; it does not abstract process launch, AppContainer, C# workers, or enable Linux Editor. See [09.121 report](reports/09.121-editor-executable-path-service.md).

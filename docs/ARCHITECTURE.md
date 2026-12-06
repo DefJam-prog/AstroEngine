@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stack graphics dependencies and Windows-only applications (09.118)
+
+`cmake/AstroStackGraphicsDependencies.cmake` now configures the local static SDL3 target, imported BGFX/BIMG/BX libraries and shared ImGui SDL backend as dependency setup. `samples/stack_spike/WindowsTargets.cmake` owns the Windows stack experiment executable, its smoke test, the SDL/BGFX adapter unit target, and the optional AppContainer graphics probe. The dependency file retains an explicit Windows x64 MSVC gate. This is a CMake boundary refactor only: it does not add Linux dependency targets or enable the Linux Editor. See D401 and [09.118 report](reports/09.118-stack-spike-cmake-separation.md).
+
 ## Editor compiler and system-library policy (09.117)
 
 `cmake/AstroEditorPlatform.cmake` owns compiler warning flags and platform system libraries for the `astro_editor` executable. Windows/MSVC keeps its existing warning/UTF-8 options and D3D11/DXGI/WIC/OLE libraries. Linux/GCC-or-Clang receives GNU-style warnings but no assumed system graphics libraries. A standalone CMake fixture validates target properties and compiles a minimal program on both platforms. This policy extraction alone does not make the Editor target portable: the stack-spike dependency layer still requires Windows x64 MSVC, so Linux Editor configuration remains blocked. See D400 and [09.117 report](reports/09.117-editor-platform-cmake-policy.md).

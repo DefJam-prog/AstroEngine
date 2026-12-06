@@ -2246,3 +2246,7 @@ Keep the existing Windows Scene View shader pipeline unchanged. Add a Linux-only
 # D400 — Keep Editor compile and OS-library policy in a platform helper (09.117)
 
 Move the main `astro_editor` executable's compiler warning options and Windows graphics/system libraries into `cmake/AstroEditorPlatform.cmake`. Preserve the existing Windows/MSVC options and link set exactly; provide GNU-style warnings for Linux GCC/Clang without claiming the rest of the Editor can link or run there. Validate target properties and a tiny build in an isolated CMake/CTest fixture on both available toolchains. Keep the 00.3 stack-spike platform gate unchanged until its dependencies and native services have their own supported Linux configuration. See [09.117 report](reports/09.117-editor-platform-cmake-policy.md).
+
+# D401 — Separate stack graphics dependency setup from Windows application targets (09.118)
+
+Move local SDL3 configuration, BGFX/BIMG/BX imported libraries and the ImGui SDL backend into `cmake/AstroStackGraphicsDependencies.cmake`. Keep the stack-spike executable, window-context test and optional AppContainer graphics probe in a separate Windows targets file. Preserve target names, sources, compile/link options and the Windows x64 MSVC gate; this refactor does not add a Linux dependency graph or enable Linux Editor. Validate Windows configure/build, the stack-spike/window/AppContainer focused tests, and full Release CTest. See [09.118 report](reports/09.118-stack-spike-cmake-separation.md).

@@ -1,5 +1,16 @@
 # Сборка минимального приложения
 
+## Stack SDL/BGFX dependency setup (09.118)
+
+From an x64 MSVC developer shell with the existing Release build tree, use the local `build/spike-deps` cache. The dependency module validates the local source cache and never downloads dependencies:
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_editor astro_stack_spike --parallel 8
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure -R "^(stack_spike\.smoke|editor\.sdl_bgfx_window_context\.unit)$"
+```
+
+The CMake split does not enable these dependencies for Linux; the local graphics stack remains Windows x64 MSVC-only. See [09.118 report](reports/09.118-stack-spike-cmake-separation.md).
+
 ## Editor platform policy fixture (09.117)
 
 The fixture checks the compiler flags/system libraries selected for the Editor and builds a minimal C++ target. From Windows PowerShell with CMake and an available compiler:

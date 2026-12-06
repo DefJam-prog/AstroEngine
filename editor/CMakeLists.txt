@@ -9,6 +9,13 @@ set(imgui "${ASTRO_SPIKE_DEPS}/imgui")
 add_executable(astro_editor main.cpp ProjectFile.cpp ProjectPathPolicy.cpp SdlBgfxWindowContext.cpp Localization.cpp AssetBrowserModel.cpp SceneViewRenderPolicy.cpp EditorUiScalePolicy.cpp EditorWorkspaceLayoutPolicy.cpp CSharpPlayApproval.cpp CSharpCodeWorkspace.cpp CSharpCodeChangeReview.cpp CSharpBuildManifest.cpp CSharpMetadataDiagnostics.cpp VulkanSurfaceFormatProbe.cpp)
 target_compile_features(astro_editor PRIVATE cxx_std_20)
 set_target_properties(astro_editor PROPERTIES CXX_EXTENSIONS OFF)
+set_property(TARGET astro_editor APPEND PROPERTY LINK_DEPENDS
+    "${PROJECT_SOURCE_DIR}/CMakeLists.txt"
+    "${PROJECT_SOURCE_DIR}/editor/CMakeLists.txt"
+    "${PROJECT_SOURCE_DIR}/cmake/AstroEditorPlatform.cmake"
+    "${PROJECT_SOURCE_DIR}/cmake/AstroStackGraphicsDependencies.cmake"
+    "${PROJECT_SOURCE_DIR}/samples/stack_spike/CMakeLists.txt"
+    "${PROJECT_SOURCE_DIR}/samples/stack_spike/WindowsTargets.cmake")
 include("${PROJECT_SOURCE_DIR}/cmake/AstroEditorPlatform.cmake")
 astro_configure_editor_platform(astro_editor)
 file(TO_CMAKE_PATH "${PROJECT_SOURCE_DIR}" _astro_editor_repository_root)

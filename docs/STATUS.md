@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.118 stack-spike CMake separation
+
+SDL3/BGFX/BIMG/BX/ImGui dependency setup вынесен в `cmake/AstroStackGraphicsDependencies.cmake`; Windows spike executable, SDL/BGFX window test и AppContainer graphics probe находятся в `samples/stack_spike/WindowsTargets.cmake`. Windows Editor/spike/AppContainer targets сконфигурированы, собраны/перелинкованы; focused CTest прошёл **4/4** (включая проверку актуальности provenance после перелинковки). Полный Windows Release CTest: **179 passed, 0 failed, 1 conditional equal-scale mixed-DPI skip (180 total) за 353.20 s**. Linux Editor configure по-прежнему прекращается на явном Windows x64 MSVC gate, без попытки объявить Linux поддержку. См. D401 и [09.118](reports/09.118-stack-spike-cmake-separation.md).
+
 ## Stage 09 continuation — 09.117 Editor platform CMake policy
 
 Параметры компилятора и системные Windows-библиотеки основного `astro_editor` вынесены в `cmake/AstroEditorPlatform.cmake`. Windows/MSVC сохраняет прежний набор `/W4 /EHsc /utf-8 /Zc:__cplusplus /Zc:preprocessor` и D3D11/DXGI/DXGUID/PSAPI/WIC/OLE libraries; Linux/GCC fixture получает `-Wall -Wextra -Wpedantic`. Изолированные Windows и WSL fixture собраны и CTest прошёл **1/1 на каждой платформе**; Windows `astro_editor` собран/перелинкован. Полный Windows Release CTest: **179 passed, 0 failed, 1 условный пропуск из 180 за 388,81 с**; mixed-DPI не запускался из-за одинакового масштаба дисплеев. Лог: `build/07.2d-release-clean/09.117-full-ctest.log`. Пробная Linux Editor конфигурация всё ещё завершается на `samples/stack_spike/CMakeLists.txt:2` из-за действующего требования Windows x64 MSVC. Linux Editor не включён. См. D400 и [09.117](reports/09.117-editor-platform-cmake-policy.md).

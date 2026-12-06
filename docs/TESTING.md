@@ -1,5 +1,16 @@
 # Проверки и критерии готовности функций
 
+## 09.118 — stack-spike CMake separation
+
+Windows x64 MSVC configure/build of `astro_editor`, `astro_stack_spike`, and `astro_appcontainer_graphics_probe`:
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_editor astro_stack_spike astro_appcontainer_graphics_probe --parallel 8
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure -R "^(stack_spike\.smoke|editor\.sdl_bgfx_window_context\.unit|editor\.native_editor_appcontainer_benchmark\.integration|editor\.ai_optimization_pair\.integration)$"
+```
+
+Observed: build/reconfigure succeeded; focused checks passed **4/4** after relinking refreshed Editor provenance. Full Windows Release CTest passed **179 passed, 0 failed, 1 conditional equal-scale mixed-DPI skip (180 total) in 353.20 s**. The disconnected WSL configure with `ASTRO_BUILD_EDITOR=ON` fails at the explicit Windows x64 MSVC gate in `cmake/AstroStackGraphicsDependencies.cmake`; this is an expected platform restriction, not a Linux Editor build. Full log: `build/07.2d-release-clean/09.118-full-ctest.log`; details in [the 09.118 report](reports/09.118-stack-spike-cmake-separation.md).
+
 ## 09.117 — Editor platform CMake policy
 
 Run the isolated fixture on Windows/MSVC or WSL/Linux/GCC:
@@ -273,7 +284,7 @@ ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --para
 Focused Release набор:
 
 ```powershell
-ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^(runtime\.render3d\.gltf\.import\.integration|editor\.game_view_mesh_diagnostic_entity\.smoke|editor\.scene_view3d\.benchmark\.smoke|editor\.native_editor_appcontainer_benchmark\.integration)$'
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^(runtime\.render3d\.gltf\.import\.integration|editor\.game_view_mesh_diagnostic_entity\.smoke|editor\.scene_view3d\.benchmark\.smoke|editor\.native_editor_appcontainer_benchmark\.integration|editor\.ai_optimization_pair\.integration)$'
 ```
 
 Результат: **4/4 passed**. Integration тест проверяет повторное разрешение модели без потребления импортированных данных, отказ на несовпадающий ID и устаревший import digest. Benchmark smoke и AppContainer worker требуют на переходе к 1000-мешевой сцене 500 entity cache hit/500 miss и frame-local context 499 hit/1 miss. Исправленный diagnostic smoke проверяет выбор и раскрытие связанной entity при том, что незарегистрированный asset не получает перехода в Project.
@@ -295,7 +306,7 @@ ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --para
 Focused Release command:
 
 ```powershell
-ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^(editor\.scene_view3d\.benchmark\.smoke|editor\.native_editor_appcontainer_benchmark\.integration)$'
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^(editor\.scene_view3d\.benchmark\.smoke|editor\.native_editor_appcontainer_benchmark\.integration|editor\.ai_optimization_pair\.integration)$'
 ```
 
 Result: **2/2 passed** (smoke 5.12 s, AppContainer integration 10.32 s). Three additional AppContainer Release pairs matched exact pixel hashes for mesh-grid-1/100/500/1000. Full Windows x64 Release CTest: **177 passed, 0 failed, 1 conditional mixed-DPI skip of 178 in 344.12 s**; log `build/09.93-stage09-full-ctest.log`. The mixed-DPI smoke skipped because available displays shared one scale. First-transition samples and warm-cache metrics are documented in [09.93 report](reports/09.93-scene-view-cache-profile.md). This profile does not validate macOS/Android/iOS graphics paths or prove a speedup.

@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — stack-spike CMake separation (09.118)
+
+SDL/BGFX/ImGui dependency setup is now in `cmake/AstroStackGraphicsDependencies.cmake`; the Windows-only stack-spike executable, AppContainer graphics probe and SDL/BGFX window-context test are in `samples/stack_spike/WindowsTargets.cmake`. Focused Windows checks passed 4/4. Full Release CTest passed 179 tests, 0 failed, with one conditional mixed-DPI skip (180 total, 353.20 s). Linux Editor remains disabled at the explicit Windows x64 MSVC dependency gate. See [09.118](docs/reports/09.118-stack-spike-cmake-separation.md) and D401.
+
 ## Stage 09 continuation — Editor platform CMake policy (09.117)
 
 The Editor's warning flags and Windows graphics/system libraries now come from `cmake/AstroEditorPlatform.cmake`; Windows/MSVC settings are preserved, and a standalone policy fixture configures/builds on both Windows and WSL/Linux. Windows `astro_editor` relinked successfully; full Release CTest passed 179/180 with zero failures and one conditional mixed-DPI skip. Linux Editor is still not enabled: the existing 00.3 stack-spike dependency setup stops configuration first. See [09.117](docs/reports/09.117-editor-platform-cmake-policy.md) and D400.

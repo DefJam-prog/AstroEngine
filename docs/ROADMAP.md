@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.118 stack-spike CMake separation
+
+Moved static SDL3/BGFX/BIMG/BX/ImGui dependency setup to `cmake/AstroStackGraphicsDependencies.cmake` and Windows-only spike, adapter-test and AppContainer targets to `samples/stack_spike/WindowsTargets.cmake`. Windows Release Editor/spike/AppContainer target build succeeded; focused checks passed **4/4**, including the refreshed Editor provenance integration. Full Release CTest passed **179 passed, 0 failed, 1 conditional mixed-DPI skip (180 total) in 353.20 s**. The Linux Editor probe still fails intentionally at the explicit Windows x64 MSVC gate. Stage 09 remains open; see D401 and [09.118 report](reports/09.118-stack-spike-cmake-separation.md).
+
 ## Stage 09 continuation — 09.117 Editor platform CMake policy
 
 Extracted the main Editor target's compiler options and Windows system libraries into a platform helper. An isolated fixture configured, built and passed CTest on both Windows/MSVC and WSL/Linux/GCC (**1/1 each**); Windows `astro_editor` relinked successfully. Full Windows Release CTest passed **179, failed 0, skipped 1 of 180 in 388.81 s**. A fresh Linux Editor configure still fails at `samples/stack_spike/CMakeLists.txt:2` with its existing Windows x64 MSVC requirement. No Linux Editor build is claimed. Stage 09 remains open; see D400 and [09.117 report](reports/09.117-editor-platform-cmake-policy.md).

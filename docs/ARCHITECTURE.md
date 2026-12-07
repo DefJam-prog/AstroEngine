@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## C# capability status (09.125)
+
+The Project panel derives its C# capability summary from the same CMake configuration flags that gate SDK build, metadata validation, managed Play runtime, and the game-test worker. A pure status model exposes configured/unconfigured state and its first missing prerequisite; it does not probe runtime health or project-specific build freshness. Source editing is reported separately from the optional toolchain. See D408 and [09.125 report](reports/09.125-csharp-capability-status.md).
+
 ## C# metadata worker native process boundary (09.124)
 
 `launchCSharpMetadataWorkerWin32()` now owns the Windows child-process mechanics: UTF-8 argument conversion, quoting, `CreateProcessW`, the restricted handle allow-list, wait/termination and process exit status. `CSharpMetadataDiagnostics.cpp` retains path validation, type batching and bounded output orchestration. Its internal adapter accepts an opaque output `HANDLE` borrowed from the caller and does not close it. The allow-list and Windows-only behavior are unchanged; this is not a new sandbox or POSIX implementation. See D407 and [09.124 report](reports/09.124-metadata-worker-win32-boundary.md).

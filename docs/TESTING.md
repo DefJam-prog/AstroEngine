@@ -1,5 +1,17 @@
 # Проверки и критерии готовности функций
 
+## 09.125 — C# capability status
+
+From an x64 Visual Studio 2022 Developer environment:
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_editor astro_csharp_capability_status_tests astro_editor_localization_tests --parallel 8
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(editor\.csharp_capability_status\.unit|editor\.localization\.unit|editor\.smoke|editor\.ai_csharp_change_review\.smoke)$"
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1
+```
+
+The pure unit test covers all 16 combinations of SDK, metadata-validator, runtime, and worker configuration flags, including diagnostic precedence. The Editor smoke asserts the capability panel is drawn, and localization checks Russian text coverage. These tests verify reporting/configuration logic only. Full-suite result for this change is recorded in [09.125 report](reports/09.125-csharp-capability-status.md).
+
 ## 09.124 — metadata worker Win32 process boundary
 
 From an x64 Visual Studio 2022 Developer environment:

@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.125 C# capability status
+
+The Project C# panel reports configured state for source editing, SDK project builds, metadata validation, linked Play runtime, and the AI gameplay-test worker. Unavailable entries explain the missing build prerequisite. This reports compile-time configuration only and does not imply project readiness or sandbox guarantees. Unit coverage exhausts all 16 prerequisite combinations; Editor and localization smokes verify presentation. Stage 09 remains open; see D408 and [09.125 report](reports/09.125-csharp-capability-status.md).
+
 ## Stage 09 continuation — 09.124 metadata worker Win32 process boundary
 
 Moved only the metadata validator's Windows launch helper into `CSharpMetadataWorkerWin32`. Path policy, batching and bounded-output behavior remain in the orchestration module; `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` still allows only `NUL` stdin and the output file, and the 90-second wait/termination behavior is preserved. The 09.123 sentinel test and focused C# sandbox/AppContainer regression passed **4/4**. Full Windows Release CTest passed **181/182**, with zero failures and one conditional mixed-DPI skip. This does not enable Linux Editor. See [09.124 report](reports/09.124-metadata-worker-win32-boundary.md), D407.

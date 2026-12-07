@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — C# capability status (09.125)
+
+The Project C# panel now shows whether source editing, project build, metadata validation, Play runtime, and AI gameplay tests are configured in this Editor build. Missing SDK, validator, runtime, or test-worker configuration is identified with a specific reason. Focused checks passed 4/4; full Windows Release CTest passed 182/183, with one expected mixed-DPI skip. These are build-configuration indicators; they do not prove a project is built, grant Play approval, or claim that arbitrary scripts are sandboxed. Russian labels are included. See [09.125 report](docs/reports/09.125-csharp-capability-status.md) and D408.
+
 ## Stage 09 continuation — metadata worker Win32 boundary (09.124)
 
 Moved metadata-validator process startup, Windows command-line quoting, UTF-8 argument conversion, restricted handle inheritance and timeout handling into `CSharpMetadataWorkerWin32`. The orchestration still validates paths, batches types and reads bounded output. The 09.123 sentinel-handle test passed with this new boundary; focused regressions passed **4/4**. Full Windows Release CTest passed **181/182**, with zero failures and one conditional mixed-DPI skip. No sandbox policy or public API changed. See [09.124 report](docs/reports/09.124-metadata-worker-win32-boundary.md).

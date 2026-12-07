@@ -10,6 +10,7 @@
 #include "CSharpCodeWorkspace.hpp"
 #include "CSharpCodeChangeReview.hpp"
 #include "CSharpBuildManifest.hpp"
+#include "CSharpCapabilityStatus.hpp"
 #include "CSharpMetadataDiagnostics.hpp"
 #include "EditorExecutablePath.hpp"
 #include "CSharpProjectBuild.hpp"
@@ -7135,6 +7136,7 @@ public:
         std::optional<astro::assets::AssetRegistry> assetRegistry;
         astro::assets::ScriptBuildReport csharpBuildReport;
         bool csharpBuildPanelDrawn = false;
+        bool csharpCapabilityPanelDrawn = false;
         astro::editor::CSharpCodeWorkspace csharpCodeWorkspace;
         std::array<char, 512> csharpCodePathInput{};
         std::array<char, 512> csharpNewFileInput{};
@@ -13157,6 +13159,62 @@ public:
                     csharpBuildPanelDrawn = true;
                     ImGui::Separator();
                     ImGui::TextUnformatted(tr("C# scripts"));
+                    csharpCapabilityPanelDrawn = true;
+                    ImGui::SeparatorText(tr("C# capabilities"));
+                    const astro::editor::CSharpCapabilityConfiguration csharpCapabilityConfiguration{
+#if defined(ASTRO_EDITOR_DOTNET_ROOT)
+                        true,
+#else
+                        false,
+#endif
+#if defined(ASTRO_EDITOR_METADATA_VALIDATOR_DLL)
+                        true,
+#else
+                        false,
+#endif
+#if defined(ASTRO_EDITOR_HAS_CSHARP_RUNTIME)
+                        true,
+#else
+                        false,
+#endif
+#if defined(ASTRO_EDITOR_CSHARP_SANDBOX_WORKER)
+                        true
+#else
+                        false
+#endif
+                    };
+                    const auto capabilityStatuses = astro::editor::csharpCapabilityStatuses(csharpCapabilityConfiguration);
+                    for (const auto& capability : capabilityStatuses)
+                    {
+                        const char* label = tr("Source editor");
+                        switch (capability.kind)
+                        {
+                        case astro::editor::CSharpCapabilityKind::SourceEditor: label = tr("Source editor"); break;
+                        case astro::editor::CSharpCapabilityKind::ProjectBuild: label = tr("Project build"); break;
+                        case astro::editor::CSharpCapabilityKind::MetadataValidation: label = tr("Metadata validation"); break;
+                        case astro::editor::CSharpCapabilityKind::PlayRuntime: label = tr("Play runtime"); break;
+                        case astro::editor::CSharpCapabilityKind::AiGameplayTests: label = tr("AI gameplay tests"); break;
+                        }
+                        const char* state = capability.configured ? tr("Configured") : tr("Not configured");
+                        ImGui::BulletText(tr("%s: %s"), label, state);
+                        if (!capability.configured)
+                        {
+                            const char* reason = tr("C# SDK is not configured for this Editor build.");
+                            switch (capability.reason)
+                            {
+                            case astro::editor::CSharpCapabilityReason::None: break;
+                            case astro::editor::CSharpCapabilityReason::SdkNotConfigured:
+                                reason = tr("C# SDK is not configured for this Editor build."); break;
+                            case astro::editor::CSharpCapabilityReason::MetadataValidatorNotConfigured:
+                                reason = tr("C# metadata validator is not part of this Editor build."); break;
+                            case astro::editor::CSharpCapabilityReason::RuntimeNotLinked:
+                                reason = tr("C# runtime support is not linked into this Editor build."); break;
+                            case astro::editor::CSharpCapabilityReason::GameTestWorkerNotConfigured:
+                                reason = tr("C# game-test worker is not part of this Editor build."); break;
+                            }
+                            ImGui::TextDisabled(tr("%s"), reason);
+                        }
+                    }
                     ImGui::TextDisabled(tr("Metadata inspection is explicit, does not run scripts, and requires a current registered build."));
                     const char* buildStatus = tr("No successful C# build found");
                     switch (csharpBuildReport.freshness)
@@ -20211,6 +20269,7 @@ public:
             && saveSystemDocument.groups().contains("smoke-actors")
             && saveSystemDocument.checkpoints().contains(2) && csharpBuildPanelDrawn && csharpCodeWorkspaceDrawn
             && csharpManifestWindowDrawn && csharpManifestExists && csharpManifestDraft.targetFramework == "net10.0"
+            && csharpCapabilityPanelDrawn
 #if defined(ASTRO_EDITOR_METADATA_VALIDATOR_DLL) && defined(ASTRO_EDITOR_DOTNET_ROOT)
             && csharpMetadataValidationPanelDrawn
 #endif

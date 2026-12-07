@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.125 C# capability status
+
+Added a localized Project-panel summary for source editing, C# project build, metadata validation, Play runtime and the AI gameplay-test worker. Each optional capability follows its CMake build prerequisites and reports the missing SDK, validator, runtime or worker. Unit tests cover all 16 flag combinations and specific reason precedence. Release build succeeded; focused status/localization/Editor/C# review tests passed **4/4**. Full Release CTest passed **182/183**, zero failures and one expected mixed-DPI skip in **341.40 s**. This is compile-time configuration reporting, not a runtime health check or sandbox claim. Stage 09 remains open; see [09.125 report](reports/09.125-csharp-capability-status.md).
+
 ## Stage 09 continuation — 09.124 metadata worker Win32 process boundary
 
 Moved command conversion, process creation and restricted inherited-handle setup into a dedicated Win32 source file. Editor Release and metadata test targets built successfully; focused metadata-validator, .NET integration, C# sandbox and AppContainer regressions passed **4/4**. Full Windows x64 Release CTest passed **181, failed 0, skipped 1 of 182 in 398.75 s**; the conditional mixed-DPI smoke skipped because available displays shared one scale. Public behavior and handle policy are unchanged; Stage 09 remains open. See D407 and [09.124](reports/09.124-metadata-worker-win32-boundary.md).

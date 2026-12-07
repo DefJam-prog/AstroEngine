@@ -2274,3 +2274,7 @@ Keep `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` in the metadata validator launcher and 
 # D407 — Isolate metadata worker process mechanics (09.124)
 
 Move only command quoting/UTF-8 conversion, `CreateProcessW`, the existing two-handle allow-list, process wait/termination and exit-code collection into `CSharpMetadataWorkerWin32`. Keep project/assembly path validation, type batching, bounded output and diagnostics in `CSharpMetadataDiagnostics`. Preserve the 90000 ms timeout, termination code 124, 2000 ms reap waits and handle ownership. Use the existing fake-child sentinel test and focused C#/.NET/AppContainer regressions to verify behavior. This is a Windows implementation boundary, not a POSIX worker or a new sandbox. See [09.124 report](reports/09.124-metadata-worker-win32-boundary.md).
+
+# D408 — Report C# build capabilities from configuration (09.125)
+
+Show C# source editing and optional SDK build, metadata validation, linked Play runtime, and AI gameplay-test worker configuration in the Project panel. Compute status only from the compile definitions that gate those features and state the missing prerequisite. Do not describe this as runtime health, project readiness, Play approval, or a sandbox guarantee. Keep the model dependency-free and cover all prerequisite combinations with a unit test. See [09.125 report](reports/09.125-csharp-capability-status.md).

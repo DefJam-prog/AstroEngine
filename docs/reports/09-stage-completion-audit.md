@@ -1,5 +1,19 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.126 audit refresh — сверка текущих незакрытых критериев
+
+После 09.125 фактический Windows x64 Release CTest текущего checkout: **182 passed, 0 failed, 1 условный equal-scale mixed-DPI skip из 183 за 341.40 s**. Подэтап 09.124 выделил Win32 запуск metadata worker, но не добавил POSIX реализацию; 09.125 добавил compile-time сводку C# возможностей, но она не подтверждает здоровье SDK или выполнение скриптов. Эти изменения уточняют честность статуса и не закрывают сквозные критерии.
+
+Остаются подтверждённые пробелы:
+
+1. **AI/MCP authoring:** current desktop bridge supports bounded reads and inert drafts. Previous checks prove same-project draft preview/cancel and, separately, deterministic offline apply/undo. They do not prove one model-originated request traverses the live client, exact-project Editor review, explicit confirmation, apply and history as one trace. Do not write into the pre-existing untracked `AI/` directory to manufacture this evidence.
+2. **Native optimization proposals:** isolated build/measurement exists for fixed candidates; the measured candidates were rejected or showed no reliable gain. Signed model authorship/causality provenance and safe application of a beneficial candidate remain unproven. Do not execute arbitrary native proposals outside the existing bounded harness.
+3. **Gameplay visuals:** current provider-specific diagnostic previews and comparisons do not represent full rendered gameplay frames for arbitrary projects or a general Play telemetry/orchestration layer.
+4. **Templates:** honest game templates still depend on unfinished Stage 08 systems; do not create placeholder templates.
+5. **Platforms:** current full CTest is Windows-specific. Linux Editor is gated; macOS, iOS and Android toolchains/builds are not available in this environment.
+
+No product source, tests, project scenes or user assets changed in this audit refresh. Stage 09 remains open; Stage 10 was not started. Details: [09.126 report](09.126-stage09-gap-review.md). Next useful work should be a live reviewed authoring trace using an explicitly isolated scratch root, or a separately available platform/toolchain; it must not mutate the existing untracked `AI/` data.
+
 ## 09.116 addendum — Linux Vulkan Scene View shader CMake
 
 The local BGFX Linux `shadercRelease` now has a reusable CMake target for ten Linux SPIR-V Scene View/ImGui/cube/stencil outputs. An isolated WSL CMake/CTest fixture generated all ten and passed 1/1; their SHA-256 values match the 09.110 manual outputs. Windows focused Release renderer checks passed 3/3. Full Windows x64 Release CTest passed **179, failed 0, skipped 1 of 180 in 332.86 s**; mixed-DPI was skipped because available displays had the same scale. This does not enable or build the Linux Editor: the platform gate, Win32 services, and dependency CMake separation remain. Stage 09 is open. See D399 and [09.116](09.116-linux-editor-shader-cmake.md).

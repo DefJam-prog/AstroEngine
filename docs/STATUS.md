@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.126 gap audit refresh
+
+Updated the Stage 09 completion audit against 09.125 and its full Windows Release result (**182 passed, 0 failed, 1 conditional mixed-DPI skip of 183**). No product source, test, scene, or user resource changed. Open evidence gaps remain: model-originated end-to-end MCP authoring; signed/beneficial native-candidate provenance; general gameplay-frame visuals; Stage 08 prerequisites for templates; and Linux Editor/macOS/mobile validation. `AI/` remains untouched. Stage 09 remains open and Stage 10 has not started. See [09.126 report](reports/09.126-stage09-gap-review.md).
+
 ## Stage 09 continuation — 09.125 C# capability status
 
 Added a localized Project-panel summary for source editing, C# project build, metadata validation, Play runtime and the AI gameplay-test worker. Each optional capability follows its CMake build prerequisites and reports the missing SDK, validator, runtime or worker. Unit tests cover all 16 flag combinations and specific reason precedence. Release build succeeded; focused status/localization/Editor/C# review tests passed **4/4**. Full Release CTest passed **182/183**, zero failures and one expected mixed-DPI skip in **341.40 s**. This is compile-time configuration reporting, not a runtime health check or sandbox claim. Stage 09 remains open; see [09.125 report](reports/09.125-csharp-capability-status.md).

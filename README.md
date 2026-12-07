@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — gap audit refresh (09.126)
+
+The current audit reconciles the Stage 09 gaps with the 09.125 Windows Release evidence. Live model-originated MCP authoring, beneficial native-candidate provenance, general gameplay-frame visuals, Stage 08 template prerequisites, and Linux/macOS/mobile builds remain open. No user `AI/` files or product sources changed. See [09.126 report](docs/reports/09.126-stage09-gap-review.md) and [Stage 09 audit](docs/reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — C# capability status (09.125)
 
 The Project C# panel now shows whether source editing, project build, metadata validation, Play runtime, and AI gameplay tests are configured in this Editor build. Missing SDK, validator, runtime, or test-worker configuration is identified with a specific reason. Focused checks passed 4/4; full Windows Release CTest passed 182/183, with one expected mixed-DPI skip. These are build-configuration indicators; they do not prove a project is built, grant Play approval, or claim that arbitrary scripts are sandboxed. Russian labels are included. See [09.125 report](docs/reports/09.125-csharp-capability-status.md) and D408.

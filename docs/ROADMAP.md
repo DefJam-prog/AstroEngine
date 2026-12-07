@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.126 gap audit refresh
+
+Reconciled the completion audit with the 09.124/09.125 reports and the latest full Windows Release CTest (**182 passed, 0 failed, 1 conditional mixed-DPI skip of 183**). Stage 09 remains open for one live model-originated MCP review/confirmation/apply trace, trustworthy beneficial native-candidate provenance, broader gameplay-frame visuals, Stage 08 template dependencies, and non-Windows Editor/platform validation. This substage changed documentation only; Stage 10 was not started. See [09.126 report](reports/09.126-stage09-gap-review.md).
+
 ## Stage 09 continuation — 09.125 C# capability status
 
 The Project C# panel reports configured state for source editing, SDK project builds, metadata validation, linked Play runtime, and the AI gameplay-test worker. Unavailable entries explain the missing build prerequisite. This reports compile-time configuration only and does not imply project readiness or sandbox guarantees. Unit coverage exhausts all 16 prerequisite combinations; Editor and localization smokes verify presentation. Stage 09 remains open; see D408 and [09.125 report](reports/09.125-csharp-capability-status.md).

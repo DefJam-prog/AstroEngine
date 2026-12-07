@@ -1,5 +1,15 @@
 # Проверки и критерии готовности функций
 
+## 09.126 — Stage 09 audit refresh
+
+Documentation-only review. No build or CTest was rerun. The reviewed baseline is the preserved 09.125 Windows x64 Release run: **182 passed, 0 failed, 1 conditional equal-scale mixed-DPI skip of 183 in 341.40 s** (`build/07.2d-release-clean/09.125-full-ctest.log`). Check documentation whitespace with:
+
+```powershell
+git diff --check
+```
+
+The gap list and evidence boundaries are in [09.126 report](reports/09.126-stage09-gap-review.md) and the [Stage 09 audit](reports/09-stage-completion-audit.md).
+
 ## 09.125 — C# capability status
 
 From an x64 Visual Studio 2022 Developer environment:

@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.124 metadata worker Win32 process boundary
+
+Moved command conversion, process creation and restricted inherited-handle setup into a dedicated Win32 source file. Editor Release and metadata test targets built successfully; focused metadata-validator, .NET integration, C# sandbox and AppContainer regressions passed **4/4**. Full Windows x64 Release CTest passed **181, failed 0, skipped 1 of 182 in 398.75 s**; the conditional mixed-DPI smoke skipped because available displays shared one scale. Public behavior and handle policy are unchanged; Stage 09 remains open. See D407 and [09.124](reports/09.124-metadata-worker-win32-boundary.md).
+
 ## Stage 09 continuation — 09.123 metadata worker handle inheritance
 
 Expanded the Windows metadata-validation test to exercise the real restricted-handle process launch with a controlled child. Focused test passed **1/1** and confirmed the unrelated inheritable handle was not passed. Full Windows x64 Release CTest passed **181, failed 0, skipped 1 of 182 in 336.76 s**; the conditional mixed-DPI smoke skipped because available displays shared one scale. Production worker code is unchanged. Stage 09 remains open; see D406 and [09.123](reports/09.123-metadata-worker-handle-inheritance.md).

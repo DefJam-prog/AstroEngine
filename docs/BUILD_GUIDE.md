@@ -1,5 +1,16 @@
 # Сборка минимального приложения
 
+## Metadata worker Win32 process boundary (09.124)
+
+From an x64 Visual Studio 2022 Developer environment:
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_editor astro_csharp_metadata_diagnostics_tests --parallel 8
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(editor\.csharp_metadata_diagnostics\.unit|runtime\.csharp_metadata_validator\.integration|ai\.csharp_game_test_suite\.integration|editor\.native_editor_appcontainer_benchmark\.integration)$"
+```
+
+The process adapter is compiled as part of the Editor and metadata test target. Its fake-child check relies on the existing restricted handle list; no dependency installation or user script execution is needed for that unit test. See D407 and [09.124 report](reports/09.124-metadata-worker-win32-boundary.md).
+
 ## Metadata validator handle-inheritance test (09.123)
 
 From an x64 Visual Studio 2022 Developer environment, build and run the Windows process-boundary test:

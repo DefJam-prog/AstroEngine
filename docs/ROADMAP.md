@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.124 metadata worker Win32 process boundary
+
+Moved only the metadata validator's Windows launch helper into `CSharpMetadataWorkerWin32`. Path policy, batching and bounded-output behavior remain in the orchestration module; `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` still allows only `NUL` stdin and the output file, and the 90-second wait/termination behavior is preserved. The 09.123 sentinel test and focused C# sandbox/AppContainer regression passed **4/4**. Full Windows Release CTest passed **181/182**, with zero failures and one conditional mixed-DPI skip. This does not enable Linux Editor. See [09.124 report](reports/09.124-metadata-worker-win32-boundary.md), D407.
+
 ## Stage 09 continuation — 09.123 metadata worker handle inheritance
 
 Expanded `editor.csharp_metadata_diagnostics.unit` with a controlled fake `dotnet.exe` child. The test verifies the metadata command arguments and Unicode paths, reads EOF from the inherited `NUL` stdin, writes output through the explicitly allowed output handle, and confirms an unrelated inheritable Event handle was excluded. Focused test passed **1/1**. Full Windows Release CTest passed **181/182**, with zero failures and one conditional mixed-DPI skip. No production worker code or security policy changed. See D406 and [09.123](reports/09.123-metadata-worker-handle-inheritance.md).

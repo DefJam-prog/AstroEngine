@@ -1,5 +1,17 @@
 # Проверки и критерии готовности функций
 
+## 09.124 — metadata worker Win32 process boundary
+
+From an x64 Visual Studio 2022 Developer environment:
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_editor astro_csharp_metadata_diagnostics_tests --parallel 8
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(editor\.csharp_metadata_diagnostics\.unit|runtime\.csharp_metadata_validator\.integration|ai\.csharp_game_test_suite\.integration|editor\.native_editor_appcontainer_benchmark\.integration)$"
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1
+```
+
+The focused set verifies the existing sentinel-handle boundary through the extracted process service, real metadata validator integration, sandbox game-test integration and AppContainer benchmark. The fake child does not load a user assembly. Full-suite results are recorded in [09.124 report](reports/09.124-metadata-worker-win32-boundary.md).
+
 ## 09.123 — metadata worker restricted-handle regression
 
 From an x64 Visual Studio 2022 Developer environment:

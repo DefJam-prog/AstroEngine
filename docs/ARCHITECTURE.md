@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## C# metadata worker native process boundary (09.124)
+
+`launchCSharpMetadataWorkerWin32()` now owns the Windows child-process mechanics: UTF-8 argument conversion, quoting, `CreateProcessW`, the restricted handle allow-list, wait/termination and process exit status. `CSharpMetadataDiagnostics.cpp` retains path validation, type batching and bounded output orchestration. Its internal adapter accepts an opaque output `HANDLE` borrowed from the caller and does not close it. The allow-list and Windows-only behavior are unchanged; this is not a new sandbox or POSIX implementation. See D407 and [09.124 report](reports/09.124-metadata-worker-win32-boundary.md).
+
 ## Metadata validator worker handle boundary (09.123)
 
 The metadata worker's Windows launcher retains `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` for its `NUL` stdin and temporary output file. The expanded unit test runs a controlled fake `dotnet.exe`, writes through the permitted output handle, and checks that a separate inheritable parent Event handle is not visible in the child. No process policy or AppContainer setting changed. This protects the existing explicit handle allow-list; it does not claim that metadata inspection is an AppContainer sandbox. See D406 and [09.123 report](reports/09.123-metadata-worker-handle-inheritance.md).

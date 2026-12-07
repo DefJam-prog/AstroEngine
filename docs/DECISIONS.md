@@ -2270,3 +2270,7 @@ Move only the click-triggered C# project-build `CreateProcessW` flow into `CShar
 # D406 — Verify the metadata worker's inherited-handle allow-list (09.123)
 
 Keep `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` in the metadata validator launcher and add an end-to-end Windows test using a controlled fake `dotnet.exe`. Pass only the existing `NUL` stdin and temporary output file; create an additional inheritable parent Event handle and require the child to report that it cannot access it. Also verify the allowed output works and Unicode command arguments survive. Do not change the worker security policy or claim this path is an AppContainer sandbox. See [09.123 report](reports/09.123-metadata-worker-handle-inheritance.md).
+
+# D407 — Isolate metadata worker process mechanics (09.124)
+
+Move only command quoting/UTF-8 conversion, `CreateProcessW`, the existing two-handle allow-list, process wait/termination and exit-code collection into `CSharpMetadataWorkerWin32`. Keep project/assembly path validation, type batching, bounded output and diagnostics in `CSharpMetadataDiagnostics`. Preserve the 90000 ms timeout, termination code 124, 2000 ms reap waits and handle ownership. Use the existing fake-child sentinel test and focused C#/.NET/AppContainer regressions to verify behavior. This is a Windows implementation boundary, not a POSIX worker or a new sandbox. See [09.124 report](reports/09.124-metadata-worker-win32-boundary.md).

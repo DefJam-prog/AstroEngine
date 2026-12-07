@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — metadata worker Win32 boundary (09.124)
+
+Moved metadata-validator process startup, Windows command-line quoting, UTF-8 argument conversion, restricted handle inheritance and timeout handling into `CSharpMetadataWorkerWin32`. The orchestration still validates paths, batches types and reads bounded output. The 09.123 sentinel-handle test passed with this new boundary; focused regressions passed **4/4**. Full Windows Release CTest passed **181/182**, with zero failures and one conditional mixed-DPI skip. No sandbox policy or public API changed. See [09.124 report](docs/reports/09.124-metadata-worker-win32-boundary.md).
+
 ## Stage 09 continuation — metadata worker handle-inheritance test (09.123)
 
 Extended the Windows metadata-validation test to launch a controlled fake `dotnet.exe` and verify the worker receives its intended `NUL` input and output handles, while an unrelated inheritable Event handle remains absent. It also checks parsed Unicode paths and the managed type argument. The production process launcher and its restricted handle list are unchanged. Focused test passed **1/1**; full Windows Release CTest passed **181/182**, zero failures and one conditional mixed-DPI skip. See D406 and [09.123](docs/reports/09.123-metadata-worker-handle-inheritance.md).

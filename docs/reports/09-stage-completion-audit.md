@@ -16,7 +16,7 @@ The 09.129 synthetic request was made through installed Codex CLI 0.174.0-alpha.
 4. **Templates:** honest game templates still depend on unfinished Stage 08 systems; do not create placeholder templates.
 5. **Platforms:** current full CTest is Windows-specific. Linux Editor is gated; macOS, iOS and Android toolchains/builds are not available in this environment.
 
-No product source, tests, project scenes or user assets changed in this audit refresh. Stage 09 remains open; Stage 10 was not started. Details: [09.126 report](09.126-stage09-gap-review.md). Next useful work should be a live reviewed authoring trace using an explicitly isolated scratch root, or a separately available platform/toolchain; it must not mutate the existing untracked `AI/` data.
+No product source, tests, project scenes or user assets changed in this audit refresh. Stage 09 remains open; Stage 10 was not started. Details: [09.126 report](09.126-stage09-gap-review.md). With one CLI-to-Editor authoring trace now verified, next useful work is the remaining native-candidate provenance/application gate or broader real gameplay-frame evidence. Any follow-up must keep the existing untracked `AI/` data untouched and avoid running arbitrary native code outside the bounded harness.
 
 ## 09.116 addendum — Linux Vulkan Scene View shader CMake
 

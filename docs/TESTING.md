@@ -3994,3 +3994,13 @@ ctest --test-dir build\07.2d-release-clean -C Release --output-on-failure --para
 The build passed. Full CTest passed **182/183**, with zero failures and one expected skip because the available displays had equal content scale, in **349.43 s**. The mixed-DPI transition itself remains untested on this display configuration.
 
 Performance validation used `tests/integration/runtime/NativeEditorBenchmarkTests.ps1` with the Release baseline and candidate Editor binaries, the fixed `triangle.gltf` fixture, four fixed mesh-grid scenes, Direct3D 11, and AppContainer plus Job isolation. Five sequential matched pairs captured 48 frames per scene per binary; all runs proved both isolation controls and all corresponding pixel hashes matched. Median `mesh_prepare_p95` improved 1.0859→0.6855 ms (500 meshes) and 3.0852→1.9093 ms (1000 meshes). Frame-wall timings stayed near 10 ms due to VSync; no whole-Editor FPS gain is claimed. Raw logs are in the ignored attached worktree at `C:\Users\zheka\.codex\worktrees\w132\AstroEngine\build\w132runs\`.
+
+## 09.133 — Real project Scene profile availability assessment
+
+Read-only enumeration command:
+
+```powershell
+rg --files C:\Users\zheka\Desktop\gpt -g '*.astro-scene' -g '*.astroproj' -g '*.astro-project' -g '*.scene' -g '!**/build/**' -g '!**/third_party/**'
+```
+
+Result: four `.astro-scene` test fixtures under `AstroEngine/tests/fixtures` and no project files. Inspection of `NativeEditorBenchmarkTests.ps1` confirms that the safe runner accepts only the fixed `triangle.gltf` fixture and `astro_editor.exe --benchmark-3d`, whose scene set is fixed; it cannot profile arbitrary project Scene input. The Release build was current (`ninja: no work to do`). No test was run because no product code changed and the required real Scene input is absent. Do not interpret the existing synthetic mesh-grid timings as measurements of a user game.

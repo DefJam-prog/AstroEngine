@@ -644,3 +644,7 @@ Puzzle Game Tester results carry the bounded final `PuzzleSnapshot` for the exac
 ## Stage 09.132 — dense-scene transform reuse
 
 Scene View now resolves hierarchical world transforms through one reusable per-frame cache. The candidate improved measured mesh-preparation p95 by 37% on 500 meshes and 38% on 1,000 meshes; full-frame timing stayed near the VSync interval, so this is not an Editor FPS claim. The five-pair Release measurements, exact capture hashes, and regression results are in [report 09.132](docs/reports/09.132-hierarchical-transform-cache.md). Stage 09 remains open.
+
+## Stage 09.133 — real-project profile availability
+
+The checkout and `C:\Users\zheka\Desktop\gpt` contain no user-authored project Scene; the only `.astro-scene` files are renderer/C# test fixtures. No real-project performance run was made. See [09.133 assessment](docs/reports/09.133-real-project-profile-assessment.md). The synthetic 3D mesh-grid benchmark remains explicitly labeled synthetic.

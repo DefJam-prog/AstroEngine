@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.127 same-project Apply and history (completed, limited evidence)
+
+Completed a local MCP stdio draft → Editor preview → explicit confirmation → Apply → Undo/Redo trace in the isolated `build/09.102 Live Plan Review` project. This verifies the application handoff and history for a deterministic validation plan. It does **not** close Stage 09: upstream model generation/provenance and provider permission policy remain unverified, as do the other open audit gaps (general gameplay-frame evidence, Stage 08 template prerequisites, and Linux Editor/macOS/mobile support). Do not begin Stage 10 until the remaining Stage 09 acceptance criteria are met. See [09.127 report](reports/09.127-live-mcp-editor-apply-history.md) and D409.
+
 ## Stage 09 continuation — 09.126 gap audit refresh
 
 Reconciled the completion audit with the 09.124/09.125 reports and the latest full Windows Release CTest (**182 passed, 0 failed, 1 conditional mixed-DPI skip of 183**). Stage 09 remains open for one live model-originated MCP review/confirmation/apply trace, trustworthy beneficial native-candidate provenance, broader gameplay-frame visuals, Stage 08 template dependencies, and non-Windows Editor/platform validation. This substage changed documentation only; Stage 10 was not started. See [09.126 report](reports/09.126-stage09-gap-review.md).

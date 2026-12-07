@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.127 live MCP Apply and history
+
+На изолированном scratch-проекте локальный MCP stdio bridge создал план `entity.create_primitive`; Editor показал preview, после явного Apply сущность появилась в Hierarchy, Undo убрал её, Redo восстановил, финальный Undo вернул пустую сцену. Сцену не сохраняли; пользовательские ресурсы и корневой `AI/` не затрагивались. Целевой Release CTest прошёл **4/4**. План был детерминированным тестовым текстом, а не ответом внешней модели. Следовательно, остаются открытыми генерация/происхождение предложения моделью, связь с внешним провайдером и проверка разрешений. Stage 09 не завершён; Stage 10 не начинался. См. [отчёт 09.127](reports/09.127-live-mcp-editor-apply-history.md).
+
 ## Stage 09 continuation — 09.126 gap audit refresh
 
 Updated the Stage 09 completion audit against 09.125 and its full Windows Release result (**182 passed, 0 failed, 1 conditional mixed-DPI skip of 183**). No product source, test, scene, or user resource changed. Open evidence gaps remain: model-originated end-to-end MCP authoring; signed/beneficial native-candidate provenance; general gameplay-frame visuals; Stage 08 prerequisites for templates; and Linux Editor/macOS/mobile validation. `AI/` remains untouched. Stage 09 remains open and Stage 10 has not started. See [09.126 report](reports/09.126-stage09-gap-review.md).

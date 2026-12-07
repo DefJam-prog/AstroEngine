@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## MCP Scene-plan confirmation boundary (09.127)
+
+The local MCP bridge writes bounded drafts under the selected project's `AI/Plans`; draft creation does not mutate Scene state. The Editor review surface resolves the file against the active project, shows the proposed operation before mutation, and requires explicit confirmation. Applied plan commands use the same undo history as ordinary Editor actions. Keep end-to-end checks in a disposable scratch project and do not save its Scene. This describes the existing Scene-plan path only; it does not claim an upstream model/provider connection or a general permission/security policy. See D409 and [09.127 report](reports/09.127-live-mcp-editor-apply-history.md).
+
 ## C# capability status (09.125)
 
 The Project panel derives its C# capability summary from the same CMake configuration flags that gate SDK build, metadata validation, managed Play runtime, and the game-test worker. A pure status model exposes configured/unconfigured state and its first missing prerequisite; it does not probe runtime health or project-specific build freshness. Source editing is reported separately from the optional toolchain. See D408 and [09.125 report](reports/09.125-csharp-capability-status.md).

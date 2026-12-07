@@ -2278,3 +2278,7 @@ Move only command quoting/UTF-8 conversion, `CreateProcessW`, the existing two-h
 # D408 — Report C# build capabilities from configuration (09.125)
 
 Show C# source editing and optional SDK build, metadata validation, linked Play runtime, and AI gameplay-test worker configuration in the Project panel. Compute status only from the compile definitions that gate those features and state the missing prerequisite. Do not describe this as runtime health, project readiness, Play approval, or a sandbox guarantee. Keep the model dependency-free and cover all prerequisite combinations with a unit test. See [09.125 report](reports/09.125-csharp-capability-status.md).
+
+# D409 — Keep MCP drafts inert until Editor confirmation (09.127)
+
+The local MCP bridge may create a bounded Scene-plan draft in the selected project's `AI/Plans`; it must not mutate Scene state. The Editor remains the visible review and explicit confirmation boundary, and the accepted operation participates in the ordinary Undo/Redo history. Validate the full path only in a dedicated scratch project and do not save its Scene. A successful deterministic draft/apply trace is not evidence of external model authorship, provider connectivity, or a general security approval policy. See [09.127 report](reports/09.127-live-mcp-editor-apply-history.md).

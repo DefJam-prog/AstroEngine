@@ -3902,3 +3902,17 @@ Result: **configure failed, exit 1 before generation or compilation**. `samples/
 The local MCP bridge created `same-project-apply-20261206.astro-codex-plan` in the isolated project's `AI/Plans` using `create_change_plan`; SHA-256: `8181396EC388B5DAFC9E18B25903B17FD3E256B460F396E33DB39DBCD4FF617C`. The Editor read that same file and previewed `+ Entity 1: MCP Apply Probe Cube`. Explicit confirmation applied it; the hierarchy and Scene View showed the entity. UI Undo removed it, Redo restored it, and a final Undo restored the empty in-memory Scene. No Editor Save action was used; after exit, the project listing contained no Scene file. This manual path uses deterministic test text, not model output.
 
 After the live check, focused Release CTest passed **3/3**: `ai.codex_plan_dry_run.integration`, `editor.ai_change_review.smoke`, and `editor.ai_codex_plan_review.smoke`. The full Release regression remains the 09.105 result (**177 passed, 0 failed, 1 conditional mixed-DPI skip of 178**); it was not rerun because this substep made no product-code change. Build baseline: `cmake --build build\07.2d-release-clean --config Release --parallel 8` reported `ninja: no work to do` before the manual check.
+
+## 09.127 — Same-project MCP draft, Editor Apply, and history
+
+The local MCP bridge ran over stdio with `--project-root` set to `build/09.102 Live Plan Review` and `Assets` as the sole read root. After `initialize` and `tools/list`, `create_change_plan` wrote `AI/Plans/codex-09127-scratch-20261207.astro-codex-plan`; SHA-256: `4235AF8E7884EB983F47798AF26158128436F05E4A1A8C18F5DFB9AC3B62F6D6`. It reported that no Scene was changed. The plan contained one `entity.create_primitive` Cube operation named `Codex MCP Scratch Probe`.
+
+In the Release Editor, the active project path matched this scratch project. Preview displayed the plan summary and one entity addition. Explicit Apply reported one undoable change and the entity appeared in Hierarchy. Edit → Undo removed it, Redo restored it, and a final Undo returned the in-memory Scene to its prior empty state. The Editor exited without saving; no Scene file was created. The root user-owned `AI/` directory was not opened or modified.
+
+Focused Release regression after the UI run:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(ai\.codex_mcp_stdio\.integration|ai\.codex_plan_dry_run\.integration|editor\.ai_change_review\.smoke|editor\.ai_codex_plan_review\.smoke)$"
+```
+
+Result: **4/4 passed in 9.85 s** (`ai.codex_plan_dry_run.integration`, `ai.codex_mcp_stdio.integration`, `editor.ai_change_review.smoke`, `editor.ai_codex_plan_review.smoke`). No product code changed, so the full CTest suite was not rerun; the latest full result remains 09.125 (**182 passed, 0 failed, 1 conditional equal-scale mixed-DPI skip of 183**). The plan text was authored for this deterministic validation, not returned by an external model/provider. This does not verify external provider policy, model provenance, production-scene safety, or other platforms.

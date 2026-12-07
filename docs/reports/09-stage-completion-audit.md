@@ -316,3 +316,7 @@ AI Change Review now displays the full active project root before its relative p
 ## 09.107 audit addendum — Linux Editor configure blocker
 
 An isolated WSL Ubuntu 24.04 configure with `ASTRO_BUILD_EDITOR=ON` and `FETCHCONTENT_FULLY_DISCONNECTED=ON` failed before generation at the Windows x64 MSVC guard in `samples/stack_spike/CMakeLists.txt`. No Linux SDL3/bgfx/ImGui development packages were found. This is a feasibility result only: no Linux Editor compilation/test occurred and no dependency was installed or fetched. The existing 09.99/09.100 Linux test results remain portable-core/importer-only. Linux Editor, macOS and mobile remain open. See D390 and [09.107](09.107-linux-editor-feasibility.md).
+
+## 09.127 audit addendum — same-project MCP Apply and history
+
+The current local bridge created a bounded plan in the isolated Editor project. The Editor displayed its one primitive addition in preview, applied it only after explicit confirmation, and ordinary Undo/Redo removed/restored the entity; a final Undo returned the unsaved Scene to empty. Focused Release CTest passed **4/4 in 9.85 s** after the UI check. The plan content was deterministic test text authored for this validation, not model output. This provides same-session bridge → review → confirm → history evidence, but does not establish upstream model generation, provider connectivity or permissions. Stage 09 remains open. Full details: [09.127 report](09.127-live-mcp-editor-apply-history.md).

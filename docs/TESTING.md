@@ -3916,3 +3916,17 @@ ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --para
 ```
 
 Result: **4/4 passed in 9.85 s** (`ai.codex_plan_dry_run.integration`, `ai.codex_mcp_stdio.integration`, `editor.ai_change_review.smoke`, `editor.ai_codex_plan_review.smoke`). No product code changed, so the full CTest suite was not rerun; the latest full result remains 09.125 (**182 passed, 0 failed, 1 conditional equal-scale mixed-DPI skip of 183**). The plan text was authored for this deterministic validation, not returned by an external model/provider. This does not verify external provider policy, model provenance, production-scene safety, or other platforms.
+
+## 09.128 — Assistant-generated plan through the local MCP bridge
+
+For this isolated test, the assistant generated one bounded operation for a synthetic task: create a cube named `AI Generated Cube 09128`. A local MCP process was started with `--project-root` set to `build/09.102 Live Plan Review` and `Assets` as its sole read root. MCP `initialize` negotiated protocol `2025-11-25`; `tools/list` exposed the plan tool; `tools/call` invoked `create_change_plan` with ID `model-09128-cube-20261207`. The bridge wrote `AI/Plans/model-09128-cube-20261207.astro-codex-plan` and stated that no Scene was changed. SHA-256: `13ECED8A54A4B2FEE4426F1265A49EA94EA4DDBDA1A8CB75C0E1874DF4941964`.
+
+The Release Editor opened that scratch project, previewed one `entity.create_primitive` Cube operation, and showed the addition before mutation. After explicit Apply, the named entity appeared in Hierarchy. UI Undo removed it, Redo restored it, and final Undo returned the in-memory Scene to empty. The Editor closed without saving. No `.scene` file was present in the scratch project afterward; the user-owned root `AI/` directory was untouched.
+
+Baseline before the UI: `cmake --build build/07.2d-release-clean --config Release --parallel 8` under the initialized VS 2022 x64 environment reported `ninja: no work to do`; the focused four-test set passed **4/4 in 11.02 s**. Post-UI regression:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(ai\.codex_mcp_stdio\.integration|ai\.codex_plan_dry_run\.integration|editor\.ai_change_review\.smoke|editor\.ai_codex_plan_review\.smoke)$"
+```
+
+Result: **4/4 passed in 9.09 s**. No product code changed, so the full CTest suite was not rerun; latest full recorded result is 09.125 (**182 passed, 0 failed, 1 conditional mixed-DPI skip of 183**). This is assistant-authored test content sent to a local stdio MCP server, not an automatically routed user request through the Codex MCP client and not an external model/provider call. It does not verify provider permissions, production-project safety, or other platforms.

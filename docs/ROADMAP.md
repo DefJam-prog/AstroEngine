@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.128 assistant-generated MCP draft (completed, limited evidence)
+
+An assistant-generated one-command Scene plan was passed to the local MCP stdio server with its project root restricted to the ignored scratch project. The Editor previewed and applied the cube after confirmation; Undo/Redo and final Undo were verified. This is stronger authorship evidence than a prewritten fixture, but still does not demonstrate automatic Codex-client tool routing or a separate external model/provider. Keep those, native proposal provenance, broad gameplay visuals, Stage 08 template prerequisites, and non-Windows Editor/platform support open. Stage 10 is not ready. See [09.128 report](reports/09.128-assistant-plan-through-mcp.md) and D410.
+
 ## Stage 09 continuation — 09.127 same-project Apply and history (completed, limited evidence)
 
 Completed a local MCP stdio draft → Editor preview → explicit confirmation → Apply → Undo/Redo trace in the isolated `build/09.102 Live Plan Review` project. This verifies the application handoff and history for a deterministic validation plan. It does **not** close Stage 09: upstream model generation/provenance and provider permission policy remain unverified, as do the other open audit gaps (general gameplay-frame evidence, Stage 08 template prerequisites, and Linux Editor/macOS/mobile support). Do not begin Stage 10 until the remaining Stage 09 acceptance criteria are met. See [09.127 report](reports/09.127-live-mcp-editor-apply-history.md) and D409.

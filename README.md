@@ -640,3 +640,7 @@ Assessment found that current suite providers return test values, not renderable
 ### Stage 09 continuation — 09.55 Puzzle case render-state handoff
 
 Puzzle Game Tester results carry the bounded final `PuzzleSnapshot` for the exact tested case through the in-memory suite report. In 09.56 the Editor can preview this snapshot without input and compare a crop of the board against that case's existing TGA baseline. Capture/comparison metrics remain transient Editor-session state; missing baselines fail the requested comparison, and baselines are never written by the compare path. 09.62 additionally enables the last visited level of Campaign cases; Physics/input/save/C# cases still have no visual assertion. See [09.55](docs/reports/09.55-puzzle-case-visual-state.md), [09.56](docs/reports/09.56-puzzle-case-visual-comparison.md), and [09.62](docs/reports/09.62-campaign-case-visual-state.md).
+
+## Stage 09.132 — dense-scene transform reuse
+
+Scene View now resolves hierarchical world transforms through one reusable per-frame cache. The candidate improved measured mesh-preparation p95 by 37% on 500 meshes and 38% on 1,000 meshes; full-frame timing stayed near the VSync interval, so this is not an Editor FPS claim. The five-pair Release measurements, exact capture hashes, and regression results are in [report 09.132](docs/reports/09.132-hierarchical-transform-cache.md). Stage 09 remains open.

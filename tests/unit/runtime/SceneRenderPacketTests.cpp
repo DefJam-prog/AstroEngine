@@ -59,6 +59,18 @@ int main()
     }
     check(document.setCamera3D(camera.value(), 70.0, 0.2, 500.0)
         && document.setCamera3DActive(camera.value(), true), "activate perspective camera");
+    render3d::SceneWorldTransformCache worldTransforms(document);
+    const auto cachedFirst = worldTransforms.resolve(first.value());
+    const auto cachedFirstAgain = worldTransforms.resolve(first.value());
+    const auto cachedSecond = worldTransforms.resolve(second.value());
+    check(cachedFirst && cachedFirstAgain && cachedSecond
+        && cachedFirst.value() == cachedFirstAgain.value()
+        && near(cachedFirst.value()[12], 10.0f) && near(cachedFirst.value()[13], 3.0f)
+        && near(cachedFirst.value()[14], 3.0f)
+        && near(cachedSecond.value()[12], 10.0f) && near(cachedSecond.value()[13], 3.0f)
+        && near(cachedSecond.value()[14], 7.0f),
+        "reusable world-transform cache preserves hierarchical results across shared parents");
+    check(!worldTransforms.resolve(999999), "world-transform cache preserves missing-entity diagnostics");
     check(document.setPrimitiveRenderer(first.value(), scene::Primitive3D::Cube)
         && document.setPrimitiveRenderer(second.value(), scene::Primitive3D::Cube), "add two built-in cubes");
 

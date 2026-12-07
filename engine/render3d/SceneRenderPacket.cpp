@@ -60,58 +60,6 @@ core::Result<Matrix> localTransform(const scene::Transform& value)
     return core::Result<Matrix>::success(matrix);
 }
 
-class TransformResolver final
-{
-public:
-    explicit TransformResolver(const scene::Scene& document) : document_(document) {}
-
-    core::Result<Matrix> resolve(const scene::EntityId entityId)
-    {
-        if (const auto cached = resolved_.find(entityId); cached != resolved_.end())
-            return core::Result<Matrix>::success(cached->second);
-        std::vector<const scene::Entity*> chain;
-        std::unordered_set<scene::EntityId> visiting;
-        const scene::Entity* current = document_.find(entityId);
-        if (!current)
-            return core::Result<Matrix>::failure({core::ErrorCode::NotFound, "Scene entity does not exist"});
-        while (current)
-        {
-            if (const auto cached = resolved_.find(current->id); cached != resolved_.end()) break;
-            if (!visiting.insert(current->id).second || chain.size() >= document_.entities().size())
-                return core::Result<Matrix>::failure(invalid("Scene hierarchy contains a parent cycle"));
-            chain.push_back(current);
-            if (!current->parent) { current = nullptr; break; }
-            current = document_.find(*current->parent);
-            if (!current)
-                return core::Result<Matrix>::failure(invalid("Scene hierarchy contains a missing parent"));
-        }
-
-        Matrix world{};
-        world[0] = world[5] = world[10] = world[15] = 1.0f;
-        if (current)
-            world = resolved_.at(current->id);
-        for (auto it = chain.rbegin(); it != chain.rend(); ++it)
-        {
-            const auto* transform = document_.transform((*it)->id);
-            if (!transform)
-                return core::Result<Matrix>::failure(invalid("Scene entity has no Transform"));
-            const auto local = localTransform(transform->value);
-            if (!local) return local;
-            world = multiply(local.value(), world);
-            if (!std::all_of(world.begin(), world.end(), [](const float item) {
-                    return std::isfinite(item) && std::abs(item) <= 1.0e12f;
-                }))
-                return core::Result<Matrix>::failure(invalid("Composed world Transform exceeds render bounds"));
-            resolved_[(*it)->id] = world;
-        }
-        return core::Result<Matrix>::success(world);
-    }
-
-private:
-    const scene::Scene& document_;
-    std::unordered_map<scene::EntityId, Matrix> resolved_;
-};
-
 Vec3 transformPoint(const Vec3 point, const Matrix& matrix)
 {
     return {point.x * matrix[0] + point.y * matrix[4] + point.z * matrix[8] + matrix[12],
@@ -120,7 +68,7 @@ Vec3 transformPoint(const Vec3 point, const Matrix& matrix)
 }
 
 core::Result<Camera3D> resolveCameraPoseInternal(const scene::Scene& document,
-    const scene::EntityId cameraEntity, TransformResolver& transforms)
+    const scene::EntityId cameraEntity, SceneWorldTransformCache& transforms)
 {
     if (!document.find(cameraEntity))
         return core::Result<Camera3D>::failure({core::ErrorCode::NotFound, "Camera entity does not exist"});
@@ -166,9 +114,62 @@ std::optional<assets::MaterialAssetData> resolveOverride(const assets::AssetRegi
 }
 }
 
+SceneWorldTransformCache::SceneWorldTransformCache(const scene::Scene& document)
+    : document_(document)
+{
+    entitiesById_.reserve(document.entities().size());
+    resolved_.reserve(document.entities().size());
+    for (const auto& entity : document.entities()) entitiesById_.emplace(entity.id, &entity);
+}
+
+core::Result<std::array<float, 16>> SceneWorldTransformCache::resolve(const scene::EntityId entityId)
+{
+    if (const auto cached = resolved_.find(entityId); cached != resolved_.end())
+        return core::Result<std::array<float, 16>>::success(cached->second);
+    std::vector<const scene::Entity*> chain;
+    std::unordered_set<scene::EntityId> visiting;
+    const auto initial = entitiesById_.find(entityId);
+    if (initial == entitiesById_.end())
+        return core::Result<std::array<float, 16>>::failure(
+            {core::ErrorCode::NotFound, "Scene entity does not exist"});
+    const scene::Entity* current = initial->second;
+    while (current)
+    {
+        if (const auto cached = resolved_.find(current->id); cached != resolved_.end()) break;
+        if (!visiting.insert(current->id).second || chain.size() >= document_.entities().size())
+            return core::Result<std::array<float, 16>>::failure(invalid("Scene hierarchy contains a parent cycle"));
+        chain.push_back(current);
+        if (!current->parent) { current = nullptr; break; }
+        const auto parent = entitiesById_.find(*current->parent);
+        if (parent == entitiesById_.end())
+            return core::Result<std::array<float, 16>>::failure(invalid("Scene hierarchy contains a missing parent"));
+        current = parent->second;
+    }
+
+    Matrix world{};
+    world[0] = world[5] = world[10] = world[15] = 1.0f;
+    if (current) world = resolved_.at(current->id);
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it)
+    {
+        const auto* transform = (*it)->components.empty() ? nullptr : &(*it)->components.front();
+        if (!transform)
+            return core::Result<std::array<float, 16>>::failure(invalid("Scene entity has no Transform"));
+        const auto local = localTransform(transform->value);
+        if (!local) return core::Result<std::array<float, 16>>::failure(local.error());
+        world = multiply(local.value(), world);
+        if (!std::all_of(world.begin(), world.end(), [](const float item) {
+                return std::isfinite(item) && std::abs(item) <= 1.0e12f;
+            }))
+            return core::Result<std::array<float, 16>>::failure(
+                invalid("Composed world Transform exceeds render bounds"));
+        resolved_[(*it)->id] = world;
+    }
+    return core::Result<std::array<float, 16>>::success(world);
+}
+
 core::Result<Mat4> sceneEntityWorldTransform(const scene::Scene& document, const scene::EntityId entity)
 {
-    TransformResolver transforms(document);
+    SceneWorldTransformCache transforms(document);
     const auto resolved = transforms.resolve(entity);
     if (!resolved) return core::Result<Mat4>::failure(resolved.error());
     return core::Result<Mat4>::success({resolved.value()});
@@ -176,7 +177,7 @@ core::Result<Mat4> sceneEntityWorldTransform(const scene::Scene& document, const
 
 core::Result<Camera3D> resolveSceneCameraPose(const scene::Scene& document, const scene::EntityId cameraEntity)
 {
-    TransformResolver transforms(document);
+    SceneWorldTransformCache transforms(document);
     return resolveCameraPoseInternal(document, cameraEntity, transforms);
 }
 
@@ -238,7 +239,7 @@ core::Result<Vec3> resolveScenePointLightPosition(const scene::Scene& document,
 core::Result<SceneRenderPacket> buildSceneRenderPacket(const scene::Scene& document,
     const assets::AssetRegistry* assetRegistry, const SceneMeshResolver& resolveMesh)
 {
-    TransformResolver transforms(document);
+    SceneWorldTransformCache transforms(document);
     SceneRenderPacket packet;
     const auto activeCamera = document.activeCamera3D();
     if (!activeCamera)

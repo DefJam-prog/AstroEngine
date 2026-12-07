@@ -3981,3 +3981,16 @@ ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --para
 ```
 
 Result: **4/4 passed in 9.09 s**. No product code changed, so the full CTest suite was not rerun; latest full recorded result is 09.125 (**182 passed, 0 failed, 1 conditional mixed-DPI skip of 183**). This is assistant-authored test content sent to a local stdio MCP server, not an automatically routed user request through the Codex MCP client and not an external model/provider call. It does not verify provider permissions, production-project safety, or other platforms.
+
+## 09.132 — Hierarchical world-transform cache
+
+The new unit assertions in `runtime.render3d.scene_packet.unit` cover repeated lookup identity, two child transforms sharing a translated/rotated/scaled parent, and a missing-entity error. The candidate Release regression set also ran `runtime.render3d.camera_mesh.unit`, `editor.scene_view_camera3d.unit`, and `editor.native_editor_appcontainer_benchmark.integration`.
+
+```powershell
+cmake --build build\07.2d-release-clean --config Release --parallel 8
+ctest --test-dir build\07.2d-release-clean -C Release --output-on-failure --parallel 1 --output-log build\07.2d-release-clean\09.132-full-ctest.log
+```
+
+The build passed. Full CTest passed **182/183**, with zero failures and one expected skip because the available displays had equal content scale, in **349.43 s**. The mixed-DPI transition itself remains untested on this display configuration.
+
+Performance validation used `tests/integration/runtime/NativeEditorBenchmarkTests.ps1` with the Release baseline and candidate Editor binaries, the fixed `triangle.gltf` fixture, four fixed mesh-grid scenes, Direct3D 11, and AppContainer plus Job isolation. Five sequential matched pairs captured 48 frames per scene per binary; all runs proved both isolation controls and all corresponding pixel hashes matched. Median `mesh_prepare_p95` improved 1.0859→0.6855 ms (500 meshes) and 3.0852→1.9093 ms (1000 meshes). Frame-wall timings stayed near 10 ms due to VSync; no whole-Editor FPS gain is claimed. Raw logs are in the ignored attached worktree at `C:\Users\zheka\.codex\worktrees\w132\AstroEngine\build\w132runs\`.

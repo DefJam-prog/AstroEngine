@@ -832,9 +832,10 @@ private:
         return true;
     }
 
-    bool getWorldMatrix(const Scene& scene, const Entity& entity, float* output)
+    bool getWorldMatrix(astro::render3d::SceneWorldTransformCache& transforms,
+        const Entity& entity, float* output)
     {
-        const auto world = astro::editor::sceneEntityWorldMatrix(scene, entity.id);
+        const auto world = transforms.resolve(entity.id);
         if (!world) return false;
         std::memcpy(output, world.value().data(), sizeof(float) * 16);
         return true;
@@ -1373,6 +1374,7 @@ private:
         }
 #endif
         std::unordered_map<EntityId, bool> live;
+        astro::render3d::SceneWorldTransformCache worldTransforms(scene);
         std::vector<DrawItem> drawItems;
         drawItems.reserve(scene.entities().size());
         struct ModelGeometryFrameEntry final
@@ -1558,7 +1560,7 @@ private:
                     ++frameMeshDiagnostics_; ++frameMaterialFallbacks_;
                 }
                 float model[16];
-                if (!getWorldMatrix(scene, entity, model))
+                if (!getWorldMatrix(worldTransforms, entity, model))
                 { addMeshDiagnostic("Scene hierarchy has a missing Transform, invalid value, or parent cycle",
                     entity.id, component->model);
                   ++frameMeshDiagnostics_; continue; }
@@ -1726,7 +1728,7 @@ private:
                 ++frameMaterialFallbacks_;
             }
             float model[16];
-            if (!getWorldMatrix(scene, entity, model))
+            if (!getWorldMatrix(worldTransforms, entity, model))
             {
                 addMeshDiagnostic("Scene hierarchy has a missing Transform, invalid value, or parent cycle", entity.id);
                 ++frameMeshDiagnostics_;

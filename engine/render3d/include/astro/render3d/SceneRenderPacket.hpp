@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace astro::render3d
@@ -93,6 +94,20 @@ struct SceneRenderPacket final
     std::vector<ScenePointLight> pointLights;
     std::vector<SceneRenderItem> items;
     std::vector<SceneRenderDiagnostic> diagnostics;
+};
+
+/// Reusable world-transform resolver for a read-only Scene snapshot.
+/// Construct one per frame/packet and discard it before mutating the Scene.
+class SceneWorldTransformCache final
+{
+public:
+    explicit SceneWorldTransformCache(const scene::Scene& document);
+    [[nodiscard]] core::Result<std::array<float, 16>> resolve(scene::EntityId entity);
+
+private:
+    const scene::Scene& document_;
+    std::unordered_map<scene::EntityId, const scene::Entity*> entitiesById_;
+    std::unordered_map<scene::EntityId, std::array<float, 16>> resolved_;
 };
 
 /// Builds a backend-neutral, owned snapshot of visible 3D Scene items.

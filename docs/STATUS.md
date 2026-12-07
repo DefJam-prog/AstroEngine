@@ -1406,3 +1406,9 @@ A local stdio bridge, started with the isolated Editor project's exact root, cre
 ### Stage 09 — 09.104 active project context in plan review
 
 AI Change Review shows the full active project path so the user can check which project's `AI/Plans` will be read. The plan review remains preview-only until explicit Apply. Smoke checks also pass for general review and visibility commands after increasing only the test window height. Final full Release CTest: **177 passed, 0 failed, 1 skipped of 178**. Stage 09 remains incomplete. See [09.104 report](reports/09.104-active-project-context-in-codex-review.md).
+
+## Stage 09.132 — per-frame hierarchical transform cache
+
+Implemented additive `render3d::SceneWorldTransformCache`. It indexes current Scene entities by stable ID, caches successful parent-chain resolutions, and is shared by Scene View mesh/primitive collection. Existing APIs remain source-compatible. The cache is valid only while its Scene remains read-only and entity storage remains stable. Unit coverage verifies repeat lookups, shared parent composition and missing-entity diagnostics.
+
+Windows x64 Release candidate and production builds passed. Four focused candidate CTests passed **4/4**; full production CTest passed **182**, failed **0**, skipped **1 conditional mixed-DPI check of 183 in 349.43 s**. Five matched AppContainer + Job pairs measured 48 frames each; image hashes matched. Dense 500/1000-mesh `mesh_prepare_p95` medians improved **1.0859 → 0.6855 ms** and **3.0852 → 1.9093 ms**, while whole-frame p50 remained around 10 ms. See [09.132 report](reports/09.132-hierarchical-transform-cache.md). This bounded synthetic-scene profile does not establish a general Editor FPS gain. Stage 09 remains open.

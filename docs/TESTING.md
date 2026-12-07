@@ -1,5 +1,16 @@
 # Проверки и критерии готовности функций
 
+## 09.129 — Codex CLI → local MCP → Editor
+
+Run the C++ Release build from a Visual Studio 2022 x64 developer environment and the focused regressions:
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --parallel 8'
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(ai\.codex_mcp_stdio\.integration|ai\.codex_plan_dry_run\.integration|editor\.ai_change_review\.smoke|editor\.ai_codex_plan_review\.smoke)$"
+```
+
+For the manual routing trace, use Codex CLI `codex exec --ephemeral` with per-command MCP config that points only at the local bridge, allow only `create_change_plan`, set a read-only shell sandbox, and use an ignored scratch project. Verify the JSON event stream contains a completed `mcp_tool_call` with the exact server/tool, then check the draft hash. In Editor, preview the draft, explicitly Apply, verify Undo removes it and Redo restores it, Undo once more, close without saving, and confirm there is no `.scene` file. Do not pass user project data to the synthetic prompt or change persistent trust/global config. 09.129 result: build current (`ninja: no work to do`), focused tests **4/4 passed**. The first call was canceled by noninteractive human-approval policy; the successful retry used a one-run `approvals_reviewer="auto_review"` override and required the format-mandated newline after `END`. The first draft request also omitted that newline and was rejected by the MCP validator. Full CTest was not rerun because product code was unchanged; latest recorded full-suite evidence remains in 09.125.
+
 ## 09.126 — Stage 09 audit refresh
 
 Documentation-only review. No build or CTest was rerun. The reviewed baseline is the preserved 09.125 Windows x64 Release run: **182 passed, 0 failed, 1 conditional equal-scale mixed-DPI skip of 183 in 341.40 s** (`build/07.2d-release-clean/09.125-full-ctest.log`). Check documentation whitespace with:

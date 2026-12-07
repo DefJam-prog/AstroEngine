@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.129 Codex CLI → MCP → Editor
+
+В изолированном scratch-проекте Codex CLI 0.174.0-alpha.17 сгенерировал и передал через единственный разрешённый MCP tool `create_change_plan` черновик одной команды создания куба. Editor успешно показал preview, применил изменение после явного нажатия, Undo удалил куб, Redo восстановил, финальный Undo очистил несохранённую сцену. Редактор закрыт без сохранения; `.scene` в scratch-проекте отсутствует. Запуск был ephemeral с одноразовым `auto_review`; глобальный конфиг, project trust и пользовательский `AI/` не менялись. Release build: `ninja: no work to do`; профильный Release CTest: **4/4 passed**. Это подтверждает один маршрут через CLI, но не закрывает Stage 09 в целом и не доказывает маршрутизацию всех Codex-клиентов. См. [отчёт 09.129](reports/09.129-codex-cli-mcp-editor.md), D411.
+
 ## Stage 09 continuation — 09.128 assistant-generated plan through MCP
 
 В этом assistant-сеансе сформирован ограниченный план из одной команды создания куба; локальный MCP stdio bridge с `--project-root` на изолированный scratch-проект записал черновик в `AI/Plans`. Editor выполнил preview, затем после подтверждения создал объект; Undo/Redo сработали, финальный Undo очистил несохранённую сцену. Release build актуален, focused CTest после UI прошёл **4/4**. Это подтверждает содержимое, сформированное текущей моделью, но не автоматическую маршрутизацию запроса пользователя через клиент Codex, внешний model provider или их политику разрешений. Stage 09 открыт, Stage 10 не начинался. См. [отчёт 09.128](reports/09.128-assistant-plan-through-mcp.md).

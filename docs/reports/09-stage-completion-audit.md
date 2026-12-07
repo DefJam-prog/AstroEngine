@@ -1,12 +1,16 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.129 audit addendum — one live Codex CLI routing trace
+
+The 09.129 synthetic request was made through installed Codex CLI 0.174.0-alpha.17. Its JSON event stream records a completed `astroengine.create_change_plan` call to the local MCP bridge with the scratch project as root and one allowed tool. The created draft was reviewed/applied in the Editor; Undo/Redo/final Undo were observed, and no Scene was saved. This closes the narrow evidence gap for one model-generated CLI → MCP → Editor path. It does not show automatic routing from the Codex desktop app, identify/qualify all providers, validate general permission policy, or close the remaining Stage 09 gaps. See D411 and [09.129](09.129-codex-cli-mcp-editor.md).
+
 ## 09.126 audit refresh — сверка текущих незакрытых критериев
 
 После 09.125 фактический Windows x64 Release CTest текущего checkout: **182 passed, 0 failed, 1 условный equal-scale mixed-DPI skip из 183 за 341.40 s**. Подэтап 09.124 выделил Win32 запуск metadata worker, но не добавил POSIX реализацию; 09.125 добавил compile-time сводку C# возможностей, но она не подтверждает здоровье SDK или выполнение скриптов. Эти изменения уточняют честность статуса и не закрывают сквозные критерии.
 
 Остаются подтверждённые пробелы:
 
-1. **AI/MCP authoring:** current desktop bridge supports bounded reads and inert drafts. Previous checks prove same-project draft preview/cancel and, separately, deterministic offline apply/undo. They do not prove one model-originated request traverses the live client, exact-project Editor review, explicit confirmation, apply and history as one trace. Do not write into the pre-existing untracked `AI/` directory to manufacture this evidence.
+1. **AI/MCP authoring:** one synthetic Codex CLI request now traverses the local MCP bridge into exact-project Editor review, explicit Apply and Undo/Redo in a scratch project. General Codex desktop-client routing, arbitrary user-request behavior and provider-wide permission policy remain unverified. Keep the existing root `AI/` untouched.
 2. **Native optimization proposals:** isolated build/measurement exists for fixed candidates; the measured candidates were rejected or showed no reliable gain. Signed model authorship/causality provenance and safe application of a beneficial candidate remain unproven. Do not execute arbitrary native proposals outside the existing bounded harness.
 3. **Gameplay visuals:** current provider-specific diagnostic previews and comparisons do not represent full rendered gameplay frames for arbitrary projects or a general Play telemetry/orchestration layer.
 4. **Templates:** honest game templates still depend on unfinished Stage 08 systems; do not create placeholder templates.

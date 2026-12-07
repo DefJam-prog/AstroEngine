@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.129 Codex CLI MCP routing (completed, limited evidence)
+
+Codex CLI 0.174.0-alpha.17 made a model-generated MCP call to the project-local bridge using only the bounded plan-draft tool. In an ignored scratch project, the Editor previewed and explicitly applied the one-cube plan; Undo/Redo/final Undo were verified and the scene was not saved. Focused Release CTest passed **4/4**. This verifies one CLI → MCP → Editor trace, not every Codex client/provider or the remaining Stage 09 acceptance criteria. Stage 09 remains open; Stage 10 is not ready. See [09.129 report](reports/09.129-codex-cli-mcp-editor.md), D411 and the [Stage 09 audit](reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — 09.128 assistant-generated MCP draft (completed, limited evidence)
 
 An assistant-generated one-command Scene plan was passed to the local MCP stdio server with its project root restricted to the ignored scratch project. The Editor previewed and applied the cube after confirmation; Undo/Redo and final Undo were verified. This is stronger authorship evidence than a prewritten fixture, but still does not demonstrate automatic Codex-client tool routing or a separate external model/provider. Keep those, native proposal provenance, broad gameplay visuals, Stage 08 template prerequisites, and non-Windows Editor/platform support open. Stage 10 is not ready. See [09.128 report](reports/09.128-assistant-plan-through-mcp.md) and D410.

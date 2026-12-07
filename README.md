@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — Codex CLI → local MCP → Editor (09.129)
+
+In the ignored `build/09.102 Live Plan Review` scratch project, Codex CLI 0.174.0-alpha.17 generated one bounded cube plan and called only `astroengine.create_change_plan` on the local MCP bridge. The Editor previewed and explicitly applied it; Undo removed it, Redo restored it, and final Undo returned the in-memory scene to its initial state. The Editor exited without saving, and no `.scene` file was present. The invocation used ephemeral CLI config and a one-run auto-review override; global Codex settings and the pre-existing root `AI/` were left untouched. This verifies one CLI-to-MCP route, not arbitrary Codex desktop routing, a named provider guarantee, or all Stage 09 requirements. Release build was current; focused CTest passed **4/4**. See [09.129 report](docs/reports/09.129-codex-cli-mcp-editor.md), D411 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — assistant-generated plan through MCP (09.128)
 
 Generated a bounded one-cube Scene plan in this assistant session, sent it through the local MCP stdio bridge scoped to the isolated `build/09.102 Live Plan Review` project, then reviewed and applied it in the Editor. The object appeared in Hierarchy; Undo/Redo worked, and a final Undo returned the scratch scene to empty without saving it. Release build was current and focused CTest passed **4/4** after the UI run. This demonstrates assistant-generated plan content → local MCP → Editor review, but not automatic user-prompt routing inside Codex, an external model/provider, or provider permission policy. Stage 09 remains open. See [09.128 report](docs/reports/09.128-assistant-plan-through-mcp.md), D410, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).

@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — native optimization experiment 09.130
+
+Tested a hash-bound Scene View depth-sort candidate in an isolated Release snapshot under the existing AppContainer + Job benchmark harness. Across three matched pairs, all four controlled-scene pixel hashes were identical, but total mesh-preparation p95 regressed slightly on 500/1000-mesh scenes and the executable grew by 512 bytes. The candidate was rejected; production source is unchanged. See [09.130 report](docs/reports/09.130-native-depth-sort-candidate.md), D412, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — Codex CLI → local MCP → Editor (09.129)
 
 In the ignored `build/09.102 Live Plan Review` scratch project, Codex CLI 0.174.0-alpha.17 generated one bounded cube plan and called only `astroengine.create_change_plan` on the local MCP bridge. The Editor previewed and explicitly applied it; Undo removed it, Redo restored it, and final Undo returned the in-memory scene to its initial state. The Editor exited without saving, and no `.scene` file was present. The invocation used ephemeral CLI config and a one-run auto-review override; global Codex settings and the pre-existing root `AI/` were left untouched. This verifies one CLI-to-MCP route, not arbitrary Codex desktop routing, a named provider guarantee, or all Stage 09 requirements. Release build was current; focused CTest passed **4/4**. See [09.129 report](docs/reports/09.129-codex-cli-mcp-editor.md), D411 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).

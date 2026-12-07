@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.130 depth-sort optimization candidate (completed, rejected)
+
+A Release candidate read model-space translation directly for Scene View sort depth. Three matched AppContainer + Job benchmark pairs retained exact pixels across four fixed scenes. Although large-scene sort-key p95 fell, total mesh-preparation p95 rose slightly for 500 and 1000 meshes, with no repeatable full-frame benefit and a 512-byte executable increase. The change was rejected and production code is unchanged. Native proposal causality/provenance and safe application of a beneficial candidate remain open; Stage 09 remains open and Stage 10 has not started. See [09.130 report](reports/09.130-native-depth-sort-candidate.md), D412, and the [Stage 09 audit](reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — 09.129 Codex CLI MCP routing (completed, limited evidence)
 
 Codex CLI 0.174.0-alpha.17 made a model-generated MCP call to the project-local bridge using only the bounded plan-draft tool. In an ignored scratch project, the Editor previewed and explicitly applied the one-cube plan; Undo/Redo/final Undo were verified and the scene was not saved. Focused Release CTest passed **4/4**. This verifies one CLI → MCP → Editor trace, not every Codex client/provider or the remaining Stage 09 acceptance criteria. Stage 09 remains open; Stage 10 is not ready. See [09.129 report](reports/09.129-codex-cli-mcp-editor.md), D411 and the [Stage 09 audit](reports/09-stage-completion-audit.md).

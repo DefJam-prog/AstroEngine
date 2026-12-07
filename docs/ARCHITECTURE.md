@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Отказ от нативной оптимизации без выигрыша (09.130)
+
+Нативный Scene View-кандидат строится и измеряется только на отдельном hash-bound snapshot через ограниченный AppContainer + Job harness. Совпадающие визуальные хэши необходимы, но недостаточны: принимать изменение можно лишь при повторяемом улучшении целевого участка без регрессии полной подготовки/кадра и без недопустимой стоимости бинарника. В 09.130 прямое чтение translation из model matrix уменьшило время sort-key для крупных сцен, но слегка ухудшило полную mesh preparation; кандидат не применяется к рабочему исходнику. См. D412 и [09.130](reports/09.130-native-depth-sort-candidate.md).
+
 ## Codex CLI → project-local MCP handoff (09.129)
 
 Codex CLI can call the bounded local `astroengine.create_change_plan` MCP tool when its server configuration is supplied only for that invocation. In 09.129, a synthetic request created an inert draft under an ignored scratch project; the Editor parsed and previewed the command, then required explicit Apply. Undo/Redo used ordinary Scene history. The test used `codex exec --ephemeral`, a read-only shell sandbox and a one-run automated approval reviewer; it did not persist project trust or global configuration. This proves one CLI handoff, not automatic routing from every Codex client or a universal provider approval policy. See D411 and [09.129](reports/09.129-codex-cli-mcp-editor.md).

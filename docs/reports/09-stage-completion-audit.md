@@ -1,5 +1,11 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.130 audit addendum — measured native candidate rejected
+
+Built and benchmarked the SHA-256-bound direct-model-translation Scene View depth-sort candidate from an isolated Windows x64 Release snapshot. The fixed D3D11 Editor benchmark ran under **AppContainer and Job Object** for 48 measured frames on each 1/100/500/1000-mesh scene. Across three matched baseline/candidate pairs, all four capture hashes matched exactly every time. The median large-scene `mesh_sort_keys_p95` improved (500 meshes: **0.0135 → 0.0055 ms**; 1000: **0.0315 → 0.0215 ms**), but `mesh_prepare_p95` regressed (500: **1.2472 → 1.2794 ms**; 1000: **3.4629 → 3.5671 ms**). Full frame p95 varied in both directions and did not establish a repeatable gain; the candidate executable grew by **512 bytes**. The optimization was rejected; `editor/main.cpp` and production binaries were not changed. Candidate benchmark CTest passed **1/1**; baseline-focused regressions passed **5/5** before the experiment; full CTest was not rerun. Raw logs are retained in the attached ignored worktree at `build/b130runs`.
+
+This closes one bounded candidate-build-and-measure trace, not signed/model authorship or causal provenance, nor safe application of a beneficial native optimization. The root checkout's pre-existing untracked `AI/` remains untouched. Stage 09 remains open and Stage 10 has not started. See D412 and [09.130](09.130-native-depth-sort-candidate.md).
+
 ## 09.129 audit addendum — one live Codex CLI routing trace
 
 The 09.129 synthetic request was made through installed Codex CLI 0.174.0-alpha.17. Its JSON event stream records a completed `astroengine.create_change_plan` call to the local MCP bridge with the scratch project as root and one allowed tool. The created draft was reviewed/applied in the Editor; Undo/Redo/final Undo were observed, and no Scene was saved. This closes the narrow evidence gap for one model-generated CLI → MCP → Editor path. It does not show automatic routing from the Codex desktop app, identify/qualify all providers, validate general permission policy, or close the remaining Stage 09 gaps. See D411 and [09.129](09.129-codex-cli-mcp-editor.md).

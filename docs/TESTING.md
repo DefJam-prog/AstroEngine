@@ -1,5 +1,24 @@
 # Проверки и критерии готовности функций
 
+## 09.130 — isolated native optimization candidate comparison
+
+The candidate was applied only to a hash-bound snapshot and built as a separate Windows x64 Release Editor. The fixed benchmark runner must report both `AppContainer=True` and `Job=True`; do not launch the candidate executable directly. It runs the same D3D11 scenes (1/100/500/1000 meshes), measures 48 frames per scene and captures Scene View pixels. Three matched baseline/candidate pairs were recorded under `build/b130runs` in the attached ignored worktree. All four capture hashes matched in every pair. Median of the three run-level values showed:
+
+| Scene | `mesh_prepare_p95` baseline → candidate | `mesh_sort_keys_p95` baseline → candidate | `app_frame_wall_p95` baseline → candidate |
+|---|---:|---:|---:|
+| 500 meshes | 1.2472 → 1.2794 ms | 0.0135 → 0.0055 ms | 11.0380 → 11.3597 ms |
+| 1000 meshes | 3.4629 → 3.5671 ms | 0.0315 → 0.0215 ms | 10.9204 → 10.4927 ms |
+
+The total preparation regression and noisy full-frame measurements caused rejection. Candidate executable size was 9,956,864 bytes versus 9,956,352 baseline bytes. Candidate benchmark integration passed **1/1**. The baseline Release build was current; baseline focused checks passed **5/5** before the experiment. No production source changed and full CTest was not rerun.
+
+Reproduce the candidate integration check from the repository root:
+
+```powershell
+ctest --test-dir 'C:\Users\zheka\.codex\worktrees\w130\AstroEngine\build\b\p130-45ea0dbb68a043478fe808e13f249ff7' -C Release --output-on-failure --parallel 1 -R '^editor\.native_editor_appcontainer_benchmark\.integration$'
+```
+
+For new comparisons use `tests/integration/runtime/NativeEditorBenchmarkTests.ps1` with the exact source snapshot, fixture and baseline/candidate executable paths. Preserve the AppContainer + Job wrapper and record every run; never execute untrusted native candidates directly.
+
 ## 09.129 — Codex CLI → local MCP → Editor
 
 Run the C++ Release build from a Visual Studio 2022 x64 developer environment and the focused regressions:

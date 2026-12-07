@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.131 dense-scene mesh preparation (completed, scoped gain)
+
+Scene View collection reads the renderer optionals from the `Entity` already in hand instead of re-running linear Scene ID lookups. Five matched Windows Release AppContainer + Job pairs showed identical pixels and lower median preparation p95 on 500 meshes (**1.2047 → 1.1631 ms**) and 1000 meshes (**3.4958 → 3.1381 ms**). The 100-mesh case did not improve. Full-frame p50 remained effectively unchanged and VSync-limited; do not claim a whole-Editor frame-rate gain. Full CTest passed **182/183**, with one conditional mixed-DPI skip. Stage 09 remains open; Stage 10 is not ready. See [09.131 report](reports/09.131-dense-scene-entity-lookups.md), D413 and the [Stage 09 audit](reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — 09.130 depth-sort optimization candidate (completed, rejected)
 
 A Release candidate read model-space translation directly for Scene View sort depth. Three matched AppContainer + Job benchmark pairs retained exact pixels across four fixed scenes. Although large-scene sort-key p95 fell, total mesh-preparation p95 rose slightly for 500 and 1000 meshes, with no repeatable full-frame benefit and a 512-byte executable increase. The change was rejected and production code is unchanged. Native proposal causality/provenance and safe application of a beneficial candidate remain open; Stage 09 remains open and Stage 10 has not started. See [09.130 report](reports/09.130-native-depth-sort-candidate.md), D412, and the [Stage 09 audit](reports/09-stage-completion-audit.md).

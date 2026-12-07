@@ -1,5 +1,26 @@
 # Проверки и критерии готовности функций
 
+## 09.131 — Scene View dense-scene component lookup optimization
+
+Baseline and candidate were Windows x64 Release builds using MSVC 19.44, Ninja, Direct3D 11 and the fixed 617×376 mesh-grid benchmark. Each of five matched pairs used the isolated `NativeEditorBenchmarkTests.ps1` runner; all baseline/candidate runs reported `AppContainer=True`, `Job=True`, rendered every expected mesh, collected 48 frames per scene and emitted four captures. Every capture SHA-256 matched across the pair. Report medians across the five run-level results:
+
+| Scene | `mesh_prepare_p50` baseline → candidate | `mesh_prepare_p95` baseline → candidate | `mesh_collect_p95` baseline → candidate | Full-frame wall p95 baseline → candidate |
+|---|---:|---:|---:|---:|
+| 100 meshes | 0.1381 → 0.1518 ms | 0.2176 → 0.2483 ms | 0.2114 → 0.2408 ms | 10.8913 → 10.7272 ms |
+| 500 meshes | 0.9626 → 0.9050 ms | 1.2047 → 1.1631 ms | 1.1848 → 1.1474 ms | 10.9165 → 10.9858 ms |
+| 1000 meshes | 2.7184 → 2.4563 ms | 3.4958 → 3.1381 ms | 3.4664 → 3.1079 ms | 10.6225 → 10.7808 ms |
+
+The 500/1000 mesh collection p95 medians improved; 100 did not. Full-frame p50 medians were essentially unchanged (~9.9 ms), while full-frame p95 shifted slightly in both directions and remained tied to the display's ~10 ms VSync interval. Do not infer a whole-Editor speedup from this experiment.
+
+Build and full regression commands from the VS 2022 x64 Developer environment:
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --parallel 8'
+ctest --test-dir build\07.2d-release-clean -C Release --output-on-failure --parallel 1
+```
+
+Result: build exit 0; full CTest **182 passed, 0 failed, 1 conditional equal-scale mixed-DPI skip of 183**. The pre-change optimization/security focus also passed **5/5** before candidate creation; candidate-only AppContainer integration passed **1/1**. Five-pair raw logs are retained in the attached ignored worktree at `build/b131runs`.
+
 ## 09.130 — isolated native optimization candidate comparison
 
 The candidate was applied only to a hash-bound snapshot and built as a separate Windows x64 Release Editor. The fixed benchmark runner must report both `AppContainer=True` and `Job=True`; do not launch the candidate executable directly. It runs the same D3D11 scenes (1/100/500/1000 meshes), measures 48 frames per scene and captures Scene View pixels. Three matched baseline/candidate pairs were recorded under `build/b130runs` in the attached ignored worktree. All four capture hashes matched in every pair. Median of the three run-level values showed:

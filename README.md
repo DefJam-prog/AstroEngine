@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — dense Scene View preparation 09.131
+
+Scene View collection now reads `MeshRenderer` and `PrimitiveRenderer` optionals directly from each `Entity` already being traversed, avoiding repeated linear `Scene::find` lookups. A separate Release candidate showed lower preparation p95 medians on the fixed 500/1000-mesh scenes; all five matched pairs had identical captures. Full-frame timing remained VSync-limited and did not establish a whole-Editor speedup. Windows Release build succeeded; CTest passed **182/183**, with one conditional mixed-DPI skip. See [09.131 report](docs/reports/09.131-dense-scene-entity-lookups.md), D413, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — native optimization experiment 09.130
 
 Tested a hash-bound Scene View depth-sort candidate in an isolated Release snapshot under the existing AppContainer + Job benchmark harness. Across three matched pairs, all four controlled-scene pixel hashes were identical, but total mesh-preparation p95 regressed slightly on 500/1000-mesh scenes and the executable grew by 512 bytes. The candidate was rejected; production source is unchanged. See [09.130 report](docs/reports/09.130-native-depth-sort-candidate.md), D412, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).

@@ -1389,7 +1389,7 @@ private:
         {
             for (const auto& entity : scene.entities())
             {
-                const auto* component = scene.meshRenderer(entity.id);
+                const auto* component = entity.meshRenderer ? &*entity.meshRenderer : nullptr;
                 if (!component || !component->visible) continue;
                 live.emplace(entity.id, true);
                 const auto cacheLookupStartedAt = nowIfMeasured();
@@ -1611,7 +1611,7 @@ private:
         }
         for (const auto& entity : scene.entities())
         {
-            const auto* primitive = scene.primitiveRenderer(entity.id);
+            const auto* primitive = entity.primitiveRenderer ? &*entity.primitiveRenderer : nullptr;
             if (!primitive || !primitive->visible) continue;
             live.emplace(entity.id, true);
             const auto cacheLookupStartedAt = nowIfMeasured();

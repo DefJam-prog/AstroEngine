@@ -1,5 +1,9 @@
 # Codex / AI Integration и безопасность
 
+## Native optimization pair sandbox boundary (09.134)
+
+The paired runner now starts only the local .NET metadata-validator supervisor. Each baseline/candidate executable is copied to a temporary input root and launched there under the fixed no-capability AppContainer + Job benchmark contract. The supervisor validates scene metrics and TGA pixel hashes before a create-new export into an empty output directory; the script restricts evidence to `build/` and compares images without invoking either Editor binary a second time. This covers the current Windows fixed benchmark route, not every native candidate execution path, signatures, tamper-proof evidence or all Windows escape classes. The CTest self-pair verifies identical pixels for the current binary only. See D414 and [09.134](reports/09.134-sandboxed-native-benchmark-pairs.md).
+
 ## Scene View cold-transition and warm-cache profile (09.93)
 
 The fixed AppContainer/Job benchmark now validates cache counters and cache/asset/geometry/bounds/material/GPU-buffer phase fields. It samples 48 steady-state frames after 24 warm-up frames and also emits one first rendered frame after each benchmark scene transition. The latter is not guaranteed cold because Scene View keeps its cache between scene runs; the 1000-mesh transition sample had 500 reuse and 500 misses. No generic process, path or command authority was added. Three pairs preserved exact image payload hashes; results remain local and unsigned. See D377 and [09.93](reports/09.93-scene-view-cache-profile.md).

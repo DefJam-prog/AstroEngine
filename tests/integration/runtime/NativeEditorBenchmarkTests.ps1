@@ -19,6 +19,7 @@ $nugetConfig = Join-Path $RepositoryRoot 'tools/csharp/metadata-validator/NuGet.
 $testRoot = Join-Path $WorkParent ('run-' + [guid]::NewGuid().ToString('N'))
 $validatorOutput = Join-Path $testRoot 'validator-out'
 $validatorObjects = Join-Path $testRoot 'validator-obj'
+$captureExport = Join-Path $testRoot 'capture-export'
 $validator = Join-Path $validatorOutput 'AstroEngine.CSharpMetadataValidator.dll'
 
 function Invoke-BoundedProcess([string]$FilePath, [string[]]$Arguments, [int]$TimeoutSeconds) {
@@ -49,6 +50,12 @@ function Invoke-BoundedProcess([string]$FilePath, [string[]]$Arguments, [int]$Ti
     return @{ Stdout = $stdout; Stderr = $stderr }
 }
 
+function Get-PixelPayloadSha256([byte[]]$Bytes) {
+    $pixels = [byte[]]::new($Bytes.Length - 18)
+    [Array]::Copy($Bytes, 18, $pixels, 0, $pixels.Length)
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($pixels)).ToLowerInvariant()
+}
+
 try {
     if (-not [OperatingSystem]::IsWindows()) { throw 'This integration requires Windows x64.' }
     if ([IO.Path]::GetFileName($EditorExecutable) -cne 'astro_editor.exe') { throw 'Only the fixed astro_editor.exe benchmark target is accepted.' }
@@ -58,6 +65,7 @@ try {
         -not (Test-Path -LiteralPath $Fixture -PathType Leaf)
     if ($missingInput) { throw 'A required local benchmark input is missing.' }
     New-Item -ItemType Directory -Path $testRoot -Force | Out-Null
+    New-Item -ItemType Directory -Path $captureExport | Out-Null
 
     $editorHashBefore = (Get-FileHash -LiteralPath $EditorExecutable -Algorithm SHA256).Hash
     $fixtureHashBefore = (Get-FileHash -LiteralPath $Fixture -Algorithm SHA256).Hash
@@ -68,7 +76,8 @@ try {
     if (-not (Test-Path -LiteralPath $validator -PathType Leaf)) { throw 'Validator DLL was not produced in the isolated test directory.' }
 
     $result = Invoke-BoundedProcess $dotnet @($validator, '--native-editor-benchmark', '--dotnet-root', $DotnetRoot,
-        '--native-executable', $EditorExecutable, '--fixture', $Fixture) 90
+        '--native-executable', $EditorExecutable, '--fixture', $Fixture,
+        '--capture-export-dir', $captureExport) 90
     try { $json = $result.Stdout | ConvertFrom-Json -Depth 12 }
     catch { throw "AppContainer benchmark returned invalid JSON: $($result.Stdout) $($result.Stderr)" }
     $benchmark = $json.nativeEditorBenchmark
@@ -84,6 +93,54 @@ try {
         if ($capture.width -le 0 -or $capture.height -le 0 -or $capture.pixelSha256 -notmatch '^[0-9a-f]{64}$') {
             throw "Benchmark capture metadata is invalid for $($capture.sceneId)."
         }
+        $capturePath = Join-Path $captureExport ($capture.sceneId + '.tga')
+        if (-not (Test-Path -LiteralPath $capturePath -PathType Leaf)) {
+            throw "Validated benchmark capture was not exported: $($capture.sceneId)."
+        }
+        $captureBytes = [IO.File]::ReadAllBytes($capturePath)
+        if ($captureBytes.Length -lt 18 -or $captureBytes.Length -gt 64 * 1024 * 1024 -or
+            [BitConverter]::ToUInt16($captureBytes, 12) -ne $capture.width -or
+            [BitConverter]::ToUInt16($captureBytes, 14) -ne $capture.height -or
+            (Get-PixelPayloadSha256 $captureBytes) -cne $capture.pixelSha256) {
+            throw "Exported benchmark capture failed its bounded size, dimensions, or pixel hash check: $($capture.sceneId)."
+        }
+    }
+    $exportedFiles = @(Get-ChildItem -LiteralPath $captureExport -File)
+    $exportedDirectories = @(Get-ChildItem -LiteralPath $captureExport -Directory)
+    if ($exportedFiles.Count -ne 4 -or $exportedDirectories.Count -ne 0) {
+        throw 'Benchmark capture export contains an unexpected file or directory.'
+    }
+
+    $occupiedExport = Join-Path $testRoot 'occupied-captures'
+    New-Item -ItemType Directory -Path $occupiedExport | Out-Null
+    $occupiedMarker = Join-Path $occupiedExport 'preserve.txt'
+    [IO.File]::WriteAllText($occupiedMarker, 'keep', [Text.UTF8Encoding]::new($false))
+    $occupiedStart = [Diagnostics.ProcessStartInfo]::new()
+    $occupiedStart.FileName = $dotnet
+    $occupiedStart.UseShellExecute = $false
+    $occupiedStart.CreateNoWindow = $true
+    $occupiedStart.RedirectStandardOutput = $true
+    $occupiedStart.RedirectStandardError = $true
+    foreach ($argument in @($validator, '--native-editor-benchmark', '--dotnet-root', $DotnetRoot,
+        '--native-executable', $EditorExecutable, '--fixture', $Fixture,
+        '--capture-export-dir', $occupiedExport)) { [void]$occupiedStart.ArgumentList.Add($argument) }
+    $occupiedProcess = [Diagnostics.Process]::new()
+    $occupiedProcess.StartInfo = $occupiedStart
+    if (-not $occupiedProcess.Start()) { throw 'Could not start the occupied-output policy check.' }
+    $occupiedStdout = $occupiedProcess.StandardOutput.ReadToEndAsync()
+    $occupiedStderr = $occupiedProcess.StandardError.ReadToEndAsync()
+    if (-not $occupiedProcess.WaitForExit(10000)) {
+        $occupiedProcess.Kill($true)
+        $occupiedProcess.WaitForExit()
+        throw 'Occupied-output policy check unexpectedly started a long benchmark.'
+    }
+    $occupiedJson = $occupiedStdout.GetAwaiter().GetResult() | ConvertFrom-Json -Depth 8
+    $occupiedError = $occupiedStderr.GetAwaiter().GetResult()
+    $occupiedDiagnostic = $occupiedError + ' ' + ($occupiedJson.diagnostics -join ' ')
+    if ($occupiedProcess.ExitCode -eq 0 -or $occupiedJson.status -cne 'error' -or
+        $occupiedDiagnostic -notmatch 'must already exist and be empty' -or
+        [IO.File]::ReadAllText($occupiedMarker, [Text.UTF8Encoding]::new($false)) -cne 'keep') {
+        throw 'Benchmark export did not fail closed on a non-empty destination without modifying its contents.'
     }
     foreach ($scene in $sceneNames) {
         $sceneMetricMatches = @($benchmark.sceneMetrics | Where-Object { $_ -match "scene=$scene\s" })

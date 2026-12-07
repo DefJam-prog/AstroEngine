@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — sandboxed native benchmark pairs 09.134
+
+The paired native optimization runner now sends baseline and candidate through the existing AppContainer + Job supervisor; it no longer directly launches either Editor executable, including for image comparison. Four verified Scene View TGA captures are exported create-new into an empty `build/` run directory and compared locally. Focused security tests passed, and full Windows Release CTest passed **182/183** with one conditional mixed-DPI skip. The self-pair showed zero pixel differences; it is not evidence that a distinct candidate is beneficial or signed. See [09.134 report](docs/reports/09.134-sandboxed-native-benchmark-pairs.md), D414 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — dense Scene View preparation 09.131
 
 Scene View collection now reads `MeshRenderer` and `PrimitiveRenderer` optionals directly from each `Entity` already being traversed, avoiding repeated linear `Scene::find` lookups. A separate Release candidate showed lower preparation p95 medians on the fixed 500/1000-mesh scenes; all five matched pairs had identical captures. Full-frame timing remained VSync-limited and did not establish a whole-Editor speedup. Windows Release build succeeded; CTest passed **182/183**, with one conditional mixed-DPI skip. See [09.131 report](docs/reports/09.131-dense-scene-entity-lookups.md), D413, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).

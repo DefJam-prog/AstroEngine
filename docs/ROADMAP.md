@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.134 безопасный парный запуск нативных кандидатов (completed)
+
+Парный runner больше не стартует baseline/candidate Editor напрямую и не вызывает candidate для сравнения изображений. Каждый бинарник запускается только фиксированным AppContainer + Job супервизором; экспортируются ровно четыре проверенные TGA в новый пустой каталог под `build/`. Полный Windows Release CTest: **182 passed, 0 failed, 1 conditional mixed-DPI skip из 183**. Self-pair дал четыре сравнимых снимка и ноль разных пикселей. Это проверяет безопасный маршрут и отчёт, но не закрывает подпись/аутентичность provenance и качество отличающегося кандидата. Stage 09 остаётся открытым, Stage 10 не начат. См. D414 и [09.134 report](reports/09.134-sandboxed-native-benchmark-pairs.md).
+
 ## Stage 09 continuation — 09.131 dense-scene mesh preparation (completed, scoped gain)
 
 Scene View collection reads the renderer optionals from the `Entity` already in hand instead of re-running linear Scene ID lookups. Five matched Windows Release AppContainer + Job pairs showed identical pixels and lower median preparation p95 on 500 meshes (**1.2047 → 1.1631 ms**) and 1000 meshes (**3.4958 → 3.1381 ms**). The 100-mesh case did not improve. Full-frame p50 remained effectively unchanged and VSync-limited; do not claim a whole-Editor frame-rate gain. Full CTest passed **182/183**, with one conditional mixed-DPI skip. Stage 09 remains open; Stage 10 is not ready. See [09.131 report](reports/09.131-dense-scene-entity-lookups.md), D413 and the [Stage 09 audit](reports/09-stage-completion-audit.md).

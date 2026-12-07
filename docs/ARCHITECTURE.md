@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Безопасный запуск парного native benchmark (09.134)
+
+`scripts/run-optimization-pair.ps1` запускает только локальный .NET metadata-validator supervisor. Он копирует каждый фиксированный `astro_editor.exe`, ограниченное дерево `.bin` шейдеров и тестовый triangle glTF во временные входы, затем запускает Editor внутри no-capability AppContainer и Job Object с фиксированным `--benchmark-3d`. Supervisor проверяет четыре набора метрик и четыре TGA до их create-new экспорта в заранее созданную пустую папку. Скрипт принимает evidence только в уникальном `build/` каталоге и сравнивает нормализованные пиксели без повторного запуска baseline/candidate. Маршрут больше не вызывает native Editor напрямую; это не подтверждает подпись provenance, общую безопасность произвольного native-кода или пользу отличающегося кандидата. См. D414 и [09.134](reports/09.134-sandboxed-native-benchmark-pairs.md).
+
 ## Быстрый доступ к компонентам во время Scene View-сбора (09.131)
 
 Когда код уже перебирает `const scene::Entity&` из стабильного `Scene::entities()`, optional `meshRenderer` и `primitiveRenderer` читаются из этой сущности напрямую. Повторный `Scene::...Renderer(entity.id)` заново выполнял линейный поиск ID и делал сбор плотной сцены дороже. Семантика компонента и владение данными не меняются; публичный API `Scene` остаётся прежним. Выигрыш измерен для 500/1000 сущностей в Windows D3D11 mesh-grid профиле. Измерение полного кадра VSync-ограничено и не подтверждает общее ускорение Editor. См. D413 и [09.131](reports/09.131-dense-scene-entity-lookups.md).

@@ -1,5 +1,9 @@
 # Журнал решений
 
+# D414 — execute both sides of native benchmark pairs only through the fixed sandbox (09.134)
+
+The optimization pair runner must never launch a baseline or candidate Editor executable directly, including as a screenshot comparator. Route both fixed `--benchmark-3d` runs through the existing no-capability AppContainer + Job supervisor, and only register that CTest when the local C# validator/runtime are configured. Export only the four supervisor-validated TGA captures, only to a caller-created empty directory, with `CreateNew` and cleanup of partial outputs. Keep evidence under `build/`; compare normalized pixels in the trusted PowerShell runner rather than invoking candidate code again. A self-pair proves the route and report contract, not arbitrary native isolation, producer authenticity, or candidate benefit. See [09.134 report](reports/09.134-sandboxed-native-benchmark-pairs.md).
+
 # D373 — bounded hash-bound native patch format for the measured Editor target (09.89)
 
 Preserve native proposal v1 for full replacements under `engine/runtime/` and `engine/scene/`; add v2 only for one exact patch to `editor/main.cpp`. Bind v2 to the whole UTF-8 source SHA-256, require unique nonempty old/new fragments, cap each fragment at 128 KiB and source reads at 2 MiB. Keep proposal review read-only, display only the fragments, and apply the patch only in an isolated candidate snapshot. Extend snapshot provenance by reversing the candidate fragment and verifying the reconstructed base hash. Do not treat this proposal mechanism as authorization to run arbitrary native code; the fixed child AppContainer probe is not a general sandbox. See [09.89 report](reports/09.89-editor-native-patch-proposals.md).

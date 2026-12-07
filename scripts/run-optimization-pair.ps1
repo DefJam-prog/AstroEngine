@@ -2,6 +2,9 @@
 param(
     [Parameter(Mandatory = $true)][string]$BaselineExecutable,
     [Parameter(Mandatory = $true)][string]$CandidateExecutable,
+    [Parameter(Mandatory = $true)][string]$DotnetRoot,
+    [Parameter(Mandatory = $true)][string]$ValidatorDll,
+    [Parameter(Mandatory = $true)][string]$Fixture,
     [string]$OutputDirectory = '',
     [switch]$VerifyIntegrityFailure
 )
@@ -9,7 +12,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $buildRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot 'build'))
-$defaultOutputDirectory = Join-Path $repoRoot 'AI/OptimizationReports'
+$defaultOutputDirectory = Join-Path $repoRoot 'build/OptimizationReports'
 
 function Test-ContainedPath([string]$Path, [string]$Parent) {
     $parentPrefix = [IO.Path]::GetFullPath($Parent).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
@@ -124,115 +127,120 @@ function Get-BenchmarkCapture([string]$Path) {
     }
 }
 
-function Compare-BenchmarkCaptures([string]$ExecutablePath, [string]$BaselinePath, [string]$CandidatePath) {
-    $start = [Diagnostics.ProcessStartInfo]::new()
-    $start.FileName = [IO.Path]::GetFullPath($ExecutablePath)
-    $start.WorkingDirectory = Split-Path -Parent $start.FileName
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
-    $start.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
-    $start.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
-    $start.Environment['ASTRO_EDITOR_TGA_COMPARE_BASELINE'] = [IO.Path]::GetFullPath($BaselinePath)
-    $start.Environment['ASTRO_EDITOR_TGA_COMPARE_CANDIDATE'] = [IO.Path]::GetFullPath($CandidatePath)
-    [void]$start.ArgumentList.Add('--compare-benchmark-capture-tga')
-    $process = [Diagnostics.Process]::new()
-    $process.StartInfo = $start
-    if (-not $process.Start()) { throw 'Could not start the bounded benchmark screenshot comparator.' }
-    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
-    $stderrTask = $process.StandardError.ReadToEndAsync()
-    if (-not $process.WaitForExit(15000)) {
-        $process.Kill($true)
-        $process.WaitForExit()
-        throw 'Benchmark screenshot comparison exceeded 15 seconds and was terminated.'
+function Assert-CaptureWithinRunDirectory([string]$Path, [string]$EvidenceRoot) {
+    if (-not (Test-ContainedPath $Path $EvidenceRoot)) {
+        throw 'Benchmark captures must stay inside the unique optimization run directory.'
     }
-    $stdout = $stdoutTask.GetAwaiter().GetResult()
-    $stderr = $stderrTask.GetAwaiter().GetResult()
-    if ($process.ExitCode -ne 0) { throw "Benchmark screenshot comparison failed: $($stderr.Trim())" }
-    $match = [regex]::Match($stdout, '(?m)^\[editor-benchmark-visual-comparison\] width=(?<width>\d+) height=(?<height>\d+) different_pixels=(?<different>\d+) compared_pixels=(?<compared>\d+) excluded_pixels=(?<excluded>\d+) max_channel_difference=(?<maxChannel>\d+) per_channel_tolerance=(?<tolerance>\d+)\s*$')
-    if (-not $match.Success) { throw 'Benchmark screenshot comparator omitted its strict comparison metrics.' }
+    Assert-NoReparsePoints $Path
+}
+
+function Compare-BenchmarkCaptures([string]$BaselinePath, [string]$CandidatePath, [string]$EvidenceRoot) {
+    Assert-CaptureWithinRunDirectory $BaselinePath $EvidenceRoot
+    Assert-CaptureWithinRunDirectory $CandidatePath $EvidenceRoot
+    $baseline = [IO.File]::ReadAllBytes($BaselinePath)
+    $candidate = [IO.File]::ReadAllBytes($CandidatePath)
+    [void](Get-BenchmarkCapture $BaselinePath)
+    [void](Get-BenchmarkCapture $CandidatePath)
+    $width = [BitConverter]::ToUInt16($baseline, 12)
+    $height = [BitConverter]::ToUInt16($baseline, 14)
+    if ([BitConverter]::ToUInt16($candidate, 12) -ne $width -or [BitConverter]::ToUInt16($candidate, 14) -ne $height) {
+        throw 'Baseline and candidate capture dimensions differ.'
+    }
+    $baselineBpp = [int]($baseline[16] / 8)
+    $candidateBpp = [int]($candidate[16] / 8)
+    $baselineTop = ($baseline[17] -band 0x20) -ne 0
+    $candidateTop = ($candidate[17] -band 0x20) -ne 0
+    $baselineRight = ($baseline[17] -band 0x10) -ne 0
+    $candidateRight = ($candidate[17] -band 0x10) -ne 0
+    $baselineAlpha = $baselineBpp -eq 4 -and ($baseline[17] -band 0x0f) -ne 0
+    $candidateAlpha = $candidateBpp -eq 4 -and ($candidate[17] -band 0x0f) -ne 0
+    $compareAlpha = $baselineAlpha -or $candidateAlpha
+    $differentPixels = [long]0
+    $maxChannelDifference = 0
+    $comparedPixels = [long]$width * [long]$height
+    for ($y = 0; $y -lt $height; ++$y) {
+        $baselineFileY = if ($baselineTop) { $y } else { $height - 1 - $y }
+        $candidateFileY = if ($candidateTop) { $y } else { $height - 1 - $y }
+        for ($x = 0; $x -lt $width; ++$x) {
+            $baselineFileX = if ($baselineRight) { $width - 1 - $x } else { $x }
+            $candidateFileX = if ($candidateRight) { $width - 1 - $x } else { $x }
+            $baselinePixel = 18 + ($baselineFileY * $width + $baselineFileX) * $baselineBpp
+            $candidatePixel = 18 + ($candidateFileY * $width + $candidateFileX) * $candidateBpp
+            $pixelDiffers = $false
+            for ($channel = 0; $channel -lt 3; ++$channel) {
+                $difference = [Math]::Abs([int]$baseline[$baselinePixel + $channel] - [int]$candidate[$candidatePixel + $channel])
+                if ($difference -gt $maxChannelDifference) { $maxChannelDifference = $difference }
+                if ($difference -gt 8) { $pixelDiffers = $true }
+            }
+            if ($compareAlpha) {
+                $baselineValue = if ($baselineAlpha) { [int]$baseline[$baselinePixel + 3] } else { 255 }
+                $candidateValue = if ($candidateAlpha) { [int]$candidate[$candidatePixel + 3] } else { 255 }
+                $difference = [Math]::Abs($baselineValue - $candidateValue)
+                if ($difference -gt $maxChannelDifference) { $maxChannelDifference = $difference }
+                if ($difference -gt 8) { $pixelDiffers = $true }
+            }
+            if ($pixelDiffers) { ++$differentPixels }
+        }
+    }
     return [ordered]@{
-        width = [int]::Parse($match.Groups['width'].Value, [Globalization.CultureInfo]::InvariantCulture)
-        height = [int]::Parse($match.Groups['height'].Value, [Globalization.CultureInfo]::InvariantCulture)
-        differentPixels = [long]::Parse($match.Groups['different'].Value, [Globalization.CultureInfo]::InvariantCulture)
-        comparedPixels = [long]::Parse($match.Groups['compared'].Value, [Globalization.CultureInfo]::InvariantCulture)
-        excludedPixels = [long]::Parse($match.Groups['excluded'].Value, [Globalization.CultureInfo]::InvariantCulture)
-        maxChannelDifference = [int]::Parse($match.Groups['maxChannel'].Value, [Globalization.CultureInfo]::InvariantCulture)
-        perChannelTolerance = [int]::Parse($match.Groups['tolerance'].Value, [Globalization.CultureInfo]::InvariantCulture)
+        width = [int]$width
+        height = [int]$height
+        differentPixels = $differentPixels
+        comparedPixels = $comparedPixels
+        excludedPixels = [long]0
+        maxChannelDifference = $maxChannelDifference
+        perChannelTolerance = 8
     }
 }
 
-function Assert-ComparatorRejectsOutsideRoot([string]$ExecutablePath, [string]$OutsidePath, [string]$CandidateCapturePath) {
-    $start = [Diagnostics.ProcessStartInfo]::new()
-    $start.FileName = [IO.Path]::GetFullPath($ExecutablePath)
-    $start.WorkingDirectory = Split-Path -Parent $start.FileName
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
-    $start.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
-    $start.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
-    $start.Environment['ASTRO_EDITOR_TGA_COMPARE_BASELINE'] = [IO.Path]::GetFullPath($OutsidePath)
-    $start.Environment['ASTRO_EDITOR_TGA_COMPARE_CANDIDATE'] = [IO.Path]::GetFullPath($CandidateCapturePath)
-    [void]$start.ArgumentList.Add('--compare-benchmark-capture-tga')
-    $process = [Diagnostics.Process]::new()
-    $process.StartInfo = $start
-    if (-not $process.Start()) { throw 'Could not start the benchmark comparison path-policy check.' }
-    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
-    $stderrTask = $process.StandardError.ReadToEndAsync()
-    if (-not $process.WaitForExit(15000)) {
-        $process.Kill($true)
-        $process.WaitForExit()
-        throw 'Benchmark comparison path-policy check exceeded 15 seconds.'
-    }
-    $stdout = $stdoutTask.GetAwaiter().GetResult()
-    $stderr = $stderrTask.GetAwaiter().GetResult()
-    if ($process.ExitCode -eq 0 -or ($stderr + $stdout) -notmatch 'must stay inside repository build/ or AI/') {
-        throw 'Benchmark screenshot comparator did not reject a file outside the repository evidence roots.'
-    }
-}
-
-function Invoke-Benchmark([string]$ExecutablePath, [string]$Label, [string]$CaptureDirectory) {
+function Invoke-Benchmark([string]$ExecutablePath, [string]$Label, [string]$CaptureDirectory, [string]$RunDirectory) {
     $fullPath = [IO.Path]::GetFullPath($ExecutablePath)
     $buildRoot = Get-ReleaseBuildRoot $fullPath
     $provenanceBefore = Get-BuildProvenance $fullPath $buildRoot
     $start = [Diagnostics.ProcessStartInfo]::new()
-    $start.FileName = $fullPath
-    $start.WorkingDirectory = Split-Path -Parent $start.FileName
+    $start.FileName = Join-Path ([IO.Path]::GetFullPath($DotnetRoot)) 'dotnet.exe'
+    $start.WorkingDirectory = Split-Path -Parent ([IO.Path]::GetFullPath($ValidatorDll))
     $start.UseShellExecute = $false
-    $start.CreateNoWindow = $false
+    $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
     $start.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
-    $start.Environment['ASTRO_EDITOR_BENCHMARK_CAPTURE_DIR'] = [IO.Path]::GetFullPath($CaptureDirectory)
-    [void]$start.ArgumentList.Add('--benchmark-3d')
+    foreach ($argument in @([IO.Path]::GetFullPath($ValidatorDll), '--native-editor-benchmark', '--dotnet-root',
+        [IO.Path]::GetFullPath($DotnetRoot), '--native-executable', $fullPath, '--fixture',
+        [IO.Path]::GetFullPath($Fixture), '--capture-export-dir', [IO.Path]::GetFullPath($CaptureDirectory))) {
+        [void]$start.ArgumentList.Add($argument)
+    }
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $start
     if (-not $process.Start()) { throw "Could not start the $Label benchmark executable." }
     $stdoutTask = $process.StandardOutput.ReadToEndAsync()
     $stderrTask = $process.StandardError.ReadToEndAsync()
-    if (-not $process.WaitForExit(180000)) {
+    if (-not $process.WaitForExit(90000)) {
         $process.Kill($true)
         $process.WaitForExit()
-        throw "The $Label 3D benchmark exceeded the 180-second limit and was terminated."
+        throw "$Label AppContainer benchmark exceeded the 90-second limit and was terminated."
     }
     $stdout = $stdoutTask.GetAwaiter().GetResult()
     $stderr = $stderrTask.GetAwaiter().GetResult()
-    if ($process.ExitCode -ne 0) { throw "$Label benchmark exited with code $($process.ExitCode): $($stderr.Trim())" }
+    if ($process.ExitCode -ne 0) { throw "$Label AppContainer benchmark exited with code $($process.ExitCode): $($stderr.Trim()) $($stdout.Trim())" }
+    try { $json = $stdout | ConvertFrom-Json -Depth 12 }
+    catch { throw "$Label AppContainer benchmark returned invalid JSON: $($stderr.Trim()) $($stdout.Trim())" }
+    $benchmark = $json.nativeEditorBenchmark
+    if ($json.status -cne 'ok' -or $null -eq $benchmark -or -not $benchmark.appContainer -or -not $benchmark.job -or
+        $json.temporaryArtifactsRemoved -ne $true -or $benchmark.renderer -cne 'Direct3D 11') {
+        throw "$Label run did not prove the fixed AppContainer/Job, D3D11 and cleanup contract."
+    }
     $provenanceAfter = Get-BuildProvenance $fullPath $buildRoot
     if ($provenanceBefore.manifestSha256 -cne $provenanceAfter.manifestSha256 -or
         $provenanceBefore.manifestFileSha256 -cne $provenanceAfter.manifestFileSha256) {
         throw "$Label executable provenance changed while its benchmark was running."
     }
 
-    $rendererMatch = [regex]::Match($stdout, '(?m)^\[info\] SDL [^;]+; ImGui [^;]+; renderer (?<renderer>[^\r\n]+?)\s*$')
-    if (-not $rendererMatch.Success) { throw "$Label benchmark did not report its active renderer." }
     $scenes = [Collections.Generic.List[object]]::new()
     $linePattern = '^\[editor-3d-frame-benchmark\] scene=(?<scene>mesh-grid-(?<count>1|100|500|1000)) meshes=(?<meshes>\d+) entities=(?<entities>\d+) scene_target=(?<width>\d+)x(?<height>\d+) measured_frames=(?<samples>\d+) (?<metrics>.*)$'
     $numberPattern = '(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?'
-    foreach ($line in ($stdout -split "`r?`n")) {
+    foreach ($line in $benchmark.sceneMetrics) {
         $match = [regex]::Match($line, $linePattern)
         if (-not $match.Success) { continue }
         $meshCount = [int]::Parse($match.Groups['count'].Value, [Globalization.CultureInfo]::InvariantCulture)
@@ -276,15 +284,27 @@ function Invoke-Benchmark([string]$ExecutablePath, [string]$Label, [string]$Capt
     for ($index = 0; $index -lt $expectedCounts.Count; ++$index) {
         if ($scenes[$index].meshCount -ne $expectedCounts[$index]) { throw "$Label benchmark scenes were missing or out of order." }
     }
+    if ($scenes.Count -ne 4 -or $benchmark.captures.Count -ne 4) {
+        throw "$Label AppContainer benchmark must return exactly four scene metrics and four captures."
+    }
     $fileHash = (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $captures = [Collections.Generic.List[object]]::new()
     foreach ($scene in $scenes) {
         $capturePath = Join-Path $CaptureDirectory ($scene.id + '.tga')
-        if (Test-Path -LiteralPath $capturePath -PathType Leaf) {
-            $capture = Get-BenchmarkCapture $capturePath
-            $capture['sceneId'] = $scene.id
-            $captures.Add($capture)
+        Assert-CaptureWithinRunDirectory $capturePath $RunDirectory
+        $capture = Get-BenchmarkCapture $capturePath
+        $supervisorCapture = @($benchmark.captures | Where-Object sceneId -ceq $scene.id)
+        $captureBytes = [IO.File]::ReadAllBytes($capturePath)
+        $pixelBytes = [byte[]]::new($captureBytes.Length - 18)
+        [Array]::Copy($captureBytes, 18, $pixelBytes, 0, $pixelBytes.Length)
+        $pixelHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($pixelBytes)).ToLowerInvariant()
+        if ($supervisorCapture.Count -ne 1 -or $supervisorCapture[0].width -ne $capture.width -or
+            $supervisorCapture[0].height -ne $capture.height -or
+            $supervisorCapture[0].pixelSha256 -cne $pixelHash) {
+            throw "$Label capture $($scene.id) does not match the AppContainer supervisor's verified pixels."
         }
+        $capture['sceneId'] = $scene.id
+        $captures.Add($capture)
     }
     if ($captures.Count -ne 0 -and $captures.Count -ne $scenes.Count) {
         throw "$Label benchmark produced only $($captures.Count) of $($scenes.Count) visual captures."
@@ -292,7 +312,7 @@ function Invoke-Benchmark([string]$ExecutablePath, [string]$Label, [string]$Capt
     return [ordered]@{
         executableSha256 = $fileHash
         buildProvenance = $provenanceBefore
-        renderer = $rendererMatch.Groups['renderer'].Value.Trim()
+        renderer = $benchmark.renderer
         captureDirectory = Split-Path -Leaf $CaptureDirectory
         scenes = $scenes.ToArray()
         renderContractEvidence = 'ALL_EXPECTED_MESHES_SUBMITTED_IN_FINAL_MEASURED_FRAME'
@@ -301,13 +321,21 @@ function Invoke-Benchmark([string]$ExecutablePath, [string]$Label, [string]$Capt
 }
 
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) { $OutputDirectory = $defaultOutputDirectory }
+$DotnetRoot = [IO.Path]::GetFullPath($DotnetRoot)
+$ValidatorDll = [IO.Path]::GetFullPath($ValidatorDll)
+$Fixture = [IO.Path]::GetFullPath($Fixture)
+$dotnetExecutable = Join-Path $DotnetRoot 'dotnet.exe'
+foreach ($requiredFile in @($dotnetExecutable, $ValidatorDll, $Fixture)) {
+    Assert-NoReparsePoints $requiredFile
+    if (-not (Test-Path -LiteralPath $requiredFile -PathType Leaf)) { throw "Required local benchmark input is missing: $requiredFile" }
+}
+if ([IO.Path]::GetFileName($Fixture) -cne 'triangle.gltf') { throw 'Only the fixed triangle.gltf benchmark fixture is accepted.' }
 $baselinePath = [IO.Path]::GetFullPath($BaselineExecutable)
 $candidatePath = [IO.Path]::GetFullPath($CandidateExecutable)
 $baselineBuild = Get-ReleaseBuildRoot $baselinePath
 $candidateBuild = Get-ReleaseBuildRoot $candidatePath
 $outputPath = [IO.Path]::GetFullPath($OutputDirectory)
-$allowedOutput = (Test-ContainedPath $outputPath (Join-Path $repoRoot 'AI')) -or (Test-ContainedPath $outputPath $buildRoot)
-if (-not $allowedOutput) { throw 'Output must be inside this repository AI/ or build/ directory.' }
+if (-not (Test-ContainedPath $outputPath $buildRoot)) { throw 'Output must be inside this repository build/ directory.' }
 Assert-NoReparsePoints $outputPath
 $runId = 'optimization-pair-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ', [Globalization.CultureInfo]::InvariantCulture) + '-' + [guid]::NewGuid().ToString('N')
 $runDirectory = Join-Path $outputPath $runId
@@ -319,8 +347,8 @@ $candidateCaptureDirectory = Join-Path $runDirectory 'candidate'
 New-Item -ItemType Directory -Path $baselineCaptureDirectory | Out-Null
 New-Item -ItemType Directory -Path $candidateCaptureDirectory | Out-Null
 
-$baseline = Invoke-Benchmark $baselinePath 'Baseline' $baselineCaptureDirectory
-$candidate = Invoke-Benchmark $candidatePath 'Candidate' $candidateCaptureDirectory
+$baseline = Invoke-Benchmark $baselinePath 'Baseline' $baselineCaptureDirectory $runDirectory
+$candidate = Invoke-Benchmark $candidatePath 'Candidate' $candidateCaptureDirectory $runDirectory
 if ($baseline.renderer -cne $candidate.renderer) { throw 'Baseline and candidate used different renderer backends.' }
 
 $gpu = 'unavailable'
@@ -357,9 +385,9 @@ for ($index = 0; $index -lt $baseline.scenes.Count; ++$index) {
     $candidateCapture = $candidate.captures | Where-Object sceneId -eq $before.id | Select-Object -First 1
     $captureComparable = $null -ne $baselineCapture -and $null -ne $candidateCapture -and $baselineCapture.width -eq $candidateCapture.width -and $baselineCapture.height -eq $candidateCapture.height
     $visualMetrics = if ($captureComparable) {
-        Compare-BenchmarkCaptures $candidatePath `
+        Compare-BenchmarkCaptures `
             (Join-Path $baselineCaptureDirectory $baselineCapture.fileName) `
-            (Join-Path $candidateCaptureDirectory $candidateCapture.fileName)
+            (Join-Path $candidateCaptureDirectory $candidateCapture.fileName) $runDirectory
     } else { $null }
     $comparisons.Add([ordered]@{
         id = $before.id
@@ -412,8 +440,31 @@ if ($selfPairCaptureFailure) {
     throw 'The self-pair visual-capture control did not produce identical Scene View images for every fixed scene.'
 }
 if ($validated.baseline.captures.Count -eq 4 -and $validated.candidate.captures.Count -eq 4) {
-    Assert-ComparatorRejectsOutsideRoot $candidatePath (Join-Path $repoRoot 'README.md') `
-        (Join-Path $candidateCaptureDirectory 'mesh-grid-1.tga')
+    $outsideCaptureRejected = $false
+    try { Assert-CaptureWithinRunDirectory (Join-Path $repoRoot 'README.md') $runDirectory }
+    catch { $outsideCaptureRejected = $_.Exception.Message -like '*unique optimization run directory*' }
+    if (-not $outsideCaptureRejected) { throw 'The benchmark evidence path policy accepted a file outside its unique run directory.' }
+
+    $comparisonTestDirectory = Join-Path $runDirectory 'comparison-policy-test'
+    New-Item -ItemType Directory -Path $comparisonTestDirectory | Out-Null
+    $comparisonSource = [IO.File]::ReadAllBytes((Join-Path $baselineCaptureDirectory 'mesh-grid-1.tga'))
+    $withinTolerance = [byte[]]$comparisonSource.Clone()
+    $aboveTolerance = [byte[]]$comparisonSource.Clone()
+    $channelValue = [int]$comparisonSource[18]
+    $withinTolerance[18] = [byte]($channelValue + $(if ($channelValue -le 247) { 8 } else { -8 }))
+    $aboveTolerance[18] = [byte]($channelValue + $(if ($channelValue -le 246) { 9 } else { -9 }))
+    $withinTolerancePath = Join-Path $comparisonTestDirectory 'within-tolerance.tga'
+    $aboveTolerancePath = Join-Path $comparisonTestDirectory 'above-tolerance.tga'
+    [IO.File]::WriteAllBytes($withinTolerancePath, $withinTolerance)
+    [IO.File]::WriteAllBytes($aboveTolerancePath, $aboveTolerance)
+    $withinToleranceMetrics = Compare-BenchmarkCaptures `
+        (Join-Path $baselineCaptureDirectory 'mesh-grid-1.tga') $withinTolerancePath $runDirectory
+    $aboveToleranceMetrics = Compare-BenchmarkCaptures `
+        (Join-Path $baselineCaptureDirectory 'mesh-grid-1.tga') $aboveTolerancePath $runDirectory
+    if ($withinToleranceMetrics.differentPixels -ne 0 -or
+        $aboveToleranceMetrics.differentPixels -ne 1 -or $aboveToleranceMetrics.maxChannelDifference -ne 9) {
+        throw 'Benchmark TGA comparison did not enforce the per-channel tolerance and one-pixel difference contract.'
+    }
 }
 $bytes = [Text.UTF8Encoding]::new($false).GetBytes($json + "`n")
 try {

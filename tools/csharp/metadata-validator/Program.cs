@@ -177,14 +177,17 @@ internal static class Program
 
     private static int RunNativeEditorBenchmark(string[] args)
     {
-        if (!OperatingSystem.IsWindows() || args.Length != 7 || args[1] != "--dotnet-root"
+        var exportCaptures = args.Length == 9 && args[7] == "--capture-export-dir"
+            ? args[8] : null;
+        if (!OperatingSystem.IsWindows() || args.Length is not (7 or 9) || args[1] != "--dotnet-root"
             || args[3] != "--native-executable" || string.IsNullOrWhiteSpace(args[4])
-            || args[5] != "--fixture" || string.IsNullOrWhiteSpace(args[6]))
+            || args[5] != "--fixture" || string.IsNullOrWhiteSpace(args[6])
+            || (args.Length == 9 && (args[7] != "--capture-export-dir" || string.IsNullOrWhiteSpace(exportCaptures))))
         {
             PrintUsage();
             return 2;
         }
-        var result = AppContainerWorker.NativeEditorBenchmark(args[2], args[4], args[6]);
+        var result = AppContainerWorker.NativeEditorBenchmark(args[2], args[4], args[6], exportCaptures);
         Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
         return result.Status == "ok" ? 0 : 1;
     }
@@ -1351,7 +1354,7 @@ internal static class AppContainerWorker
     }
 
     internal static Program.WorkerResponse NativeEditorBenchmark(string dotnetRoot,
-        string executablePath, string fixturePath)
+        string executablePath, string fixturePath, string? captureExportDirectory = null)
     {
         const string stagedName = "AstroEngine.EditorBenchmark.exe";
         var executable = new FileInfo(executablePath);
@@ -1368,6 +1371,19 @@ internal static class AppContainerWorker
             || (File.GetAttributes(sourceShaderDirectory) & FileAttributes.ReparsePoint) != 0)
             return Program.WorkerResponse.Error("Editor benchmark shader directory is missing or linked.");
 
+        string? normalizedCaptureExportDirectory = null;
+        if (captureExportDirectory is not null)
+        {
+            try
+            {
+                normalizedCaptureExportDirectory = ValidateCaptureExportDirectory(captureExportDirectory);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                return Program.WorkerResponse.Error("Benchmark capture export directory is invalid: " + ex.Message);
+            }
+        }
+
         var request = new WorkerRequest(1, "native-editor-benchmark", NativeProcessFile: stagedName);
         var cleanupConfirmed = false;
         var response = Run(dotnetRoot, request, TimeSpan.FromSeconds(60), inputRoot =>
@@ -1379,8 +1395,100 @@ internal static class AppContainerWorker
             var stagedFixture = Path.Combine(inputRoot, "fixture", "Assets", "Models");
             Directory.CreateDirectory(stagedFixture);
             File.Copy(fixture.FullName, Path.Combine(stagedFixture, "triangle.gltf"));
-        }, removed => cleanupConfirmed = removed);
+        }, removed => cleanupConfirmed = removed,
+            responseValidated: normalizedCaptureExportDirectory is null ? null
+                : (outputRoot, validatedResponse) => ExportNativeEditorBenchmarkCaptures(
+                    outputRoot, normalizedCaptureExportDirectory, validatedResponse));
         return response with { TemporaryArtifactsRemoved = cleanupConfirmed };
+    }
+
+    private static string ValidateCaptureExportDirectory(string path)
+    {
+        var fullPath = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(fullPath) ?? throw new IOException("Export path has no volume root.");
+        var current = root;
+        foreach (var component in Path.GetRelativePath(root, fullPath)
+            .Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, component);
+            if (!Directory.Exists(current))
+                throw new IOException("Export directory must already exist and be empty.");
+            if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Export directory cannot contain a link or junction.");
+        }
+
+        if (Directory.EnumerateFileSystemEntries(fullPath).Any())
+            throw new IOException("Export directory must already exist and be empty.");
+        return fullPath;
+    }
+
+    private static void ExportNativeEditorBenchmarkCaptures(string outputRoot, string destination,
+        Program.WorkerResponse response)
+    {
+        string[] expectedScenes = ["mesh-grid-1", "mesh-grid-100", "mesh-grid-500", "mesh-grid-1000"];
+        var benchmark = response.NativeEditorBenchmark;
+        if (response.Status != "ok" || benchmark is null || !benchmark.AppContainer || !benchmark.Job
+            || benchmark.Captures is null || benchmark.Captures.Count != expectedScenes.Length)
+            throw new InvalidDataException("Only a validated AppContainer and Job benchmark may export captures.");
+
+        var sourceDirectory = Path.Combine(outputRoot, "captures");
+        if (!Directory.Exists(sourceDirectory)
+            || (File.GetAttributes(sourceDirectory) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("The validated benchmark capture directory is missing or linked.");
+        var sourcePaths = new List<(string Source, string Destination)>();
+        for (var index = 0; index < expectedScenes.Length; index++)
+        {
+            var capture = benchmark.Captures[index];
+            if (!StringComparer.Ordinal.Equals(capture.SceneId, expectedScenes[index])
+                || capture.Width == 0 || capture.Height == 0
+                || !System.Text.RegularExpressions.Regex.IsMatch(capture.PixelSha256, "^[0-9a-f]{64}$"))
+                throw new InvalidDataException("Validated benchmark capture metadata is incomplete or out of order.");
+            var source = Path.Combine(sourceDirectory, expectedScenes[index] + ".tga");
+            var info = new FileInfo(source);
+            if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0
+                || info.Length is < 18 or > 64L * 1024 * 1024)
+                throw new InvalidDataException("A validated benchmark capture is missing or out of bounds.");
+            var bytes = File.ReadAllBytes(source);
+            var width = BitConverter.ToUInt16(bytes, 12);
+            var height = BitConverter.ToUInt16(bytes, 14);
+            var bytesPerPixel = bytes[16] / 8;
+            var pixelLength = (long)width * height * bytesPerPixel;
+            var pixelHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes.AsSpan(18)))
+                .ToLowerInvariant();
+            if (bytes[0] != 0 || bytes[1] != 0 || bytes[2] != 2 || width != capture.Width
+                || height != capture.Height || width == 0 || height == 0 || width > 8192 || height > 8192
+                || bytes[16] is not (24 or 32) || (bytes[17] & 0xc0) != 0
+                || 18L + pixelLength != bytes.LongLength
+                || !StringComparer.Ordinal.Equals(pixelHash, capture.PixelSha256))
+                throw new InvalidDataException("Benchmark capture bytes do not match their validated pixel metadata.");
+            sourcePaths.Add((source, Path.Combine(destination, expectedScenes[index] + ".tga")));
+        }
+        if (Directory.EnumerateFileSystemEntries(sourceDirectory).Count() != expectedScenes.Length
+            || Directory.EnumerateFiles(sourceDirectory, "*", SearchOption.AllDirectories).Count() != expectedScenes.Length
+            || Directory.EnumerateDirectories(sourceDirectory, "*", SearchOption.AllDirectories).Any())
+            throw new InvalidDataException("The validated benchmark capture directory contains unexpected outputs.");
+
+        var created = new List<string>(sourcePaths.Count);
+        try
+        {
+            foreach (var (source, target) in sourcePaths)
+            {
+                using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                    64 * 1024, FileOptions.WriteThrough);
+                created.Add(target);
+                input.CopyTo(output);
+                output.Flush(flushToDisk: true);
+            }
+        }
+        catch
+        {
+            foreach (var path in created)
+            {
+                try { File.Delete(path); } catch { }
+            }
+            throw;
+        }
     }
 
     private static void CopyBoundedShaderTree(string source, string destination)
@@ -1420,7 +1528,8 @@ internal static class AppContainerWorker
     }
 
     private static Program.WorkerResponse Run(string dotnetRoot, WorkerRequest request, TimeSpan timeout,
-        Action<string>? stageInput, Action<bool>? cleanupResult = null, Action<bool>? graphicsHangMarkerResult = null)
+        Action<string>? stageInput, Action<bool>? cleanupResult = null, Action<bool>? graphicsHangMarkerResult = null,
+        Action<string, Program.WorkerResponse>? responseValidated = null)
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
             return Program.WorkerResponse.Error("The metadata validator requires Windows x64.");
@@ -1503,9 +1612,11 @@ internal static class AppContainerWorker
             if (response is null || response.SchemaVersion != 1)
                 return Program.WorkerResponse.Error("Metadata worker returned an invalid response schema.");
             NativeMethods.GetExitCodeProcess(process.hProcess, out var exitCode);
-            return exitCode == 0 ? response : response.Status == "ok"
+            var validatedResponse = exitCode == 0 ? response : response.Status == "ok"
                 ? Program.WorkerResponse.Error("Metadata worker exited with code " + exitCode + ".")
                 : response;
+            if (validatedResponse.Status == "ok") responseValidated?.Invoke(outputRoot, validatedResponse);
+            return validatedResponse;
         }
         catch (Exception ex)
         {

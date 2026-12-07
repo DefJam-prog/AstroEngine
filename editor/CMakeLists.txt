@@ -414,12 +414,17 @@ if(BUILD_TESTING)
                 set_tests_properties(editor.native_editor_appcontainer_benchmark.integration PROPERTIES
                     TIMEOUT 150 LABELS "integration;ai;optimization;security;appcontainer;performance;3d" RUN_SERIAL TRUE)
             endif()
-            if(ASTRO_PWSH_EXECUTABLE AND ASTRO_GIT_EXECUTABLE)
+            if(ASTRO_PWSH_EXECUTABLE AND ASTRO_GIT_EXECUTABLE
+                AND ASTRO_BUILD_CSHARP_RUNTIME AND ASTRO_DOTNET_ROOT
+                AND EXISTS "${_astro_metadata_validator_dll}")
                 add_test(NAME editor.ai_optimization_pair.integration
                     COMMAND "${ASTRO_PWSH_EXECUTABLE}" -NoProfile -File
                         "${PROJECT_SOURCE_DIR}/scripts/run-optimization-pair.ps1"
                         -BaselineExecutable "$<TARGET_FILE:astro_editor>"
                         -CandidateExecutable "$<TARGET_FILE:astro_editor>"
+                        -DotnetRoot "${ASTRO_DOTNET_ROOT}"
+                        -ValidatorDll "${_astro_metadata_validator_dll}"
+                        -Fixture "${PROJECT_SOURCE_DIR}/tests/fixtures/render3d_scene_project/Assets/Models/triangle.gltf"
                         -OutputDirectory "${PROJECT_BINARY_DIR}/tests/optimization-pair"
                         -VerifyIntegrityFailure)
                 set_tests_properties(editor.ai_optimization_pair.integration PROPERTIES

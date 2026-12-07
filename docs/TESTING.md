@@ -1,5 +1,17 @@
 # Проверки и критерии готовности функций
 
+## 09.134 — sandboxed native optimization pair
+
+Build and focused checks (Windows x64, MSVC 19.44, Ninja, local .NET SDK 10.0.404):
+
+```powershell
+cmake --build build\07.2d-release-clean --config Release --target astro_editor --parallel 8
+ctest --test-dir build\07.2d-release-clean -C Release --output-on-failure -R "editor.native_editor_appcontainer_benchmark.integration|editor.ai_optimization_pair.integration"
+ctest --test-dir build\07.2d-release-clean -C Release --output-on-failure --parallel 1
+```
+
+The build succeeded; the focused AppContainer and pair tests passed **2/2**. The final full regression passed **182 tests, 0 failed, 1 conditional mixed-DPI skip of 183 in 345.28 s**. One preceding full rerun had a single non-reproduced `editor.csharp_metadata_diagnostics.unit` failure; five isolated reruns and this final full regression passed. In the generated CTest self-pair report, both sides used Direct3D 11, both had four captures, all four comparisons reported zero different pixels, and automatic acceptance remained false. The report's digest/structure verifier passed. The pair self-test also verifies an 8-channel delta stays within tolerance and a 9-channel delta is counted as one changed pixel. This is a self-pair of one executable and does not establish a distinct candidate's improvement or authenticate its unsigned provenance. The occupied-export test confirms a non-empty directory is rejected before running the native worker and its marker remains unchanged.
+
 ## 09.131 — Scene View dense-scene component lookup optimization
 
 Baseline and candidate were Windows x64 Release builds using MSVC 19.44, Ninja, Direct3D 11 and the fixed 617×376 mesh-grid benchmark. Each of five matched pairs used the isolated `NativeEditorBenchmarkTests.ps1` runner; all baseline/candidate runs reported `AppContainer=True`, `Job=True`, rendered every expected mesh, collected 48 frames per scene and emitted four captures. Every capture SHA-256 matched across the pair. Report medians across the five run-level results:

@@ -1,5 +1,16 @@
 # Проверки и критерии готовности функций
 
+## 09.143 — C# metadata path policy
+
+Windows Release verification:
+
+```powershell
+cmake --build build\07.2d-release-clean --config Release --parallel 8
+ctest --test-dir build\07.2d-release-clean -C Release --output-on-failure --parallel 1 --output-log build\07.2d-release-clean\09.143-full-ctest.log
+```
+
+Focused diagnostics/capability/process unit tests passed **3/3**. Full CTest passed **185**, failed **0**, and conditionally skipped only `editor.window_mixed_dpi.sdl.smoke` because attached displays report the same scale (**186 total, 396.87 s**). `editor.csharp_metadata_diagnostics.unit` validates the extracted Win32 policy through `prepareCSharpMetadataValidation`: normalized valid path, case-insensitive path match, traversal rejection, similarly prefixed sibling rejection and symlink/reparse rejection if symlink creation is supported by the host. WSL GCC 13 passed `-fsyntax-only` for `CSharpMetadataPathPolicy.hpp`; it does not compile a POSIX implementation. Full log: ignored `build/07.2d-release-clean/09.143-full-ctest.log`. See [09.143 report](reports/09.143-metadata-path-policy-boundary.md).
+
 ## 09.142 — C# metadata worker output boundary
 
 Windows Release verification:

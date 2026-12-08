@@ -161,6 +161,9 @@ int wmain(const int argc, wchar_t** argv)
     const auto plan = astro::editor::prepareCSharpMetadataValidation(registry, report);
     CHECK(plan);
     CHECK(plan.value().assemblyPath == fs::canonical(root / L"Library" / L"Scripts" / L"GameScripts.dll"));
+    auto caseVariant = report;
+    caseVariant.assemblyRelativePath = "library/scripts/gamescripts.dll";
+    CHECK(astro::editor::prepareCSharpMetadataValidation(registry, caseVariant));
     CHECK(plan.value().managedTypes.size() == 1 && plan.value().managedTypes.front() == "Game.Пример");
 
     auto largePlan = plan.value();
@@ -193,6 +196,9 @@ int wmain(const int argc, wchar_t** argv)
     auto traversal = report;
     traversal.assemblyRelativePath = "Library/Scripts/../../outside.dll";
     CHECK(!astro::editor::prepareCSharpMetadataValidation(registry, traversal));
+    auto siblingPrefix = report;
+    siblingPrefix.assemblyRelativePath = "Library/ScriptsBackup/GameScripts.dll";
+    CHECK(!astro::editor::prepareCSharpMetadataValidation(registry, siblingPrefix));
 
     auto unregistered = report;
     unregistered.bindings.front().registered = false;

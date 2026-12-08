@@ -93,7 +93,7 @@ set_tests_properties(editor.csharp_build_manifest.unit PROPERTIES LABELS "unit;e
 if(WIN32)
     add_executable(astro_csharp_metadata_diagnostics_tests
         unit/editor/CSharpMetadataDiagnosticsTests.cpp ../editor/CSharpMetadataDiagnostics.cpp
-        ../editor/CSharpMetadataWorkerWin32.cpp)
+        ../editor/CSharpMetadataPathPolicyWin32.cpp ../editor/CSharpMetadataWorkerWin32.cpp)
     target_link_libraries(astro_csharp_metadata_diagnostics_tests PRIVATE astro_assets)
     target_include_directories(astro_csharp_metadata_diagnostics_tests PRIVATE ../editor)
     target_compile_features(astro_csharp_metadata_diagnostics_tests PRIVATE cxx_std_20)

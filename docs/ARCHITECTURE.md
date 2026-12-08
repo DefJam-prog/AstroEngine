@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.143 — policy разрешения metadata assembly path
+
+`CSharpMetadataPathPolicy.hpp` отделяет проверку зарегистрированного assembly пути от подготовки metadata batch. Текущая реализация находится только в `CSharpMetadataPathPolicyWin32.cpp`: UTF-8 path conversion, запрет абсолютных/ненормализованных и traversal-путей, каталог `Library/Scripts`, `.dll`, canonical containment и запрет прохода через reparse points. Компоненты пути сравниваются без учёта регистра, как ожидает Windows. В diagnostics остаются canonical project-root resolution и сверка assembly с registered bindings. POSIX реализация отсутствует; общий заголовок сам по себе не включает Linux C# worker или Editor. См. D424 и [09.143](reports/09.143-metadata-path-policy-boundary.md).
+
 ## Stage 09.142 — граница результата metadata worker
 
 `CSharpMetadataWorker.hpp` описывает платформенно-нейтральный результат одного уже проверенного batch: запуск, timeout, exit code и текстовый вывод. Windows adapter владеет временным output-файлом и native handles, сохраняет `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` только для `NUL` stdin и output, прежний 90-секундный предел и ограничение вывода 32 KiB на batch; файл удаляется при штатном завершении и ошибках раннего выхода. `CSharpMetadataDiagnostics` по-прежнему отвечает за проверку DLL-пути, разбиение типов и предел отчёта 128 KiB. Там остаются Windows reparse-point проверки; POSIX backend не реализован и Linux Editor не включён. См. D423 и [09.142](reports/09.142-metadata-worker-output-boundary.md).

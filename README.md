@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — metadata assembly path policy boundary (09.143)
+
+Separated metadata assembly-path resolution from diagnostics orchestration behind a small policy contract. The Win32 adapter preserves UTF-8 conversion, normalized `Library/Scripts/*.dll` restriction, case-insensitive Windows comparisons, canonical containment, and reparse-point rejection. Added checks for case-variant valid paths and a similarly named sibling directory escape. Focused tests passed **3/3**; full Windows Release CTest passed **185, failed 0, 1 conditional equal-scale mixed-DPI skip out of 186 (396.87 s)**. The header compiles under WSL GCC, but there is no POSIX implementation and Linux Editor remains disabled. See [09.143 report](docs/reports/09.143-metadata-path-policy-boundary.md), D424 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.
+
 ## Stage 09 continuation — metadata worker boundary (09.142)
 
 Moved temporary output-file ownership, bounded output reading and cleanup into the Windows metadata-worker adapter. The platform-neutral batch result leaves metadata type batching and the 128 KiB report cap in the diagnostics layer. The Windows worker security test still verifies the restricted inherited-handle list, Unicode arguments and stdin EOF; it now also checks temporary-file cleanup. Full Windows Release CTest passed **185, failed 0, and conditionally skipped 1 equal-scale mixed-DPI test out of 186 (374.97 s)**. The interface compiles under WSL GCC; no POSIX worker or Linux Editor is claimed. See [09.142 report](docs/reports/09.142-metadata-worker-output-boundary.md), D423 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.

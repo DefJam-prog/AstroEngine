@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.143 policy пути metadata DLL
+
+Разрешение пути C# metadata assembly вынесено из orchestration в отдельный policy-контракт и Windows реализацию. Сохранились UTF-8, ограничение нормализованным относительным `Library/Scripts/*.dll`, сравнение Windows-путей без учёта регистра, canonical containment и отказ для reparse point. Добавлены проверки допустимого отличия регистра и попытки пройти в соседнюю `ScriptsBackup`; существующая проверка symlink выполняется, если ОС позволяет создать такую fixture. Release-сборка и целевой набор прошли; полный CTest: **185 passed, 0 failed, 1 условный equal-scale mixed-DPI skip из 186 за 396,87 с**. GCC проверил только общий заголовок; POSIX реализация отсутствует. Stage 09 открыт, Stage 10 не начинался. См. D424 и [отчёт 09.143](reports/09.143-metadata-path-policy-boundary.md).
+
 ## Stage 09 continuation — 09.142 граница metadata worker
 
 Вынесены создание/чтение/удаление временного output-файла и владение HANDLE одного metadata batch в Windows adapter с общим результатом запуска. Сохранились allow-list наследуемых HANDLE, Unicode-пути, EOF stdin, timeout 90 с, предел 32 KiB на batch и 128 KiB для отчёта. Security-тест подтвердил отсутствие временного `ast*.tmp` после worker; WSL GCC проверил переносимость объявления интерфейса. Полный Windows Release CTest: **185 passed, 0 failed, 1 условный equal-scale mixed-DPI skip из 186 за 374,97 с**. Win32-проверки reparse-point и Linux Editor остаются неподдержанными. Stage 09 открыт, Stage 10 не начинался. См. D423 и [отчёт 09.142](reports/09.142-metadata-worker-output-boundary.md).

@@ -6,7 +6,7 @@ endif()
 set(ASTRO_CANDIDATE_SNAPSHOT_MANIFEST "" CACHE FILEPATH
     "Explicit native candidate snapshot manifest for post-build provenance")
 set(imgui "${ASTRO_SPIKE_DEPS}/imgui")
-add_executable(astro_editor main.cpp EditorExecutablePathWin32.cpp CSharpProjectBuildWin32.cpp ProjectFile.cpp ProjectPathPolicy.cpp SdlBgfxWindowContext.cpp Localization.cpp AssetBrowserModel.cpp SceneViewRenderPolicy.cpp EditorUiScalePolicy.cpp EditorWorkspaceLayoutPolicy.cpp CSharpPlayApproval.cpp CSharpCodeWorkspace.cpp CSharpCodeChangeReview.cpp CSharpBuildManifest.cpp CSharpMetadataDiagnostics.cpp CSharpMetadataWorkerWin32.cpp VulkanSurfaceFormatProbe.cpp)
+add_executable(astro_editor main.cpp EditorExecutablePathWin32.cpp CSharpProjectBuildWin32.cpp ProjectFile.cpp ProjectPathPolicy.cpp SdlBgfxWindowContext.cpp Localization.cpp AssetBrowserModel.cpp SceneViewRenderPolicy.cpp EditorUiScalePolicy.cpp EditorWorkspaceLayoutPolicy.cpp CSharpPlayApproval.cpp CSharpCodeWorkspace.cpp CSharpCodeChangeReview.cpp CSharpBuildManifest.cpp CSharpMetadataDiagnostics.cpp CSharpMetadataPathPolicyWin32.cpp CSharpMetadataWorkerWin32.cpp VulkanSurfaceFormatProbe.cpp)
 target_compile_features(astro_editor PRIVATE cxx_std_20)
 set_target_properties(astro_editor PROPERTIES CXX_EXTENSIONS OFF)
 set_property(TARGET astro_editor APPEND PROPERTY LINK_DEPENDS
@@ -23,7 +23,9 @@ set_property(TARGET astro_editor APPEND PROPERTY LINK_DEPENDS
     "${PROJECT_SOURCE_DIR}/editor/CSharpProjectBuildWin32.cpp"
     "${PROJECT_SOURCE_DIR}/editor/CSharpMetadataWorkerWin32.hpp"
     "${PROJECT_SOURCE_DIR}/editor/CSharpMetadataWorkerWin32.cpp"
-    "${PROJECT_SOURCE_DIR}/editor/CSharpMetadataWorker.hpp")
+    "${PROJECT_SOURCE_DIR}/editor/CSharpMetadataWorker.hpp"
+    "${PROJECT_SOURCE_DIR}/editor/CSharpMetadataPathPolicy.hpp"
+    "${PROJECT_SOURCE_DIR}/editor/CSharpMetadataPathPolicyWin32.cpp")
 include("${PROJECT_SOURCE_DIR}/cmake/AstroEditorPlatform.cmake")
 astro_configure_editor_platform(astro_editor)
 file(TO_CMAKE_PATH "${PROJECT_SOURCE_DIR}" _astro_editor_repository_root)

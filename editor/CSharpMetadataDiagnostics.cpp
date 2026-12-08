@@ -1,11 +1,8 @@
 #include "CSharpMetadataDiagnostics.hpp"
+#include "CSharpMetadataPathPolicy.hpp"
 #include "CSharpMetadataWorker.hpp"
 
-#define NOMINMAX
-#include <windows.h>
-
 #include <algorithm>
-#include <cwchar>
 #include <string_view>
 #include <system_error>
 
@@ -32,47 +29,6 @@ Result<T> failureAs(const ErrorCode code, std::string message)
     return Result<T>::failure({code, std::move(message)});
 }
 
-std::filesystem::path fromUtf8(const std::string& value)
-{
-    const auto* begin = reinterpret_cast<const char8_t*>(value.data());
-    return std::filesystem::path(std::u8string(begin, begin + value.size()));
-}
-
-bool samePathPart(const std::filesystem::path& lhs, const std::filesystem::path& rhs)
-{
-    return _wcsicmp(lhs.c_str(), rhs.c_str()) == 0;
-}
-
-bool isWithin(const std::filesystem::path& candidate, const std::filesystem::path& root)
-{
-    auto candidatePart = candidate.begin();
-    auto rootPart = root.begin();
-    for (; rootPart != root.end(); ++rootPart, ++candidatePart)
-        if (candidatePart == candidate.end() || !samePathPart(*candidatePart, *rootPart)) return false;
-    return candidatePart != candidate.end();
-}
-
-bool hasPrefix(const std::filesystem::path& path, const std::filesystem::path& prefix)
-{
-    auto pathPart = path.begin();
-    for (auto prefixPart = prefix.begin(); prefixPart != prefix.end(); ++prefixPart, ++pathPart)
-        if (pathPart == path.end() || !samePathPart(*pathPart, *prefixPart)) return false;
-    return true;
-}
-
-bool hasReparsePoint(const std::filesystem::path& root, const std::filesystem::path& relative)
-{
-    auto current = root;
-    for (const auto& part : relative)
-    {
-        current /= part;
-        const auto attributes = GetFileAttributesW(current.c_str());
-        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
-            return true;
-    }
-    return false;
-}
-
 }
 
 Result<CSharpMetadataValidationPlan> prepareCSharpMetadataValidation(
@@ -86,22 +42,9 @@ Result<CSharpMetadataValidationPlan> prepareCSharpMetadataValidation(
     std::error_code error;
     const auto projectRoot = std::filesystem::canonical(registry.projectRoot(), error);
     if (error) return failure(ErrorCode::IoError, "Cannot resolve project root: " + error.message());
-    const auto relativeAssembly = fromUtf8(buildReport.assemblyRelativePath);
-    const auto requiredRelativeRoot = std::filesystem::path(L"Library") / L"Scripts";
-    if (relativeAssembly.empty() || relativeAssembly.is_absolute() || relativeAssembly.has_root_name()
-        || relativeAssembly.has_root_directory() || relativeAssembly != relativeAssembly.lexically_normal()
-        || !hasPrefix(relativeAssembly, requiredRelativeRoot)
-        || relativeAssembly.extension() != L".dll")
-        return failure(ErrorCode::ValidationError, "Managed assembly path must be a normalized Library/Scripts DLL path");
-
-    const auto assemblyRoot = std::filesystem::canonical(projectRoot / requiredRelativeRoot, error);
-    if (error || !std::filesystem::is_directory(assemblyRoot, error) || error)
-        return failure(ErrorCode::NotFound, "Project Library/Scripts output directory is unavailable");
-    if (hasReparsePoint(projectRoot, relativeAssembly))
-        return failure(ErrorCode::ValidationError, "Managed assembly path cannot traverse a Windows reparse point");
-    const auto assemblyPath = std::filesystem::canonical(projectRoot / relativeAssembly, error);
-    if (error || !std::filesystem::is_regular_file(assemblyPath, error) || error || !isWithin(assemblyPath, assemblyRoot))
-        return failure(ErrorCode::ValidationError, "Managed assembly resolves outside the project Library/Scripts directory");
+    const auto assemblyPath = resolveCSharpMetadataAssemblyPath(projectRoot, buildReport.assemblyRelativePath);
+    if (!assemblyPath) return failureAs<CSharpMetadataValidationPlan>(
+        assemblyPath.error().code, assemblyPath.error().message);
 
     std::vector<std::string> managedTypes;
     for (const auto& binding : buildReport.bindings)
@@ -113,7 +56,8 @@ Result<CSharpMetadataValidationPlan> prepareCSharpMetadataValidation(
         if (!resolved)
             return failure(resolved.error().code, resolved.error().message);
         const auto registeredAssembly = std::filesystem::canonical(resolved.value().assemblyPath, error);
-        if (error || registeredAssembly != assemblyPath || resolved.value().managedTypeName != binding.managedTypeName)
+        if (error || registeredAssembly != assemblyPath.value()
+            || resolved.value().managedTypeName != binding.managedTypeName)
             return failure(ErrorCode::InvalidState, "Registered C# binding no longer matches the current build output");
         if (std::find(managedTypes.begin(), managedTypes.end(), binding.managedTypeName) == managedTypes.end())
             managedTypes.push_back(binding.managedTypeName);
@@ -121,7 +65,7 @@ Result<CSharpMetadataValidationPlan> prepareCSharpMetadataValidation(
     if (managedTypes.empty())
         return failure(ErrorCode::InvalidState, "Register at least one current C# binding before metadata validation");
 
-    return Result<CSharpMetadataValidationPlan>::success({projectRoot, assemblyPath, std::move(managedTypes)});
+    return Result<CSharpMetadataValidationPlan>::success({projectRoot, assemblyPath.value(), std::move(managedTypes)});
 }
 
 Result<std::vector<CSharpMetadataValidationPlan>> splitCSharpMetadataValidationPlan(

@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.146 — открытый POSIX file descriptor для metadata DLL
+
+`CSharpMetadataAssemblyFilePosix.hpp/.cpp` предоставляет move-only RAII handle. Путь проекта обходится от `/` по directory fd; каждое звено открывается через `openat` с `O_NOFOLLOW`, каталоги требуют `O_DIRECTORY`, конечный файл открывается read-only/nonblocking/close-on-exec и проверяется через `fstat` как regular file. Дальнейшее чтение должно использовать возвращённый fd, не повторно разрешать исходный путь. Это сохраняет идентичность открытого файла после rename/replacement его имени, но не делает файл неизменяемым при записи через другие handle, не изолирует процесс и не является sandbox. Пока код компилирует только standalone POSIX test; Linux Editor и worker не подключены. См. D427 и [09.146](reports/09.146-posix-descriptor-open.md).
+
 ## Stage 09.145 — POSIX policy проверки metadata DLL
 
 `CSharpMetadataPathPolicyPosix.cpp` реализует общий контракт path policy для POSIX: UTF-8 вход преобразуется в native path, разрешается только нормализованный относительный `Library/Scripts/*.dll`, сравнение компонентов регистрозависимое, проверяются отсутствие symlink-компонентов, regular file и canonical containment. Исходник пока собирается только в отдельном POSIX unit-тесте; Linux Editor и C# process worker не подключены. Проверка не защищает от TOCTOU-гонки между проверкой и последующим открытием файла; до появления worker с descriptor-based/open-no-follow моделью считать её только fail-closed предварительной валидацией. См. D426 и [09.145](reports/09.145-posix-metadata-path-policy.md).

@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.146 descriptor-based POSIX open
+
+Добавлен move-only RAII descriptor API. Корень и компоненты DLL открываются последовательно относительно directory fd с `O_NOFOLLOW`; финальный handle принимается только для regular file и имеет `O_CLOEXEC`. Тест подтвердил отказ symlink в корне/пути, traversal, backslash, каталога с `.dll` и доступ к тому же исходному объекту после rename + подмены имени symlink. Linux профиль: **69/69**; security unit прошёл **10/10 повторов**; Windows Release build и Win32 metadata diagnostics test прошли. Код пока изолирован от Editor/worker; параллельная запись в уже открытый inode и запуск пользовательского кода не ограничиваются. См. D427 и [09.146 report](reports/09.146-posix-descriptor-open.md).
+
 ## Stage 09 continuation — 09.145 POSIX metadata path policy
 
 Добавлен и проверен отдельный POSIX backend для допустимых путей C# metadata DLL, включая traversal, sibling-prefix, абсолютный/отсутствующий путь, Unicode-имя и symlink file/directory. Linux CTest профиль: **69/69**; Windows Release: **185 passed, 0 failed, 1 условный equal-scale mixed-DPI skip из 186 (405.27 с)**. Backend пока не подключён к Editor/worker; TOCTOU защита и POSIX запуск процессов остаются открытыми. Stage 09 продолжается, Stage 10 не начинался. См. D426 и [09.145 report](reports/09.145-posix-metadata-path-policy.md).

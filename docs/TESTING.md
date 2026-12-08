@@ -1,5 +1,17 @@
 # Проверки и критерии готовности функций
 
+## 09.146 — descriptor-based POSIX assembly open
+
+Linux build and full profile:
+
+```bash
+cmake --build build/09.119-linux-graphics --parallel 4
+ctest --test-dir build/09.119-linux-graphics --output-on-failure --parallel 1 --output-log build/09.119-linux-graphics/09.146-full-ctest.log
+ctest --test-dir build/09.119-linux-graphics --output-on-failure --repeat until-fail:10 -R "^editor\.csharp_metadata_path_policy\.posix\.unit$"
+```
+
+Full Linux CTest passed **69/69** in **2.60 s**; the security test passed **10/10** consecutive runs. Coverage includes ASCII/Unicode valid paths, path syntax, NUL and traversal rejection, symlinks in project root and assembly components, non-regular `.dll` rejection, and reading the original opened file after replacing its name with a symlink. Windows Release Editor and `astro_csharp_metadata_diagnostics_tests` build succeeded without rebuild work; `editor.csharp_metadata_diagnostics.unit` passed **1/1**. The descriptor API is not wired into a worker, and this test does not provide process sandboxing or concurrent-content immutability. See [09.146 report](reports/09.146-posix-descriptor-open.md).
+
 ## 09.145 — POSIX metadata path policy
 
 WSL Ubuntu 24.04 / GCC 13 / Ninja profile:

@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.146 audit addendum — descriptor-based POSIX assembly open
+
+Added a move-only RAII descriptor opener. It walks the absolute project root from `/` and the relative assembly path using directory handles and `openat(..., O_NOFOLLOW)`, opens the final target read-only with close-on-exec, and requires a regular file. Tests cover symlink rejection and show that replacing a filename after open does not redirect reads from the existing handle. Full WSL Linux profile passed **69/69**, with the focused security test passing ten consecutive runs. Windows Release target build had no work to do; the current Win32 metadata diagnostics regression passed **1/1**. This API remains standalone: no Linux Editor/worker, script execution or sandbox was added. It does not prevent concurrent writes to the opened inode. Stage 09 remains open; Stage 10 has not started. See D427 and [09.146](09.146-posix-descriptor-open.md).
+
 ## 09.145 audit addendum — isolated POSIX metadata path policy
 
 Added a standalone POSIX implementation/test for normalized `Library/Scripts/*.dll` paths, Unicode names, traversal and absolute-path rejection, sibling-prefix confinement, regular files and file/directory symlinks. The Linux profile full build passed; CTest passed **69/69**. Windows x64 Release build required no compilation changes and full CTest passed **185**, failed **0**, with one conditional equal-scale mixed-DPI skip of **186** (**405.27 s**). The POSIX implementation is not linked to the Editor or a process worker. It does not prevent TOCTOU races and does not add Linux C# execution. Stage 09 remains open; Stage 10 has not started. See D426 and [09.145](09.145-posix-metadata-path-policy.md).

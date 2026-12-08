@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — descriptor-based POSIX DLL open (09.146)
+
+Added an RAII POSIX file handle that walks the project root and `Library/Scripts` with `openat`, `O_NOFOLLOW`, directory handles, and a final regular-file check. The test opens a Unicode or ASCII DLL, swaps the pathname to a symlink, and verifies the already-open descriptor still reads the original file. Linux CTest passed **69/69**, with the focused path-policy test passing **10 consecutive runs**; Windows Release Editor build and the existing Win32 metadata test passed. This is a safe-open primitive only: no Linux worker/editor, sandbox, immutability against concurrent writes, or C# execution is enabled. See [09.146 report](docs/reports/09.146-posix-descriptor-open.md), D427 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.
+
 ## Stage 09 continuation — isolated POSIX metadata path policy (09.145)
 
 Added a POSIX implementation of the C# metadata assembly path policy and a standalone Linux unit test. It accepts only normalized relative `Library/Scripts/*.dll` paths, compares POSIX path components case-sensitively, checks canonical containment and rejects symlink components; the test also covers a Unicode filename. The Linux profile's full CTest passed **69/69**. Windows Release remained green: **185 passed, 0 failed, 1 conditional mixed-DPI skip of 186 (405.27 s)**. This implementation is compiled by the POSIX unit test only: it is not connected to a Linux Editor or C# worker, and the check does not claim resistance to filesystem TOCTOU races. See [09.145 report](docs/reports/09.145-posix-metadata-path-policy.md), D426 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.

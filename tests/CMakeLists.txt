@@ -109,7 +109,8 @@ endif()
 if(UNIX)
     add_executable(astro_csharp_metadata_path_policy_posix_tests
         unit/editor/CSharpMetadataPathPolicyPosixTests.cpp
-        ../editor/CSharpMetadataPathPolicyPosix.cpp)
+        ../editor/CSharpMetadataPathPolicyPosix.cpp
+        ../editor/CSharpMetadataAssemblyFilePosix.cpp)
     target_link_libraries(astro_csharp_metadata_path_policy_posix_tests PRIVATE astro_core)
     target_include_directories(astro_csharp_metadata_path_policy_posix_tests PRIVATE ../editor)
     target_compile_features(astro_csharp_metadata_path_policy_posix_tests PRIVATE cxx_std_20)

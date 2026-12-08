@@ -1,8 +1,10 @@
 #include "CSharpMetadataAssemblyFilePosix.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <fcntl.h>
 #include <iterator>
+#include <limits>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
@@ -131,6 +133,36 @@ PosixAssemblyFile& PosixAssemblyFile::operator=(PosixAssemblyFile&& other) noexc
     return *this;
 }
 int PosixAssemblyFile::nativeHandle() const noexcept { return nativeHandle_; }
+Result<std::size_t> PosixAssemblyFile::readAt(
+    const std::uint64_t offset, const std::span<std::byte> destination) const
+{
+    if (nativeHandle_ < 0)
+        return Result<std::size_t>::failure({ErrorCode::InvalidState,
+            "Managed assembly descriptor is not open"});
+
+    const auto maximumOffset = static_cast<std::uint64_t>(std::numeric_limits<off_t>::max());
+    if (offset > maximumOffset || destination.size() > maximumOffset - offset)
+        return Result<std::size_t>::failure({ErrorCode::ValidationError,
+            "Managed assembly read range exceeds POSIX file offsets"});
+
+    std::size_t totalRead = 0;
+    const auto maximumRequest = static_cast<std::size_t>(std::numeric_limits<ssize_t>::max());
+    while (totalRead < destination.size())
+    {
+        const auto request = std::min(destination.size() - totalRead, maximumRequest);
+        const auto currentOffset = static_cast<off_t>(offset + totalRead);
+        const auto count = ::pread(nativeHandle_, destination.data() + totalRead, request, currentOffset);
+        if (count < 0)
+        {
+            if (errno == EINTR) continue;
+            return Result<std::size_t>::failure({ErrorCode::IoError,
+                "Cannot read the opened managed assembly descriptor"});
+        }
+        if (count == 0) break;
+        totalRead += static_cast<std::size_t>(count);
+    }
+    return Result<std::size_t>::success(totalRead);
+}
 
 Result<PosixAssemblyFile> openCSharpMetadataAssemblyPosix(
     const std::filesystem::path& canonicalProjectRoot, const std::string& assemblyRelativePath)

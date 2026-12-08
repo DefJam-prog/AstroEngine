@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.147 bounded POSIX descriptor reads
+
+Добавлен `readAt(offset, span<byte>)` без внутренних heap allocation. Каждый вызов ограничен переданным буфером; `EINTR` повторяется, большие/некорректные смещения отклоняются, EOF и короткое чтение сообщают фактический размер. Тест проверил частичный chunk, EOF, недопустимое смещение, рост и усечение backing file через другое имя. Linux CTest **69/69**, security test **10/10 повторов**. API не задаёт общего лимита всей операции, не snapshot-ит файл и не подключён к worker. См. D428 и [09.147 report](reports/09.147-bounded-posix-reads.md).
+
 ## Stage 09 continuation — 09.146 descriptor-based POSIX open
 
 Добавлен move-only RAII descriptor API. Корень и компоненты DLL открываются последовательно относительно directory fd с `O_NOFOLLOW`; финальный handle принимается только для regular file и имеет `O_CLOEXEC`. Тест подтвердил отказ symlink в корне/пути, traversal, backslash, каталога с `.dll` и доступ к тому же исходному объекту после rename + подмены имени symlink. Linux профиль: **69/69**; security unit прошёл **10/10 повторов**; Windows Release build и Win32 metadata diagnostics test прошли. Код пока изолирован от Editor/worker; параллельная запись в уже открытый inode и запуск пользовательского кода не ограничиваются. См. D427 и [09.146 report](reports/09.146-posix-descriptor-open.md).

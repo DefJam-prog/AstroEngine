@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.147 audit addendum — bounded reads from an opened POSIX assembly
+
+Added descriptor-based `pread` into caller-owned `span<byte>` storage. One call cannot read or allocate beyond that span; it retries `EINTR`, rejects offsets beyond `off_t`, and returns actual bytes so callers can observe short reads and EOF. Tests also mutate the underlying file through another name to document that the descriptor is not an immutable snapshot. Full WSL Linux profile passed **69/69** and the security test passed **10 consecutive runs**. Aggregate multi-call bounds remain the caller's responsibility; no worker or C# execution was added. Windows code was not changed or rebuilt for this POSIX-only step. Stage 09 remains open; Stage 10 has not started. See D428 and [09.147](09.147-bounded-posix-reads.md).
+
 ## 09.146 audit addendum — descriptor-based POSIX assembly open
 
 Added a move-only RAII descriptor opener. It walks the absolute project root from `/` and the relative assembly path using directory handles and `openat(..., O_NOFOLLOW)`, opens the final target read-only with close-on-exec, and requires a regular file. Tests cover symlink rejection and show that replacing a filename after open does not redirect reads from the existing handle. Full WSL Linux profile passed **69/69**, with the focused security test passing ten consecutive runs. Windows Release target build had no work to do; the current Win32 metadata diagnostics regression passed **1/1**. This API remains standalone: no Linux Editor/worker, script execution or sandbox was added. It does not prevent concurrent writes to the opened inode. Stage 09 remains open; Stage 10 has not started. See D427 and [09.146](09.146-posix-descriptor-open.md).

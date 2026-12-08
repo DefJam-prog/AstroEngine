@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.147 bounded POSIX descriptor reads
+
+Добавлено чтение в caller-owned `span<byte>` через `pread`, без выделения памяти API и с проверкой offset range. Unit-тест покрывает chunk-bound, короткий read/EOF, invalid offset, а также рост/усечение открытого файла через другой fd. Linux CTest **69/69**, новый security-тест прошёл **10 последовательных запусков**. API не задаёт aggregate лимит и не обещает snapshot; процессный worker не подключён. Windows source не менялся и в этом шаге не пересобирался. Stage 09 открыт, Stage 10 не начинался. См. D428, [отчёт 09.147](reports/09.147-bounded-posix-reads.md) и [аудит Stage 09](reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — 09.146 descriptor-based POSIX open
 
 Добавлен standalone POSIX RAII API для безопасного открытия проекта и DLL по directory descriptors без следования symlink на каждом компоненте; конечный fd проверяется на regular file. Linux CTest: **69/69**, новый security-тест прошёл **10 последовательных запусков**. Windows Release target пересобран, существующий `editor.csharp_metadata_diagnostics.unit` прошёл **1/1**. API пока не входит в Editor/worker и не обеспечивает sandbox или защиту содержимого от параллельной записи. Stage 09 открыт, Stage 10 не начинался. См. D427, [отчёт 09.146](reports/09.146-posix-descriptor-open.md) и [аудит Stage 09](reports/09-stage-completion-audit.md).

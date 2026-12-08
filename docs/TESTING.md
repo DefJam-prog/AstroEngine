@@ -1,5 +1,15 @@
 # Проверки и критерии готовности функций
 
+## 09.147 — bounded POSIX assembly reads
+
+```bash
+cmake --build build/09.119-linux-graphics --parallel 4
+ctest --test-dir build/09.119-linux-graphics --output-on-failure --repeat until-fail:10 -R "^editor\.csharp_metadata_path_policy\.posix\.unit$"
+ctest --test-dir build/09.119-linux-graphics --output-on-failure --parallel 1 --output-log build/09.119-linux-graphics/09.147-full-ctest.log
+```
+
+Full Linux CTest passed **69/69** in **2.26 s**; the focused test passed **10/10** repetitions. `readAt` tests a three-byte caller buffer, short final read, EOF, an invalid `uint64_t` offset, and observing append/truncate changes from a separate file handle. The API allocates no heap memory and never requests more than the provided span, but does not impose an aggregate memory/byte budget across multiple calls or provide a stable file snapshot. The POSIX worker is not enabled. See [09.147 report](reports/09.147-bounded-posix-reads.md).
+
 ## 09.146 — descriptor-based POSIX assembly open
 
 Linux build and full profile:

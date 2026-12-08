@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.147 — bounded descriptor reads
+
+`PosixAssemblyFile::readAt(offset, span<byte>)` выполняет `pread` без heap allocation, не пишет за границы caller-owned span, повторяет вызов после `EINTR`, валидирует диапазон относительно `off_t` и возвращает фактическое число байт (меньше span при EOF). Каждый вызов ограничен переданным буфером; общего aggregate лимита API не задаёт — потребитель обязан задавать лимиты/буферизацию. FD не является snapshot: параллельная запись, рост или усечение видны последующим чтениям. Нет интеграции с process worker. См. D428 и [09.147](reports/09.147-bounded-posix-reads.md).
+
 ## Stage 09.146 — открытый POSIX file descriptor для metadata DLL
 
 `CSharpMetadataAssemblyFilePosix.hpp/.cpp` предоставляет move-only RAII handle. Путь проекта обходится от `/` по directory fd; каждое звено открывается через `openat` с `O_NOFOLLOW`, каталоги требуют `O_DIRECTORY`, конечный файл открывается read-only/nonblocking/close-on-exec и проверяется через `fstat` как regular file. Дальнейшее чтение должно использовать возвращённый fd, не повторно разрешать исходный путь. Это сохраняет идентичность открытого файла после rename/replacement его имени, но не делает файл неизменяемым при записи через другие handle, не изолирует процесс и не является sandbox. Пока код компилирует только standalone POSIX test; Linux Editor и worker не подключены. См. D427 и [09.146](reports/09.146-posix-descriptor-open.md).

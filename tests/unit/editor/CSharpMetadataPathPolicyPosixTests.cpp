@@ -1,13 +1,15 @@
 #include "CSharpMetadataPathPolicy.hpp"
 #include "CSharpMetadataAssemblyFilePosix.hpp"
 
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <system_error>
-#include <unistd.h>
 
 #define CHECK(condition) do { if (!(condition)) { \
     std::cerr << "CHECK failed at line " << __LINE__ << ": " #condition << '\n'; return 1; \
@@ -62,10 +64,20 @@ int main()
     auto opened = astro::editor::openCSharpMetadataAssemblyPosix(projectRoot,
         "Library/Scripts/Game.dll");
     CHECK(opened && opened.value().nativeHandle() >= 0);
-    char initialBytes[7]{};
-    CHECK(::pread(opened.value().nativeHandle(), initialBytes, sizeof(initialBytes), 0)
-        == static_cast<ssize_t>(sizeof(initialBytes)));
-    CHECK(std::string(initialBytes, sizeof(initialBytes)) == "fixture");
+    std::array<std::byte, 7> initialBytes{};
+    auto bytesRead = opened.value().readAt(0, initialBytes);
+    CHECK(bytesRead && bytesRead.value() == initialBytes.size());
+    CHECK(std::string(reinterpret_cast<const char*>(initialBytes.data()), initialBytes.size()) == "fixture");
+    std::array<std::byte, 3> boundedChunk{};
+    bytesRead = opened.value().readAt(1, boundedChunk);
+    CHECK(bytesRead && bytesRead.value() == boundedChunk.size());
+    CHECK(std::string(reinterpret_cast<const char*>(boundedChunk.data()), boundedChunk.size()) == "ixt");
+    bytesRead = opened.value().readAt(6, boundedChunk);
+    CHECK(bytesRead && bytesRead.value() == 1
+        && boundedChunk[0] == std::byte{static_cast<unsigned char>('e')});
+    bytesRead = opened.value().readAt(7, boundedChunk);
+    CHECK(bytesRead && bytesRead.value() == 0);
+    CHECK(!opened.value().readAt(std::numeric_limits<std::uint64_t>::max(), boundedChunk));
     auto openedUnicode = astro::editor::openCSharpMetadataAssemblyPosix(projectRoot,
         "Library/Scripts/\xD0\xA3\xD1\x80\xD0\xBE\xD0\xB2\xD0\xB5\xD0\xBD\xD1\x8C.dll");
     CHECK(openedUnicode);
@@ -125,10 +137,25 @@ int main()
         CHECK(!error);
         CHECK(!astro::editor::openCSharpMetadataAssemblyPosix(projectRoot,
             "Library/Scripts/Game.dll"));
-        char originalBytes[7]{};
-        CHECK(::pread(opened.value().nativeHandle(), originalBytes, sizeof(originalBytes), 0)
-            == static_cast<ssize_t>(sizeof(originalBytes)));
-        CHECK(std::string(originalBytes, sizeof(originalBytes)) == "fixture");
+        std::array<std::byte, 7> originalBytes{};
+        bytesRead = opened.value().readAt(0, originalBytes);
+        CHECK(bytesRead && bytesRead.value() == originalBytes.size());
+        CHECK(std::string(reinterpret_cast<const char*>(originalBytes.data()), originalBytes.size()) == "fixture");
+        {
+            std::ofstream append(root / "Library" / "Scripts" / "Game-original.dll",
+                std::ios::binary | std::ios::app);
+            CHECK(append.good());
+            append << "grow";
+            CHECK(append.good());
+        }
+        std::array<std::byte, 4> grownBytes{};
+        bytesRead = opened.value().readAt(7, grownBytes);
+        CHECK(bytesRead && bytesRead.value() == grownBytes.size());
+        CHECK(std::string(reinterpret_cast<const char*>(grownBytes.data()), grownBytes.size()) == "grow");
+        fs::resize_file(root / "Library" / "Scripts" / "Game-original.dll", 3, error);
+        CHECK(!error);
+        bytesRead = opened.value().readAt(3, boundedChunk);
+        CHECK(bytesRead && bytesRead.value() == 0);
     }
     else
     {

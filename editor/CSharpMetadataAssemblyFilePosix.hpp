@@ -3,6 +3,9 @@
 #include "astro/core/Result.hpp"
 
 #include <filesystem>
+#include <cstddef>
+#include <cstdint>
+#include <span>
 #include <string>
 
 namespace astro::editor
@@ -21,6 +24,9 @@ public:
 
     // Borrowed descriptor; callers must not close it. Use pread/read while this owner lives.
     [[nodiscard]] int nativeHandle() const noexcept;
+    // Reads only into caller-owned storage; this API performs no heap allocation.
+    [[nodiscard]] astro::core::Result<std::size_t> readAt(
+        std::uint64_t offset, std::span<std::byte> destination) const;
 
 private:
     explicit PosixAssemblyFile(int nativeHandle) noexcept;

@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — bounded reads from POSIX assembly handles (09.147)
+
+`PosixAssemblyFile::readAt` now reads directly into a caller-owned span, handles `EINTR`, caps each read to the span, rejects offsets outside `off_t`, and reports short reads/EOF. Tests cover a small chunk, end-of-file, invalid offset, and append/truncate through another handle. Linux CTest passed **69/69**; the security test passed **10 consecutive runs**. This API has no aggregate read/heap cap of its own: callers choose and own buffer sizes, and the handle is not an immutable snapshot. No worker or C# execution is connected. See [09.147 report](docs/reports/09.147-bounded-posix-reads.md), D428 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.
+
 ## Stage 09 continuation — descriptor-based POSIX DLL open (09.146)
 
 Added an RAII POSIX file handle that walks the project root and `Library/Scripts` with `openat`, `O_NOFOLLOW`, directory handles, and a final regular-file check. The test opens a Unicode or ASCII DLL, swaps the pathname to a symlink, and verifies the already-open descriptor still reads the original file. Linux CTest passed **69/69**, with the focused path-policy test passing **10 consecutive runs**; Windows Release Editor build and the existing Win32 metadata test passed. This is a safe-open primitive only: no Linux worker/editor, sandbox, immutability against concurrent writes, or C# execution is enabled. See [09.146 report](docs/reports/09.146-posix-descriptor-open.md), D427 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.

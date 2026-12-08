@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.152 — inherited descriptor hygiene in the Linux test child
+
+Before applying Landlock/seccomp, the fixture child uses Linux `close_range` to preserve only its structured-report descriptor. A sentinel pipe deliberately inherited across `fork` must return `EBADF` from `fcntl(F_GETFD)`. This is a test-only primitive; it is not integrated into a production launcher, does not verify `exec` behavior, and does not establish a general handle allow-list. See D433 and [09.152](reports/09.152-linux-fd-hygiene.md).
+
 ## Stage 09.151 — Landlock mutation-denial matrix
 
 The Linux-only fixture also attempts `truncate`, file/directory/symlink creation, unlinking both a project and allow-listed file, and rename. Parent-side checks verify original fixture bytes remain intact and no attempted output path exists. These assertions validate the specific syscalls covered by the active Landlock handled-rights set; unknown/new rights and production worker behavior remain outside scope. See D432 and [09.151](reports/09.151-landlock-denial-matrix.md).

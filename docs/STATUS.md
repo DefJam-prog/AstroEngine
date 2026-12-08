@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.152 inherited descriptor hygiene
+
+В Linux denial fixture добавлено закрытие унаследованных дескрипторов через `close_range` с сохранением только канала отчёта. Тест заранее создаёт sentinel pipe, переданный через `fork`, и подтверждает закрытие обоих его концов в child. Focused test прошёл 10/10 повторов; полный Linux CTest — 72/72 без skip за 2.15 с. Это не production launcher: `exec`, общий allow-list и подключение к C# worker не реализованы. Worker execution остаётся disabled. См. D433 и [09.152 report](reports/09.152-linux-fd-hygiene.md).
+
 ## Stage 09 continuation — 09.151 filesystem mutation denials
 
 Linux-only integration расширен проверками truncate, создания обычного файла, каталога и symlink, удаления файлов внутри/снаружи allow-list и rename. Родитель после child подтвердил неизменность содержимого всех fixtures и отсутствие созданных/переименованных путей. Focused CTest прошёл 10/10 повторов; полный Linux CTest — 72/72 без skip за 2.29 с. Worker execution остаётся disabled. Неизвестные права ядра, наследование handle, все сетевые способы и process/resource limits этим тестом не охватываются. См. D432 и [09.151 report](reports/09.151-landlock-denial-matrix.md).

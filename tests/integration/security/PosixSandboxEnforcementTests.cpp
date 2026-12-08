@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <string_view>
 #include <string>
 #include <system_error>
@@ -55,6 +56,7 @@ struct ChildReport final
     int deniedUnlinkAllowed{};
     int deniedRename{};
     int deniedSymlink{};
+    int inheritedSentinelClosed{};
 };
 
 bool writeAll(const int descriptor, const void* const data, const std::size_t size)
@@ -186,9 +188,41 @@ int installNetworkDenyFilter()
 
 int runRestrictedChild(const int reportPipe, const std::filesystem::path& allowedDirectory,
     const std::filesystem::path& allowedFile, const std::filesystem::path& outsideSecret,
-    const std::filesystem::path& projectFile)
+    const std::filesystem::path& projectFile, const int sentinelReadDescriptor,
+    const int sentinelWriteDescriptor)
 {
     ChildReport report{};
+#if defined(SYS_close_range)
+    const unsigned int preserved = static_cast<unsigned int>(reportPipe);
+    if (preserved > STDERR_FILENO
+        && ::syscall(SYS_close_range, static_cast<unsigned int>(STDERR_FILENO + 1), preserved - 1, 0) != 0)
+    {
+        const int closeError = errno;
+        report.setupError = closeError == ENOSYS ? 6 : 7;
+        writeAll(reportPipe, &report, sizeof(report));
+        return closeError == ENOSYS ? 77 : 37;
+    }
+    if (preserved < std::numeric_limits<unsigned int>::max()
+        && ::syscall(SYS_close_range, preserved + 1, std::numeric_limits<unsigned int>::max(), 0) != 0)
+    {
+        const int closeError = errno;
+        report.setupError = closeError == ENOSYS ? 6 : 7;
+        writeAll(reportPipe, &report, sizeof(report));
+        return closeError == ENOSYS ? 77 : 37;
+    }
+    errno = 0;
+    const bool readEndClosed = ::fcntl(sentinelReadDescriptor, F_GETFD) < 0 && errno == EBADF;
+    errno = 0;
+    const bool writeEndClosed = ::fcntl(sentinelWriteDescriptor, F_GETFD) < 0 && errno == EBADF;
+    report.inheritedSentinelClosed = readEndClosed && writeEndClosed;
+#else
+    (void)sentinelReadDescriptor;
+    (void)sentinelWriteDescriptor;
+    report.setupError = 6;
+    writeAll(reportPipe, &report, sizeof(report));
+    return 77;
+#endif
+
     landlock_ruleset_attr rulesetAttributes{};
     rulesetAttributes.handled_access_fs = handledFilesystemAccess(
         astro::editor::probeLinuxSandboxApis().landlockAbi);
@@ -275,6 +309,9 @@ int runRestrictedChild(const int reportPipe, const std::filesystem::path& allowe
     report.deniedSymlink = ::symlink(allowedFile.c_str(), createdSymlink.c_str()) != 0
         && (errno == EACCES || errno == EPERM);
 
+    // The test runner intentionally retains only reportPipe across restriction setup.
+    // Prove the inherited sentinel pipe is no longer available to the child.
+
     errno = 0;
     const int networkSocket = ::socket(AF_INET, SOCK_STREAM, 0);
     report.deniedSocket = networkSocket < 0 && errno == EPERM;
@@ -284,7 +321,7 @@ int runRestrictedChild(const int reportPipe, const std::filesystem::path& allowe
         && report.deniedProjectWrite && report.deniedAllowedWrite && report.deniedSocket
         && report.deniedTruncate && report.deniedCreateFile && report.deniedCreateDirectory
         && report.deniedUnlinkProject && report.deniedUnlinkAllowed && report.deniedRename
-        && report.deniedSymlink;
+        && report.deniedSymlink && report.inheritedSentinelClosed;
     writeAll(reportPipe, &report, sizeof(report));
     return checksPassed ? 0 : 36;
 }
@@ -294,6 +331,7 @@ int runRestrictedChild(const int reportPipe, const std::filesystem::path& allowe
 int main()
 {
 #if !ASTRO_HAS_LINUX_SANDBOX_TEST_HEADERS || (!defined(__x86_64__) && !defined(__aarch64__)) \
+    || !defined(SYS_close_range) \
     || !defined(__NR_landlock_create_ruleset) \
     || !defined(__NR_landlock_add_rule) || !defined(__NR_landlock_restrict_self) \
     || !defined(LANDLOCK_ACCESS_FS_TRUNCATE) \
@@ -336,14 +374,23 @@ int main()
     }
 
     int reportPipe[2]{};
+    int sentinelPipe[2]{};
+    CHECK(::pipe(sentinelPipe) == 0);
     CHECK(::pipe(reportPipe) == 0);
     const pid_t child = ::fork();
-    CHECK(child >= 0);
+    if (child < 0)
+    {
+        ::close(sentinelPipe[0]);
+        ::close(sentinelPipe[1]);
+        ::close(reportPipe[0]);
+        ::close(reportPipe[1]);
+        CHECK(false && "fork restricted worker test child");
+    }
     if (child == 0)
     {
         ::close(reportPipe[0]);
         const int result = runRestrictedChild(reportPipe[1], root / "allowed", allowedFile,
-            outsideSecret, projectFile);
+            outsideSecret, projectFile, sentinelPipe[0], sentinelPipe[1]);
         ::close(reportPipe[1]);
         _exit(result);
     }
@@ -352,9 +399,16 @@ int main()
     ChildReport report{};
     const bool reportRead = readAll(reportPipe[0], &report, sizeof(report));
     ::close(reportPipe[0]);
+    ::close(sentinelPipe[0]);
+    ::close(sentinelPipe[1]);
     int childStatus{};
     CHECK(::waitpid(child, &childStatus, 0) == child);
     CHECK(reportRead);
+    if (WIFEXITED(childStatus) && WEXITSTATUS(childStatus) == 77)
+    {
+        std::cout << "SKIP: close_range is unavailable for descriptor hygiene checks\n";
+        return 77;
+    }
     CHECK(WIFEXITED(childStatus) && WEXITSTATUS(childStatus) == 0);
     CHECK(report.setupError == 0);
     CHECK(report.allowedRead == 1);
@@ -369,6 +423,7 @@ int main()
     CHECK(report.deniedUnlinkAllowed == 1);
     CHECK(report.deniedRename == 1);
     CHECK(report.deniedSymlink == 1);
+    CHECK(report.inheritedSentinelClosed == 1);
     const auto fileContents = [](const fs::path& path)
     {
         std::ifstream file(path, std::ios::binary);

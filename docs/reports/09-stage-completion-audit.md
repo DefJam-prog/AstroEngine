@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.152 audit addendum — close inherited descriptors in the Linux test child
+
+Before applying the Landlock/seccomp fixture, the child now closes descriptors >= 3 except the report pipe with `close_range`. Both ends of a deliberately inherited sentinel pipe must be closed. Focused test passed **10/10**; the full Linux suite passed **72/72**, no skips, in **2.15 s**. This only tests the syscall sequence after `fork`; it is not a production launcher, post-`exec` allow-list, or multithreaded process boundary. POSIX worker remains disabled, Stage 09 remains open and Stage 10 has not started. See D433 and [09.152](09.152-linux-fd-hygiene.md).
+
 ## 09.151 audit addendum — Landlock filesystem mutation denial matrix
 
 Extended the Linux test child with denied truncate, file/directory/symlink creation, project and allow-list unlink, and rename attempts. Parent-side checks verify original fixture contents and absence of created/replaced paths. Focused test passed **10/10** repetitions; the full Linux build was up to date and CTest passed **72/72**, no skips, in **2.29 s**. This only tests the enumerated Landlock rights/syscalls, not unknown rights, inherited descriptors, all network routes, worker lifecycle, or resource controls. POSIX worker remains disabled; Stage 09 remains open; Stage 10 has not started. See D432 and [09.151](09.151-landlock-denial-matrix.md).

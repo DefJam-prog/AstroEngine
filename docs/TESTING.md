@@ -1,5 +1,9 @@
 # Проверки и критерии готовности функций
 
+## 09.152 — inherited descriptor hygiene
+
+The same Linux integration test creates an extra sentinel pipe before `fork`. The child closes every descriptor from 3 upward except the report channel with `close_range` and must observe `EBADF` for the inherited sentinel. If the syscall is absent at compile time or returns `ENOSYS`, CTest reports a skip (77); other cleanup failures fail. This proves only the exercised test helper, not a production launcher or post-`exec` descriptor policy. Results are in [09.152 report](reports/09.152-linux-fd-hygiene.md).
+
 ## 09.151 — filesystem mutation denial matrix
 
 ```sh

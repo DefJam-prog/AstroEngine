@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.152 inherited FD hygiene check
+
+Тестовый Linux child использует `close_range`, оставляя только собственный pipe отчёта, и проверяет, что заранее унаследованный sentinel pipe закрыт (`fcntl(F_GETFD)` возвращает `EBADF`). Это проверяет точный механизм в fixture, но не production launcher, `exec`-границу или полный allow-list дескрипторов. C# worker остаётся выключенным. См. D433 и [09.152 report](reports/09.152-linux-fd-hygiene.md).
+
 ## Stage 09 continuation — 09.151 filesystem mutation denials
 
 Расширен Linux denial test: Landlock должен отвергнуть truncate, создание файла/каталога/symlink, unlink проекта и разрешённого файла, rename. Родитель проверяет исходные fixture-байты и отсутствие всех новых/переименованных путей после child. Это конкретная матрица системных вызовов для обработанных прав, не гарантия против неизвестных прав или production worker. См. D432 и [09.151 report](reports/09.151-landlock-denial-matrix.md).

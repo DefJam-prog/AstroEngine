@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — inherited descriptor hygiene fixture (09.152)
+
+The Linux test child now uses `close_range` to retain only its report pipe and verifies that a deliberately inherited sentinel pipe is closed before filesystem/network restrictions are applied. This tests a concrete cleanup step only; no production process launcher or C# worker uses it yet. See [09.152 report](docs/reports/09.152-linux-fd-hygiene.md), D433.
+
 ## Stage 09 continuation — expand Linux filesystem denial matrix (09.151)
 
 Extended the Linux sandbox denial fixture to test file truncation, file/directory/symlink creation, unlinking in both the project and allow-list, and rename attempts. The parent then verifies fixture bytes and paths remain unchanged. The production worker remains disabled; this still does not cover new/unhandled rights, inherited descriptors, or complete network/process isolation. See [09.151 report](docs/reports/09.151-landlock-denial-matrix.md) and D432.

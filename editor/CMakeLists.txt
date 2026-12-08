@@ -28,6 +28,12 @@ astro_configure_editor_platform(astro_editor)
 file(TO_CMAKE_PATH "${PROJECT_SOURCE_DIR}" _astro_editor_repository_root)
 target_compile_definitions(astro_editor PRIVATE "ASTRO_EDITOR_REPOSITORY_ROOT=\"${_astro_editor_repository_root}\"")
 target_compile_definitions(astro_editor PRIVATE BX_CONFIG_DEBUG=$<IF:$<CONFIG:Debug>,1,0>)
+if(WIN32 AND MSVC)
+    target_compile_definitions(astro_editor PRIVATE
+        ASTRO_EDITOR_HAS_NATIVE_PROCESS_SERVICE=1
+        ASTRO_EDITOR_HAS_RESTRICTED_METADATA_WORKER=1
+        ASTRO_EDITOR_HAS_APPCONTAINER_JOB_BENCHMARK=1)
+endif()
 target_include_directories(astro_editor PRIVATE
     "${imgui}" "${imgui}/backends"
     "${ASTRO_SPIKE_DEPS}/bgfx/include" "${ASTRO_SPIKE_DEPS}/bgfx/3rdparty/khronos/vulkan-local"
@@ -312,6 +318,18 @@ if(TARGET astro_runtime_puzzle_save)
     target_compile_definitions(astro_editor PRIVATE ASTRO_EDITOR_HAS_PUZZLE_SAVE=1)
 endif()
 if(BUILD_TESTING)
+    add_executable(astro_editor_native_process_capabilities_tests
+        ../tests/unit/editor/EditorNativeProcessCapabilitiesTests.cpp)
+    target_include_directories(astro_editor_native_process_capabilities_tests PRIVATE .)
+    target_compile_features(astro_editor_native_process_capabilities_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(astro_editor_native_process_capabilities_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+    else()
+        target_compile_options(astro_editor_native_process_capabilities_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME editor.native_process_capabilities.unit COMMAND astro_editor_native_process_capabilities_tests)
+    set_tests_properties(editor.native_process_capabilities.unit PROPERTIES LABELS "unit;editor;platform;process;security" TIMEOUT 15)
+
     add_executable(astro_editor_executable_path_tests
         ../tests/unit/editor/EditorExecutablePathTests.cpp EditorExecutablePathWin32.cpp)
     target_link_libraries(astro_editor_executable_path_tests PRIVATE astro_core)

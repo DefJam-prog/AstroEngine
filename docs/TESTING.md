@@ -1,5 +1,16 @@
 # Проверки и критерии готовности функций
 
+## 09.141 — Editor process capability status
+
+Windows Release build and the complete CTest suite were run with the current VS 2022 Build Tools environment:
+
+```powershell
+cmake --build build\07.2d-release-clean --config Release --parallel 8
+ctest --test-dir build\07.2d-release-clean -C Release --output-on-failure --parallel 1 --output-log build\07.2d-release-clean\09.141-full-ctest-final2.log
+```
+
+The full suite passed **185 tests**, failed **0**, and conditionally skipped only `editor.window_mixed_dpi.sdl.smoke` because attached displays report the same scale (**186 total, 358.00 s**). `editor.native_process_capabilities.unit` exhaustively checks all eight combinations of the three compile-time services and verifies reason precedence. The same test source was compiled and run with WSL Ubuntu 24.04 GCC 13 using `g++ -std=c++20 -Wall -Wextra -Wpedantic`; this validates the portable model only, not a Linux Editor build. Full log is in ignored `build/07.2d-release-clean/09.141-full-ctest-final2.log`. See [09.141 report](reports/09.141-editor-native-process-capabilities.md).
+
 ## 09.140 — D3D11 and Vulkan Game View evidence capture
 
 ```powershell

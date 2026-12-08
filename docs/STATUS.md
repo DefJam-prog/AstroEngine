@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.141 возможности процессов Editor
+
+В панели C# проекта показаны три раздельные compile-time возможности: запуск дочернего процесса, metadata worker с ограниченным списком наследуемых HANDLE и фиксированный benchmark в AppContainer + Job. Модель не меняет поведение workers и не утверждает безопасность произвольного кода или фактическую политику ОС. MSVC Release сборка успешна; модель отдельно скомпилирована и проверена GCC в WSL. Полный CTest: **185 passed, 0 failed, 1 условный equal-scale mixed-DPI skip из 186 за 358 с**. Поддержка Linux Editor не включена. Stage 09 остаётся открытым, Stage 10 не начинался. См. D422 и [отчёт 09.141](reports/09.141-editor-native-process-capabilities.md).
+
 ## Stage 09 continuation — 09.140 Game View evidence на Vulkan
 
 Добавлен отдельный Vulkan вариант того же теста захвата Game View; CTest помечает skip только при отсутствии Vulkan в BGFX. На текущем ПК Vulkan smoke выполнился на AMD Radeon Graphics и нашёл в 286×166 TGA **676 красных, 676 зелёных и 676 синих пикселей**. Configure/build и профильная группа прошли **3/3**; полный Release CTest: **184 passed, 0 failed, 1 условный mixed-DPI skip из 185 за 328,35 с**. Это только Windows Vulkan проверка на одном GPU/драйвере. Stage 09 открыт, Stage 10 не начинался. См. D421 и [отчёт 09.140](reports/09.140-vulkan-game-view-evidence.md).

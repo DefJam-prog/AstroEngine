@@ -22,6 +22,7 @@
 #include "VulkanSurfaceFormatProbe.hpp"
 #include "EditorUiScalePolicy.hpp"
 #include "EditorWorkspaceLayoutPolicy.hpp"
+#include "EditorNativeProcessCapabilities.hpp"
 #include "astro/assets/AssetRegistry.hpp"
 #include "astro/assets/MaterialAsset.hpp"
 #include "astro/ai/CodexChangeReviewModel.hpp"
@@ -13299,6 +13300,49 @@ public:
                             ImGui::TextDisabled(tr("%s"), reason);
                         }
                     }
+                    ImGui::SeparatorText(tr("Native process capabilities"));
+                    const astro::editor::EditorNativeProcessConfiguration nativeProcessConfiguration{
+#if defined(ASTRO_EDITOR_HAS_NATIVE_PROCESS_SERVICE)
+                        true,
+#else
+                        false,
+#endif
+#if defined(ASTRO_EDITOR_HAS_RESTRICTED_METADATA_WORKER)
+                        true,
+#else
+                        false,
+#endif
+#if defined(ASTRO_EDITOR_HAS_APPCONTAINER_JOB_BENCHMARK)
+                        true
+#else
+                        false
+#endif
+                    };
+                    for (const auto& capability : astro::editor::editorNativeProcessCapabilityStatuses(
+                        nativeProcessConfiguration))
+                    {
+                        const char* label = tr("Child process launch");
+                        const char* reason = tr("Native process services are not compiled for this platform.");
+                        switch (capability.kind)
+                        {
+                        case astro::editor::EditorNativeProcessCapabilityKind::ChildProcessLaunch:
+                            label = tr("Child process launch");
+                            break;
+                        case astro::editor::EditorNativeProcessCapabilityKind::RestrictedMetadataWorker:
+                            label = tr("Restricted metadata worker");
+                            reason = tr("The restricted metadata worker is not compiled for this platform.");
+                            break;
+                        case astro::editor::EditorNativeProcessCapabilityKind::AppContainerJobBenchmark:
+                            label = tr("AppContainer + Job benchmark");
+                            reason = tr("The AppContainer + Job benchmark runner is not compiled for this platform.");
+                            break;
+                        }
+                        const char* state = capability.configured ? tr("Configured") : tr("Not configured");
+                        ImGui::BulletText(tr("%s: %s"), label, state);
+                        if (!capability.configured)
+                            ImGui::TextDisabled(tr("%s"), reason);
+                    }
+                    ImGui::TextDisabled(tr("Configured means compiled into this Editor build; it does not certify runtime policy or arbitrary script safety."));
                     ImGui::TextDisabled(tr("Metadata inspection is explicit, does not run scripts, and requires a current registered build."));
                     const char* buildStatus = tr("No successful C# build found");
                     switch (csharpBuildReport.freshness)

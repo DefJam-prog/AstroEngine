@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.141 audit addendum — Editor process capabilities
+
+The Project C# panel reports compile-time availability for three current Windows process paths: child process launch, restricted metadata-worker handle inheritance, and the fixed AppContainer + Job native benchmark. The status model has exhaustive unit coverage and compiles under WSL GCC. It does not probe runtime platform policy, certify general sandbox security, or provide Linux Editor support; Win32 process implementation remains coupled to `editor/main.cpp` and dedicated Windows files. Windows Release full CTest passed **185, failed 0, conditionally skipped 1 equal-scale mixed-DPI case out of 186 in 358 s**. This improves visibility but does not close the platform-native service boundary. D403 remains open: extract one bounded process service behind an interface, keep Windows behavior/security unchanged, and add platform-specific tests before enabling other Editor targets. Stage 09 remains open; Stage 10 has not started. See D422 and [09.141](09.141-editor-native-process-capabilities.md).
+
 ## 09.140 audit addendum — Vulkan rendered Game View evidence
 
 The 09.139 capture-content smoke now has an opt-in BGFX Vulkan variant. The available AMD Radeon Graphics device actually ran it; the encoded 286×166 TGA contained **676 red, 676 green and 676 blue pixels**, with no backend skip. The default D3D11 evidence smoke and Vulkan variant agree on the fixed fixture. Focused checks passed **3/3** and full Windows Release CTest passed **184, failed 0, 1 conditional same-scale mixed-DPI skip of 185 in 328.35 s**. This validates one Windows Vulkan driver only and does not close general gameplay visual testing or other platform support. Stage 09 remains open; Stage 10 has not started. See D421 and [09.140](09.140-vulkan-game-view-evidence.md).

@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.141 Editor process capability reporting
+
+The Project C# panel now exposes build-time status for child process launch, restricted metadata-worker handles, and the AppContainer + Job native benchmark. A portable policy model and exhaustive unit coverage make “not compiled” explicit; Windows/MSVC is the only Editor configuration that sets these implementation flags. MSVC Release build succeeded; the model also compiled and passed under WSL GCC. Full Windows Release CTest passed **185/186**, with one conditional equal-scale mixed-DPI skip and zero failures (358 s). This reports compile-time availability only and does not prove runtime sandbox policy, Linux Editor support, or arbitrary script safety. Stage 09 remains open; Stage 10 has not started. See D422, [09.141 report](reports/09.141-editor-native-process-capabilities.md), and the [Stage 09 audit](reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — 09.140 Vulkan Game View evidence
 
 Added a separate CTest variant for the same encoded three-color Game View capture smoke under BGFX Vulkan. The local AMD Radeon Graphics device ran the Vulkan path; the 286×166 TGA contained **676 red, 676 green and 676 blue fixture pixels**, matching D3D11. The test is skipped with return code 77 only when Vulkan is not exposed by BGFX. Configure/build succeeded, focused checks passed **3/3**, full Windows Release CTest passed **184**, failed **0**, skipped **1 conditional mixed-DPI test out of 185 (328.35 s)**. This validates only the present Windows Vulkan driver and the smoke fixture. AI provider authorization/application, general gameplay-frame coverage and macOS/Linux Editor/mobile targets remain unresolved. Stage 09 remains open; Stage 10 has not started. See D421, [09.140 report](reports/09.140-vulkan-game-view-evidence.md), and the [Stage 09 audit](reports/09-stage-completion-audit.md).

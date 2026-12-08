@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.141 — диагностика возможностей процессов Editor
+
+`EditorNativeProcessCapabilities.hpp` — платформенно-нейтральная модель compile-time доступности трёх уже существующих путей: запуск дочернего процесса, запуск metadata worker с ограниченным наследованием HANDLE, запуск фиксированного нативного benchmark через AppContainer + Job. CMake задаёт соответствующие флаги только для Windows/MSVC Editor. Project C# panel показывает `Configured`/`Not configured` и причину отсутствия реализации. Статус означает только наличие кода в этой сборке: он не выполняет runtime-проверку политики Windows, не оценивает эффективность песочницы и не сертифицирует произвольные скрипты. Семантика запуска и текущие Win32-вызовы не менялись; Linux Editor остаётся отключён. См. D422 и [09.141](reports/09.141-editor-native-process-capabilities.md).
+
 ## Stage 09.140 — Game View evidence на Vulkan
 
 Game View evidence проверяется тем же закодированным TGA и тем же тестовым содержимым на BGFX Vulkan, что и на обычном Windows backend. Отдельная CTest-команда включает Vulkan-рендерер и использует exit code `77` как условный skip только когда backend отсутствует; ошибка запуска/шейдеров или неверный кадр остаются отказом теста. Проверка не меняет runtime API, evidence schema или маршруты подтверждения AI-команд. На текущем компьютере тест прошёл на AMD Radeon Graphics и классифицировал 676 пикселей каждого RGB-fixture цвета. Это покрытие одной конфигурации Vulkan, не мобильной Vulkan-совместимости и не общего cross-platform результата. См. D421 и [09.140](reports/09.140-vulkan-game-view-evidence.md).

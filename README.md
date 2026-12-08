@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — Editor process capability reporting (09.141)
+
+The Project C# panel now distinguishes compiled child-process launch, restricted metadata-worker handle inheritance, and the AppContainer + Job benchmark runner. These are build-configuration indicators only: they do not prove the host OS policy, general sandbox effectiveness, or safety of arbitrary scripts. The capability model is platform-neutral and its unit test builds under both MSVC and WSL GCC; this does not enable or validate a Linux Editor. Full Windows Release CTest passed **185, failed 0, and conditionally skipped 1 equal-scale mixed-DPI test out of 186 (358 s)**. See [09.141 report](docs/reports/09.141-editor-native-process-capabilities.md), D422 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.
+
 ## Stage 09 continuation — Vulkan Game View evidence smoke (09.140)
 
 Added an opt-in Vulkan run of the same AI Game Tester Game View capture-content check. This machine selected the Vulkan backend on AMD Radeon Graphics and its encoded 286×166 TGA contained **676 red, 676 green and 676 blue fixture pixels**, matching D3D11. The test returns CTest skip code 77 only when BGFX reports Vulkan unavailable. Build/configure succeeded; focused backend/evidence checks passed **3/3**; full CTest passed **184, failed 0, 1 conditional mixed-DPI skip of 185 (328.35 s)**. This covers one Windows Vulkan driver only. See [09.140 report](docs/reports/09.140-vulkan-game-view-evidence.md), D421 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.

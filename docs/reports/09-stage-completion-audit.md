@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.144 audit addendum — report complete metadata build prerequisites
+
+The Project C# panel no longer reports metadata validation configured from SDK/validator alone; it also requires the platform worker and path-policy adapters. AI gameplay testing depends on this chain plus the game-test worker. The pure status test checks all 64 combinations and localized missing-prerequisite messages; full Windows Release CTest passed **185, failed 0, conditionally skipped 1 equal-scale mixed-DPI test out of 186 in 388.70 s**. This is still a build-configuration signal, not runtime health. Current CMake enables the native metadata worker/path policy for Windows/MSVC only. Linux Editor and POSIX process/path implementations remain open under D403. See D425 and [09.144](09.144-csharp-metadata-capability-prerequisites.md).
+
 ## 09.143 audit addendum — metadata DLL path policy boundary
 
 `CSharpMetadataDiagnostics` now delegates registered assembly path resolution to `CSharpMetadataPathPolicy.hpp`; the only implementation is Win32. Windows Release focused tests passed **3/3** and full CTest passed **185, failed 0, conditionally skipped 1 equal-scale mixed-DPI test out of 186 in 396.87 s**. A WSL GCC syntax check confirms the shared declaration compiles only. Existing Windows canonical containment, case-insensitive path comparison and reparse-point denial are retained. The change does not add POSIX symlink/capability semantics, a Linux worker, or Editor support on Linux. D403 remains open; a POSIX policy needs its own threat analysis and platform tests. See D424 and [09.143](09.143-metadata-path-policy-boundary.md).

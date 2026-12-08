@@ -13257,6 +13257,16 @@ public:
 #else
                         false,
 #endif
+#if defined(ASTRO_EDITOR_HAS_CSHARP_METADATA_WORKER)
+                        true,
+#else
+                        false,
+#endif
+#if defined(ASTRO_EDITOR_HAS_CSHARP_METADATA_PATH_POLICY)
+                        true,
+#else
+                        false,
+#endif
 #if defined(ASTRO_EDITOR_HAS_CSHARP_RUNTIME)
                         true,
 #else
@@ -13292,6 +13302,10 @@ public:
                                 reason = tr("C# SDK is not configured for this Editor build."); break;
                             case astro::editor::CSharpCapabilityReason::MetadataValidatorNotConfigured:
                                 reason = tr("C# metadata validator is not part of this Editor build."); break;
+                            case astro::editor::CSharpCapabilityReason::MetadataWorkerNotConfigured:
+                                reason = tr("C# metadata worker is not available for this platform."); break;
+                            case astro::editor::CSharpCapabilityReason::MetadataPathPolicyNotConfigured:
+                                reason = tr("C# metadata path policy is not available for this platform."); break;
                             case astro::editor::CSharpCapabilityReason::RuntimeNotLinked:
                                 reason = tr("C# runtime support is not linked into this Editor build."); break;
                             case astro::editor::CSharpCapabilityReason::GameTestWorkerNotConfigured:

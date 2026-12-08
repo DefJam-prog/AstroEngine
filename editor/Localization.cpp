@@ -154,6 +154,8 @@ constexpr Entry entries[]{
     {"Continue campaign", "Продолжить кампанию"}, {"create a group first", "сначала создайте группу"},
     {"C# scripts", "Скрипты C#"}, {"C# build: current", "Сборка C#: актуальна"},
     {"C# capabilities", "Возможности C#"}, {"Native process capabilities", "Возможности процессов платформы"},
+    {"C# metadata worker is not available for this platform.", "Worker проверки метаданных C# недоступен на этой платформе."},
+    {"C# metadata path policy is not available for this platform.", "Правила проверки пути metadata C# недоступны на этой платформе."},
     {"Child process launch", "Запуск дочерних процессов"}, {"Restricted metadata worker", "Изолированный процесс проверки метаданных"},
     {"AppContainer + Job benchmark", "Бенчмарк AppContainer + Job"},
     {"Native process services are not compiled for this platform.", "Службы процессов этой платформы не включены в сборку."},

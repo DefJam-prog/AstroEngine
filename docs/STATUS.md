@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.144 зависимости C# metadata capability
+
+Проверка metadata теперь отображается доступной только при наличии SDK, validator, платформенного worker и path-policy backend в сборке. AI gameplay tests дополнительно требуют собственного worker. Если worker или path policy отсутствуют, Project C# panel показывает отдельную причину на русском и английском. Unit-тест проверяет все **64** сочетания шести флагов. Полный Windows Release CTest: **185 passed, 0 failed, 1 условный equal-scale mixed-DPI skip из 186 за 388,70 с**. Это compile-time status; POSIX worker и Linux Editor не реализованы. Stage 09 открыт, Stage 10 не начинался. См. D425 и [отчёт 09.144](reports/09.144-csharp-metadata-capability-prerequisites.md).
+
 ## Stage 09 continuation — 09.143 policy пути metadata DLL
 
 Разрешение пути C# metadata assembly вынесено из orchestration в отдельный policy-контракт и Windows реализацию. Сохранились UTF-8, ограничение нормализованным относительным `Library/Scripts/*.dll`, сравнение Windows-путей без учёта регистра, canonical containment и отказ для reparse point. Добавлены проверки допустимого отличия регистра и попытки пройти в соседнюю `ScriptsBackup`; существующая проверка symlink выполняется, если ОС позволяет создать такую fixture. Release-сборка и целевой набор прошли; полный CTest: **185 passed, 0 failed, 1 условный equal-scale mixed-DPI skip из 186 за 396,87 с**. GCC проверил только общий заголовок; POSIX реализация отсутствует. Stage 09 открыт, Stage 10 не начинался. См. D424 и [отчёт 09.143](reports/09.143-metadata-path-policy-boundary.md).

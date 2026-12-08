@@ -1,5 +1,16 @@
 # Проверки и критерии готовности функций
 
+## 09.144 — C# metadata capability prerequisites
+
+Windows Release verification:
+
+```powershell
+cmake --build build\07.2d-release-clean --config Release --parallel 8
+ctest --test-dir build\07.2d-release-clean -C Release --output-on-failure --parallel 1 --output-log build\07.2d-release-clean\09.144-full-ctest.log
+```
+
+The capability unit checks all **64** combinations of SDK, metadata validator, metadata worker, path policy, runtime and AI game-test worker, including prerequisite-reason precedence. Focused capability/localization tests passed **2/2**. Full CTest passed **185**, failed **0**, and conditionally skipped only `editor.window_mixed_dpi.sdl.smoke` because attached displays report the same scale (**186 total, 388.70 s**). Full log: ignored `build/07.2d-release-clean/09.144-full-ctest.log`. See [09.144 report](reports/09.144-csharp-metadata-capability-prerequisites.md).
+
 ## 09.143 — C# metadata path policy
 
 Windows Release verification:

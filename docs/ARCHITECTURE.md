@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.144 — C# metadata capability prerequisites
+
+Metadata validation status теперь зависит не только от SDK и validator, но и от скомпилированных worker и path-policy backend. AI gameplay-test статус требует всю metadata цепочку и game-test worker. Причина отсутствия выбирается явно: SDK, validator, metadata process worker или path policy. Модель описывает build configuration, не runtime health; на непредусмотренной платформе UI не должен обещать эту функцию только из-за SDK. См. D425 и [09.144](reports/09.144-csharp-metadata-capability-prerequisites.md).
+
 ## Stage 09.143 — policy разрешения metadata assembly path
 
 `CSharpMetadataPathPolicy.hpp` отделяет проверку зарегистрированного assembly пути от подготовки metadata batch. Текущая реализация находится только в `CSharpMetadataPathPolicyWin32.cpp`: UTF-8 path conversion, запрет абсолютных/ненормализованных и traversal-путей, каталог `Library/Scripts`, `.dll`, canonical containment и запрет прохода через reparse points. Компоненты пути сравниваются без учёта регистра, как ожидает Windows. В diagnostics остаются canonical project-root resolution и сверка assembly с registered bindings. POSIX реализация отсутствует; общий заголовок сам по себе не включает Linux C# worker или Editor. См. D424 и [09.143](reports/09.143-metadata-path-policy-boundary.md).

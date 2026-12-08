@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — honest C# metadata availability (09.144)
+
+The Project C# capability panel now marks metadata validation ready only when the SDK, validator, platform worker and path-policy implementation are all compiled in. AI gameplay-test availability also depends on that complete metadata chain. Missing worker and path-policy reasons are shown in English and Russian. The status model exhaustively tests all 64 build-configuration combinations. Full Windows Release CTest passed **185, failed 0, and conditionally skipped 1 equal-scale mixed-DPI test out of 186 (388.70 s)**. This reports compiled configuration only; it does not add Linux Editor or POSIX worker support. See [09.144 report](docs/reports/09.144-csharp-metadata-capability-prerequisites.md), D425 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.
+
 ## Stage 09 continuation — metadata assembly path policy boundary (09.143)
 
 Separated metadata assembly-path resolution from diagnostics orchestration behind a small policy contract. The Win32 adapter preserves UTF-8 conversion, normalized `Library/Scripts/*.dll` restriction, case-insensitive Windows comparisons, canonical containment, and reparse-point rejection. Added checks for case-variant valid paths and a similarly named sibling directory escape. Focused tests passed **3/3**; full Windows Release CTest passed **185, failed 0, 1 conditional equal-scale mixed-DPI skip out of 186 (396.87 s)**. The header compiles under WSL GCC, but there is no POSIX implementation and Linux Editor remains disabled. See [09.143 report](docs/reports/09.143-metadata-path-policy-boundary.md), D424 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.

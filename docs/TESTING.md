@@ -1,5 +1,17 @@
 # Проверки и критерии готовности функций
 
+## 09.139 — multi-texture sprite batches and encoded Game View pixels
+
+Release build and focused regression command:
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --target astro_editor astro_editor_localization_tests --parallel 8'
+ctest --test-dir build\07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(editor\.ai_game_tester\.game_view_evidence\.smoke|editor\.primitive_material\.smoke|editor\.smoke|editor\.ai_change_review\.smoke|editor\.runtime_bgfx_game_view_fallback\.smoke|editor\.scene_view_mask_lit\.color\.smoke|editor\.scene_view_mask_mips\.far\.smoke|editor\.ai_sprite_visibility_review\.smoke)$"
+ctest --test-dir build\07.2d-release-clean -C Release --output-on-failure --parallel 1 --output-log build\07.2d-release-clean\09.139-full-ctest-final.log
+```
+
+Release Editor build succeeded. Focused checks passed **8/8**. Full CTest passed **183**, failed **0**, and conditionally skipped the mixed-DPI test (**1 of 184**, 330.24 s) because attached displays report the same scale. The verbose Game View evidence test captured a valid 286×166 TGA and counted **676 red, 676 green and 676 blue fixture pixels**; its screenshot evidence and report stayed under ignored `build/`. `editor.scene_view_mask_lit.textured.smoke` additionally verifies 768/768 framebuffer samples with `maxDelta=0`; its intentional MASK-only fixture does not require the generic opaque base-color threshold. Direct UI, alpha/mask, sprite visibility and capture checks remain active. This run covers Windows x64 Release on Direct3D 11; it does not validate Vulkan sprite texture batching, other OSes, or arbitrary gameplay visuals. See [09.139 report](reports/09.139-multitexture-sprite-batching.md).
+
 ## 09.138 — rendered content in Game View evidence smoke
 
 ```powershell

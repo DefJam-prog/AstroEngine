@@ -601,7 +601,6 @@ public:
         const double cameraScale = camera.pixelsPerUnit * camera.zoom;
         for (const auto& sprite : canvas.sprites())
         {
-            const auto base = static_cast<std::uint16_t>(vertices.size());
             for (std::size_t corner = 0; corner < 4; ++corner)
             {
                 const auto& world = sprite.worldCorners[corner];
@@ -616,9 +615,8 @@ public:
                 vertices.push_back({ImVec2(static_cast<float>(screenX), static_cast<float>(screenY)),
                     uv[corner], IM_COL32(red, green, blue, sprite.tint.a)});
             }
-            indices.insert(indices.end(), {base, static_cast<std::uint16_t>(base + 1),
-                static_cast<std::uint16_t>(base + 2), base, static_cast<std::uint16_t>(base + 2),
-                static_cast<std::uint16_t>(base + 3)});
+            // Texture batches bind a vertex subrange, so quad indices must be local.
+            indices.insert(indices.end(), {0, 1, 2, 0, 2, 3});
         }
         if (vertices.size() > std::size_t(std::numeric_limits<std::uint16_t>::max()) + 1)
         { error = "Scene view exceeds the 16-bit transient index limit"; return false; }
@@ -2332,7 +2330,7 @@ bool smokeScreenshotContainsSpriteColors(const std::filesystem::path& file)
     return red >= 8 && blue >= 8 && blendedGreen >= 8;
 }
 
-bool smokeTgaContainsRedMarker(const std::vector<std::uint8_t>& tga)
+bool smokeTgaContainsSpriteColorMarkers(const std::vector<std::uint8_t>& tga)
 {
     if (tga.size() < 18 || tga[2] != 2 || tga[16] != 32) return false;
     const auto width = std::uint32_t(tga[12]) | (std::uint32_t(tga[13]) << 8);
@@ -2344,7 +2342,7 @@ bool smokeTgaContainsRedMarker(const std::vector<std::uint8_t>& tga)
         || dataOffset > tga.size() || pixelCount * 4 != tga.size() - dataOffset)
         return false;
 
-    std::uint64_t red = 0;
+    std::uint64_t red = 0, green = 0, blue = 0;
     for (std::uint64_t index = 0; index < pixelCount; ++index)
     {
         const auto offset = static_cast<std::size_t>(dataOffset + index * 4);
@@ -2352,10 +2350,16 @@ bool smokeTgaContainsRedMarker(const std::vector<std::uint8_t>& tga)
         const auto greenChannel = tga[offset + 1];
         const auto redChannel = tga[offset + 2];
         if (redChannel > 235 && greenChannel < 20 && blueChannel < 20) ++red;
+        if (blueChannel > 235 && greenChannel < 20 && redChannel < 20) ++blue;
+        // The translucent green marker is blended over the #121822 clear color.
+        // Compare dominance instead of backend-specific exact sRGB blend bytes.
+        if (greenChannel > 80 && std::uint16_t(greenChannel) > std::uint16_t(redChannel) + 40
+            && std::uint16_t(greenChannel) > std::uint16_t(blueChannel) + 40)
+            ++green;
     }
     std::cout << "[editor-game-view-smoke-pixels] width=" << width << " height=" << height
-        << " redMarkerPixels=" << red << '\n';
-    return red >= 8;
+        << " red=" << red << " green=" << green << " blue=" << blue << '\n';
+    return red >= 8 && green >= 8 && blue >= 8;
 }
 
 std::uint64_t smokeScreenshotSceneViewWhitePixels(const std::filesystem::path& file,
@@ -6412,6 +6416,7 @@ public:
         const int alphaMaskBoundaryCase, const int maskMipUvScale, const SmokeMaskMipPattern maskMipPattern,
         const float maskMipAlphaCutoff, const int gameViewCameraDiagnosticCase, const bool assetBrowserSmoke,
         const bool assetBrowserModelPreviewSmoke, const bool primitiveMaterialSmoke,
+        const bool isolateSceneViewSpriteSmoke,
         const bool runtimeBgfxGameViewSmoke, const bool runtimeBgfxGameViewFallbackSmoke,
         const bool runtimeBgfxGameViewTextureSmoke, const bool runtimeBgfxDirectionalLightSmoke,
         const bool runtimeBgfxPointLightSmoke,
@@ -6682,6 +6687,7 @@ public:
         auto pendingEditorLanguage = gEditorLanguage;
         bool editorSettingsWindowDrawn = false;
         SceneViewTarget sceneTarget{1}, gameTarget{2};
+        SceneViewTarget aiGameTesterGameViewSmokeTarget{7};
 #if defined(ASTRO_EDITOR_HAS_RENDER3D_SCENE_VIEW)
         SceneViewTarget assetModelPreviewTarget{5};
         sceneTarget.forceZeroLightLambert(directionalLightZeroShaderSmoke);
@@ -6901,6 +6907,7 @@ public:
         char name[256] = "My Game";
         std::string activeProject, message = tr("Create or open a project using File.");
         Scene scene(1, "Main Scene");
+        Scene aiGameTesterGameViewSmokeScene(2, "AI Game Tester Game View Smoke");
         Scene projectAssetPreviewScene(0xFFFF'FFF0u, "Project Model Preview");
         astro::core::EngineContext commandContext;
         astro::core::CommandRegistry commands(commandContext);
@@ -10708,12 +10715,33 @@ public:
             if (!scene.setSpriteRenderer(child.value(), smokeSpriteAssets[1])
                 || !scene.setSpriteRenderer(blueEntity.value(), smokeSpriteAssets[2]))
                 throw std::runtime_error("Multi-texture visual regression scene setup failed");
+            if ((isolateSceneViewSpriteSmoke || primitiveMaterialSmoke)
+                && (!scene.setSpriteRenderer(root.value(), smokeSpriteAssets[0], false)
+                    || !scene.setSpriteRenderer(child.value(), smokeSpriteAssets[1], false)
+                    || !scene.setSpriteRenderer(blueEntity.value(), smokeSpriteAssets[2], false)))
+                throw std::runtime_error("3D material smoke could not isolate its alpha fixture from unrelated 2D markers");
             astro::scene::Transform greenTransform;
             greenTransform.position.x = 1.25;
             astro::scene::Transform blueTransform;
             blueTransform.position.x = 2.5;
             if (!scene.setTransform(child.value(), greenTransform) || !scene.setTransform(blueEntity.value(), blueTransform))
                 throw std::runtime_error("Visual regression sprite positioning failed");
+            if (aiGameTesterGameViewEvidenceSmoke)
+            {
+                constexpr std::array<double, 3> fixtureX{{-1.25, 0.0, 1.25}};
+                for (std::size_t index = 0; index < smokeSpriteAssets.size(); ++index)
+                {
+                    const auto fixtureEntity = aiGameTesterGameViewSmokeScene.createEntity(
+                        "Game View smoke sprite " + std::to_string(index));
+                    if (!fixtureEntity || !aiGameTesterGameViewSmokeScene.setSpriteRenderer(
+                            fixtureEntity.value(), smokeSpriteAssets[index]))
+                        throw std::runtime_error("Game View evidence smoke could not create its isolated sprite fixture");
+                    astro::scene::Transform fixtureTransform;
+                    fixtureTransform.position.x = fixtureX[index];
+                    if (!aiGameTesterGameViewSmokeScene.setTransform(fixtureEntity.value(), fixtureTransform))
+                        throw std::runtime_error("Game View evidence smoke could not position its isolated sprite fixture");
+                }
+            }
             if (!saveSystemDocument.createGroup("smoke-actors")
                 || !saveSystemDocument.setGroupMember("smoke-actors", root.value(), true)
                 || !saveSystemDocument.createProfile("smoke-progress")
@@ -11322,9 +11350,11 @@ public:
                 aiGameTesterScreenshotMessage = tr("Finish a test for the open project before capturing evidence.");
                 return;
             }
-            const auto source = gameTarget.framebufferTexture();
-            const int width = gameTarget.framebufferWidth();
-            const int height = gameTarget.framebufferHeight();
+            auto& captureTarget = aiGameTesterGameViewEvidenceSmoke
+                ? aiGameTesterGameViewSmokeTarget : gameTarget;
+            const auto source = captureTarget.framebufferTexture();
+            const int width = captureTarget.framebufferWidth();
+            const int height = captureTarget.framebufferHeight();
             const auto pixelBytes = static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * 4;
             if (!bgfx::isValid(source) || width <= 0 || height <= 0
                 || pixelBytes > astro::ai::maxGameTestScreenshotBytes - 18)
@@ -11515,7 +11545,7 @@ public:
                 aiGameTesterScreenshotTga = std::move(encoded).value();
                 if (aiGameTesterGameViewEvidenceSmoke)
                 {
-                    aiGameTesterGameViewContentSmokePassed = smokeTgaContainsRedMarker(aiGameTesterScreenshotTga);
+                    aiGameTesterGameViewContentSmokePassed = smokeTgaContainsSpriteColorMarkers(aiGameTesterScreenshotTga);
                     if (!aiGameTesterGameViewContentSmokePassed)
                     {
                         aiGameTesterScreenshotMessage = tr("Captured Game View does not contain the expected rendered smoke sprite.");
@@ -15867,6 +15897,18 @@ public:
                         program, sampler, outputMode, layout, renderedTexture, renderError,
                         benchmark ? &editorGameTiming : nullptr, gameViewRuntime3d))
                 {
+                    if (aiGameTesterGameViewEvidenceSmoke)
+                    {
+                        bgfx::TextureHandle smokeTexture = BGFX_INVALID_HANDLE;
+                        std::string smokeRenderError;
+                        if (!aiGameTesterGameViewSmokeTarget.render(aiGameTesterGameViewSmokeScene,
+                                &*assetRegistry, spriteTextures, static_cast<int>(available.x),
+                                static_cast<int>(available.y), program, sampler, outputMode, layout,
+                                smokeTexture, smokeRenderError))
+                            throw std::runtime_error("Game View evidence smoke fixture render failed: "
+                                + smokeRenderError);
+                        (void)smokeTexture;
+                    }
                     ImGui::Image(static_cast<ImTextureID>(renderedTexture.idx + 1), available,
                         framebufferUv0(), framebufferUv1());
 #if defined(ASTRO_EDITOR_HAS_RENDER3D_SCENE_VIEW)
@@ -19217,7 +19259,7 @@ public:
             if (!vulkanSceneViewOnlySmoke && !compactMaskTransition
                 && !runtimeBgfxGameViewSmoke && !runtimeBgfxGameViewTextureSmoke
                 && !runtimeBgfxDirectionalLightSmoke && !codexReviewSmoke && !multiTransformInspectorSmoke
-                && !aiGameTesterSmoke
+                && !aiGameTesterSmoke && !primitiveMaterialSmoke && !isolateSceneViewSpriteSmoke
                 && !smokeScreenshotContainsSpriteColors(screenshotFile))
                 throw std::runtime_error("Scene/Game visual regression failed: screenshot lacks sprite colors");
 #if defined(ASTRO_EDITOR_HAS_RENDER3D_SCENE_VIEW)
@@ -19457,7 +19499,8 @@ public:
                 throw std::runtime_error("Editor Scene View visual smoke found too few white mesh pixels in the rendered viewport: "
                     + std::to_string(sceneViewWhitePixels));
             if (!runtimeBgfxGameViewSmoke && !runtimeBgfxGameViewTextureSmoke
-                && !runtimeBgfxDirectionalLightSmoke && !multiTransformInspectorSmoke && sceneViewBaseColorPixels < 32)
+                && !runtimeBgfxDirectionalLightSmoke && !multiTransformInspectorSmoke && !maskLitTexturedSmoke
+                && sceneViewBaseColorPixels < 32)
                 throw std::runtime_error("Editor Scene View visual smoke found too few base-color texture pixels: "
                     + std::to_string(sceneViewBaseColorPixels));
             if (!runtimeBgfxDirectionalLightSmoke
@@ -20284,7 +20327,7 @@ public:
             && (runtimeBgfxGameViewTextureSmoke || runtimeBgfxDirectionalLightSmoke
                 || multiTransformInspectorSmoke || sceneViewWhitePixels >= 32)
             && (runtimeBgfxGameViewTextureSmoke || runtimeBgfxDirectionalLightSmoke
-                || multiTransformInspectorSmoke || sceneViewBaseColorPixels >= 32)
+                || multiTransformInspectorSmoke || maskLitTexturedSmoke || sceneViewBaseColorPixels >= 32)
 #endif
 #if defined(ASTRO_EDITOR_HAS_RUNTIME_BGFX_3D)
             && (!runtimeBgfxGameViewSmoke || (gameTarget.runtimeBgfxAdapterUsed()
@@ -20713,12 +20756,13 @@ int main(int argc, char** argv)
             || multiTransformInspectorSmoke
             || runtimeBgfxGameViewSmoke || runtimeBgfxGameViewFallbackSmoke || runtimeBgfxGameViewTextureSmoke
             || runtimeBgfxDirectionalLightSmoke || runtimeBgfxPointLightSmoke);
+        const bool isolateSceneViewSpriteSmoke = smoke && !codexSpriteVisibilitySmoke;
         const bool benchmark3d = argc == 2 && std::string_view(argv[1]) == "--benchmark-3d";
         const bool benchmark = argc == 2
             && (std::string_view(argv[1]) == "--benchmark" || benchmark3d);
         return editor.run(smoke, benchmark, benchmark3d, inspectCopyDialog, windowGeometrySmoke, monitorDpiSmoke,
             alphaMaskBoundaryCase, maskMipUvScale, maskMipPattern, maskMipAlphaCutoff, gameViewCameraDiagnosticCase,
-            assetBrowserSmoke, assetBrowserModelPreviewSmoke, primitiveMaterialSmoke,
+            assetBrowserSmoke, assetBrowserModelPreviewSmoke, primitiveMaterialSmoke, isolateSceneViewSpriteSmoke,
             runtimeBgfxGameViewSmoke, runtimeBgfxGameViewFallbackSmoke, runtimeBgfxGameViewTextureSmoke,
             runtimeBgfxDirectionalLightSmoke, runtimeBgfxPointLightSmoke,
             directionalLightNoLightSmoke, directionalLightZeroShaderSmoke,

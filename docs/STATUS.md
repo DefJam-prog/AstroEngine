@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.139 sprite texture-batch correctness
+
+Исправлена адресация вершин в последовательных texture batches Scene View: индексы теперь локальны привязанному vertex subrange. До исправления проверка кадра показывала только один цвет; после — в сохранённом 286×166 Game View TGA smoke обнаружил **676 красных, 676 зелёных и 676 синих пикселей**. Тестовые 2D-маркеры изолированы от 3D alpha/mask фикстур; отдельный sprite-visibility smoke оставлен активным. C++ Release-сборка прошла; целевые проверки **8/8**, полный CTest **183 passed, 0 failed, 1 условный mixed-DPI skip из 184 за 330,24 с**. Подтверждена конфигурация Windows D3D11, другие GPU/platform не проверялись. Stage 09 открыт; Stage 10 не начинался. См. D420 и [отчёт 09.139](reports/09.139-multitexture-sprite-batching.md).
+
 ## Stage 09 continuation — 09.138 проверка содержимого Game View захвата
 
 Game View evidence smoke теперь проверяет, что захваченный и закодированный TGA содержит красный маркер SpriteRenderer из временного smoke-проекта. До этого тест подтверждал readback/сохранение и мог сравнить снимок с его же копией, не проверяя содержимое кадра. Проверяются размер/структура TGA и не менее 8 пикселей точного красного маркера; фактически найдено **312 пикселей**. Release-сборка `astro_editor` и `astro_editor_localization_tests` прошла; focused CTest: **4/4 passed**. Полный CTest: **183 passed, 0 failed, 1 условный mixed-DPI skip из 184 за 352,75 с**. Ограничение: проверка не доказывает корректность произвольного gameplay-кадра; mixed-DPI переход не проверен, так как подключённые мониторы имеют одинаковый scale. Stage 09 открыт, Stage 10 не начинался. См. [отчёт 09.138](reports/09.138-game-view-capture-content-smoke.md), D419.

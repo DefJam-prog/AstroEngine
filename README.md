@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — multi-texture Scene/Game View batching (09.139)
+
+Fixed the Scene View sprite batch index range: each texture batch now uses indices local to its bound vertex subrange, so later texture groups address their own quads. The AI Game Tester Game View capture smoke now checks red, green and blue fixture pixels in the encoded 286×166 TGA (**676 of each** on Windows D3D11). Smoke-only 2D markers are isolated from unrelated 3D alpha/mask baselines; the dedicated sprite-visibility smoke continues to exercise Scene View marker behavior. Focused checks passed **8/8** and final full Windows Release CTest passed **183, 0 failed, 1 conditional mixed-DPI skip of 184 (330.24 s)**. This is not a claim of general gameplay correctness or cross-platform validation. See [09.139 report](docs/reports/09.139-multitexture-sprite-batching.md), D420 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.
+
 ## Stage 09 continuation — Game View capture content smoke (09.138)
 
 The AI Game Tester Game View evidence smoke now checks that the captured, encoded framebuffer contains the red marker sprite from its disposable Editor smoke project. Previously it validated attachment/save plumbing and a self-copied visual baseline, without asserting rendered content. The new assertion covers one known marker only; it is not a gameplay correctness test or a general visual baseline. Focused Release checks passed **4/4**; full Windows Release CTest passed **183, skipped 1 conditional mixed-DPI test, failed 0 (184 total, 352.75 s)**. Stage 09 remains open; see [09.138 report](docs/reports/09.138-game-view-capture-content-smoke.md), D419, and the [completion audit](docs/reports/09-stage-completion-audit.md).

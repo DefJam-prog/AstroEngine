@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.139 — локальные индексы текстурных групп Scene View
+
+Scene View записывает вершины всех спрайтов в общий transient vertex buffer, но отправляет их отдельными последовательными texture batches. При привязке `setVertexBuffer` с `_startVertex = firstSprite * 4` индексы каждого четырёхвершинного квада должны быть локальными (`0,1,2,0,2,3`); абсолютные индексы повторно сдвигали бы адрес внутри уже ограниченного vertex subrange. Это исправляет отображение последующих текстур. Специальный Game View evidence smoke использует отдельную временную трёхцветную сцену и проверяет RGB-пиксели из сохранённого TGA. Тестовые Scene View маркеры отключаются только в остальных smoke-фикстурах, где они перекрывают независимые 3D alpha/mask эталоны; `editor.ai_sprite_visibility_review.smoke` сохраняет проверку видимости. API сцены и формат данных не меняются. См. D420 и [09.139](reports/09.139-multitexture-sprite-batching.md).
+
 ## Editor smoke DPI boundary (09.137)
 
 Coordinate-based Editor smoke tests may set `ASTRO_EDITOR_TEST_UI_SCALE` to a finite scale from 1 to 4. `Editor::run` reads this variable only when launched in smoke mode and ignores it for the dedicated mixed-DPI transition scenario. Normal Editor launch always derives ImGui scaling from `SDL_GetWindowDisplayScale`. CTest assigns 1.0 to Editor smoke cases so fixed logical-coordinate inputs and screenshot probes do not depend on the machine display setting; it does not claim that those UI interactions cover high-DPI layout. The UI scale policy unit test covers 100%, 125%, 150%, 200%, and clamp behavior, while mixed-DPI movement remains a separate conditional integration check. See D418 and [09.137](reports/09.137-editor-smoke-dpi-stability.md).

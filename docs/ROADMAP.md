@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.139 multi-texture sprite batches
+
+Fixed texture-group vertex/index addressing in the Scene View renderer. The Game View evidence test now proves that separate red, green and blue textures all reached the encoded framebuffer (676 classified pixels per color on the tested Windows D3D11 host). Isolated unrelated 3D alpha/mask smokes from 2D smoke markers without lowering pixel thresholds. Release build passed; focused checks passed **8/8**; full CTest passed **183**, failed **0**, and conditionally skipped mixed-DPI (**1 of 184**, 330.24 s). The fix is verified on this Windows backend only. Stage 09 remains open: general gameplay frame evidence, full live model-to-Apply security boundary, Stage 08 game-template prerequisites, and macOS/Linux Editor/iOS/Android builds remain unresolved. See D420, [09.139 report](reports/09.139-multitexture-sprite-batching.md), and the [Stage 09 audit](reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — 09.138 content assertion for Game View evidence
 
 The AI Game Tester screenshot smoke now verifies that the real Game View framebuffer TGA contains the red SpriteRenderer marker from its disposable smoke project. This prevents a blank or unrelated image from passing solely because capture/save works or a just-captured frame was copied as its own baseline. This proves only one rendered marker and the capture path; arbitrary gameplay frame testing, multi-scene visual baselines and provider-integrated capture remain open. Focused checks passed **4/4**; full Windows Release CTest passed **183, skipped 1 conditional mixed-DPI test, failed 0 (184 total, 352.75 s)**. See [09.138 report](reports/09.138-game-view-capture-content-smoke.md), D419, and the [Stage 09 audit](reports/09-stage-completion-audit.md). Stage 09 remains open; Stage 10 has not started.

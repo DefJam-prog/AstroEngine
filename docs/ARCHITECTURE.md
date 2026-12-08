@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.153 — additional Linux network syscall checks
+
+The fixture verifies that seccomp rejects `socket`, `socketpair`, `connect`, `sendto`, and (when the syscall number exists in the build headers) `io_uring_setup`. For `connect` and `sendto`, it opens an IPv4 UDP socket before installing seccomp and uses only a loopback destination; the filter must reject the calls with `EPERM`. This remains a selected-syscall test, not complete network isolation. See D434 and [09.153](reports/09.153-linux-network-denials.md).
+
 ## Stage 09.152 — inherited descriptor hygiene in the Linux test child
 
 Before applying Landlock/seccomp, the fixture child uses Linux `close_range` to preserve only its structured-report descriptor. A sentinel pipe deliberately inherited across `fork` must return `EBADF` from `fcntl(F_GETFD)`. This is a test-only primitive; it is not integrated into a production launcher, does not verify `exec` behavior, and does not establish a general handle allow-list. See D433 and [09.152](reports/09.152-linux-fd-hygiene.md).

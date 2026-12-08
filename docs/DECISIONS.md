@@ -2381,3 +2381,7 @@ Extend the existing temporary child fixture to assert Landlock denials for trunc
 # D433 — Test inherited descriptor closure before Linux worker policy (Stage 09.152)
 
 In the test child only, close descriptors from 3 upward with Linux `close_range`, preserving the structured-report pipe. Create a sentinel pipe before `fork` and require that its inherited descriptor returns `EBADF` after cleanup. Skip only when `SYS_close_range` is missing at compile time or the runtime syscall returns `ENOSYS`; other failures must fail. Do not imply this is integrated with a process launcher or survives/validates an `exec` transition. Worker execution stays disabled until a production launcher owns an explicit descriptor allow-list and tests it. See [09.152 report](reports/09.152-linux-fd-hygiene.md).
+
+# D434 — Exercise more selected Linux network denials (Stage 09.153)
+
+Verify `socketpair`, `connect`, and `sendto` are rejected with `EPERM`, in addition to `socket`; open a UDP socket before seccomp installation so connect/sendto denial is checked against an existing descriptor. Use only a loopback address and never establish a listener or external connection. Also test `io_uring_setup` when its syscall number is present in build headers. This remains a finite syscall matrix and must not be described as complete network isolation. Preserve the earlier narrow claims and keep production C# worker execution disabled. See [09.153 report](reports/09.153-linux-network-denials.md).

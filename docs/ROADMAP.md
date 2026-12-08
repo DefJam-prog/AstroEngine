@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.153 additional network denials
+
+Seccomp denial fixture дополнен проверками `socketpair`, `connect` и `sendto`; для connect/sendto используется созданный до фильтрации IPv4 UDP socket и loopback-адрес. При наличии syscall в текущих заголовках отдельно проверяется `io_uring_setup`. Эти конкретные операции обязаны завершиться `EPERM`; они не дают гарантии для всех сетевых путей или production worker. См. D434 и [09.153 report](reports/09.153-linux-network-denials.md).
+
 ## Stage 09 continuation — 09.152 inherited FD hygiene check
 
 Тестовый Linux child использует `close_range`, оставляя только собственный pipe отчёта, и проверяет, что заранее унаследованный sentinel pipe закрыт (`fcntl(F_GETFD)` возвращает `EBADF`). Это проверяет точный механизм в fixture, но не production launcher, `exec`-границу или полный allow-list дескрипторов. C# worker остаётся выключенным. См. D433 и [09.152 report](reports/09.152-linux-fd-hygiene.md).

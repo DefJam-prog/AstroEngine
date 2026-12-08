@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — broaden Linux network syscall denials (09.153)
+
+Extended the Linux sandbox fixture to check `socketpair`, `connect`, `sendto`, and `io_uring_setup` in addition to socket creation. A UDP socket is opened before seccomp is installed; later network operations on that existing descriptor must still fail with `EPERM`. The loopback target is never contacted because seccomp rejects the syscall. This does not cover every network path or inherit/close policies in a production worker. See [09.153 report](docs/reports/09.153-linux-network-denials.md) and D434.
+
 ## Stage 09 continuation — inherited descriptor hygiene fixture (09.152)
 
 The Linux test child now uses `close_range` to retain only its report pipe and verifies that a deliberately inherited sentinel pipe is closed before filesystem/network restrictions are applied. This tests a concrete cleanup step only; no production process launcher or C# worker uses it yet. See [09.152 report](docs/reports/09.152-linux-fd-hygiene.md), D433.

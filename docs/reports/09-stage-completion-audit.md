@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.153 audit addendum — additional Linux network syscall denials
+
+Extended the test seccomp matrix to `socketpair`, `connect`, `sendto`, and `io_uring_setup` (available in this host's headers), in addition to `socket`. The latter two run against an IPv4 UDP descriptor opened before filter installation and target only loopback; the blocked calls return `EPERM`. Focused test passed **10/10**; the full Linux suite passed **72/72**, no skips, in **2.01 s**. This does not cover all syscalls, inherited network channels, IPC, or production worker integration. POSIX worker remains disabled, Stage 09 remains open and Stage 10 has not started. See D434 and [09.153](09.153-linux-network-denials.md).
+
 ## 09.152 audit addendum — close inherited descriptors in the Linux test child
 
 Before applying the Landlock/seccomp fixture, the child now closes descriptors >= 3 except the report pipe with `close_range`. Both ends of a deliberately inherited sentinel pipe must be closed. Focused test passed **10/10**; the full Linux suite passed **72/72**, no skips, in **2.15 s**. This only tests the syscall sequence after `fork`; it is not a production launcher, post-`exec` allow-list, or multithreaded process boundary. POSIX worker remains disabled, Stage 09 remains open and Stage 10 has not started. See D433 and [09.152](09.152-linux-fd-hygiene.md).

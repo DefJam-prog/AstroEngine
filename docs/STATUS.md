@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.153 additional Linux network denials
+
+В тесте seccomp проверяются `socketpair`, `connect` и `sendto`, в том числе на UDP-сокете, открытом до установки filter; `io_uring_setup` блокируется, поскольку syscall доступен в текущих заголовках. Все вызовы возвращают ожидаемый `EPERM`; endpoint только loopback и реального сетевого обмена нет. Focused CTest прошёл 10/10 повторов; полный Linux CTest — 72/72 без skip за 2.01 с. Это не полная сетевая изоляция: другие syscall/IPC пути и production worker не проверены. См. D434 и [09.153 report](reports/09.153-linux-network-denials.md).
+
 ## Stage 09 continuation — 09.152 inherited descriptor hygiene
 
 В Linux denial fixture добавлено закрытие унаследованных дескрипторов через `close_range` с сохранением только канала отчёта. Тест заранее создаёт sentinel pipe, переданный через `fork`, и подтверждает закрытие обоих его концов в child. Focused test прошёл 10/10 повторов; полный Linux CTest — 72/72 без skip за 2.15 с. Это не production launcher: `exec`, общий allow-list и подключение к C# worker не реализованы. Worker execution остаётся disabled. См. D433 и [09.152 report](reports/09.152-linux-fd-hygiene.md).

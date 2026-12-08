@@ -12,6 +12,7 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <netinet/in.h>
 #include <string_view>
 #include <string>
 #include <system_error>
@@ -57,6 +58,10 @@ struct ChildReport final
     int deniedRename{};
     int deniedSymlink{};
     int inheritedSentinelClosed{};
+    int deniedSocketPair{};
+    int deniedConnect{};
+    int deniedSendTo{};
+    int deniedIoUringSetup{1};
 };
 
 bool writeAll(const int descriptor, const void* const data, const std::size_t size)
@@ -247,8 +252,17 @@ int runRestrictedChild(const int reportPipe, const std::filesystem::path& allowe
         ::close(ruleset); report.setupError = 4; writeAll(reportPipe, &report, sizeof(report)); return 34;
     }
     ::close(ruleset);
+
+    const int preopenedDatagram = ::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (preopenedDatagram < 0)
+    {
+        report.setupError = 8;
+        writeAll(reportPipe, &report, sizeof(report));
+        return 77;
+    }
     if (installNetworkDenyFilter() != 0)
     {
+        ::close(preopenedDatagram);
         report.setupError = 5; writeAll(reportPipe, &report, sizeof(report)); return 35;
     }
 
@@ -317,13 +331,42 @@ int runRestrictedChild(const int reportPipe, const std::filesystem::path& allowe
     report.deniedSocket = networkSocket < 0 && errno == EPERM;
     if (networkSocket >= 0) ::close(networkSocket);
 
+    int socketPair[2]{};
+    errno = 0;
+    const int socketPairResult = ::socketpair(AF_UNIX, SOCK_STREAM, 0, socketPair);
+    report.deniedSocketPair = socketPairResult != 0 && errno == EPERM;
+    if (socketPairResult == 0) { ::close(socketPair[0]); ::close(socketPair[1]); }
+
+    sockaddr_in loopback{};
+    loopback.sin_family = AF_INET;
+    loopback.sin_port = htons(9);
+    loopback.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    errno = 0;
+    report.deniedConnect = ::connect(preopenedDatagram,
+        reinterpret_cast<const sockaddr*>(&loopback), sizeof(loopback)) != 0 && errno == EPERM;
+
+    const char payload = 'x';
+    errno = 0;
+    report.deniedSendTo = ::sendto(preopenedDatagram, &payload, sizeof(payload), 0,
+        reinterpret_cast<const sockaddr*>(&loopback), sizeof(loopback)) < 0 && errno == EPERM;
+    ::close(preopenedDatagram);
+
+#ifdef __NR_io_uring_setup
+    errno = 0;
+    const long ioUringDescriptor = ::syscall(__NR_io_uring_setup, 1, nullptr);
+    report.deniedIoUringSetup = ioUringDescriptor < 0 && errno == EPERM;
+    if (ioUringDescriptor >= 0) ::close(static_cast<int>(ioUringDescriptor));
+#endif
+
     const bool checksPassed = report.allowedRead && report.deniedOutsideRead
         && report.deniedProjectWrite && report.deniedAllowedWrite && report.deniedSocket
         && report.deniedTruncate && report.deniedCreateFile && report.deniedCreateDirectory
         && report.deniedUnlinkProject && report.deniedUnlinkAllowed && report.deniedRename
-        && report.deniedSymlink && report.inheritedSentinelClosed;
+        && report.deniedSymlink && report.inheritedSentinelClosed && report.deniedSocketPair
+        && report.deniedConnect && report.deniedSendTo;
+    const bool allNetworkChecksPassed = checksPassed && report.deniedIoUringSetup;
     writeAll(reportPipe, &report, sizeof(report));
-    return checksPassed ? 0 : 36;
+    return allNetworkChecksPassed ? 0 : 36;
 }
 #endif
 }
@@ -424,6 +467,10 @@ int main()
     CHECK(report.deniedRename == 1);
     CHECK(report.deniedSymlink == 1);
     CHECK(report.inheritedSentinelClosed == 1);
+    CHECK(report.deniedSocketPair == 1);
+    CHECK(report.deniedConnect == 1);
+    CHECK(report.deniedSendTo == 1);
+    CHECK(report.deniedIoUringSetup == 1);
     const auto fileContents = [](const fs::path& path)
     {
         std::ifstream file(path, std::ios::binary);

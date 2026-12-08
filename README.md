@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — candidate provenance and paired review 09.135
+
+Native candidate benchmark reports can now bind a hash-verified build result to the proposal ID/hash, candidate snapshot/tree, post-build provenance, and candidate executable. Three Windows Release pairs used the isolated AppContainer + Job route and report v3; every fixed-scene image comparison had zero different pixels. The tested direct model-origin read candidate was rejected: 1000-mesh preparation p95 regressed by 33.7% and the executable grew by 512 bytes. It was not applied to production. Full CTest was affected by this session's `uiScale=2` GUI harness (109/184 passed, 73 failed, 2 conditional skips); focused candidate, AppContainer and pair checks passed. See [09.135 report](docs/reports/09.135-native-candidate-provenance-binding.md), D416, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — sandboxed native benchmark pairs 09.134
 
 The paired native optimization runner now sends baseline and candidate through the existing AppContainer + Job supervisor; it no longer directly launches either Editor executable, including for image comparison. Four verified Scene View TGA captures are exported create-new into an empty `build/` run directory and compared locally. Focused security tests passed, and full Windows Release CTest passed **182/183** with one conditional mixed-DPI skip. The self-pair showed zero pixel differences; it is not evidence that a distinct candidate is beneficial or signed. See [09.134 report](docs/reports/09.134-sandboxed-native-benchmark-pairs.md), D414 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).

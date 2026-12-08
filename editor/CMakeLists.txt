@@ -401,6 +401,13 @@ if(BUILD_TESTING)
             TIMEOUT 180 LABELS "smoke;editor;performance;3d" RUN_SERIAL TRUE)
 
         if(WIN32)
+            if(ASTRO_PWSH_EXECUTABLE)
+                add_test(NAME ai.native_candidate_binding.integration
+                    COMMAND "${ASTRO_PWSH_EXECUTABLE}" -NoProfile -File
+                        "${PROJECT_SOURCE_DIR}/tests/integration/runtime/NativeCandidateBindingTests.ps1")
+                set_tests_properties(ai.native_candidate_binding.integration PROPERTIES
+                    TIMEOUT 15 LABELS "integration;ai;optimization;security;serialization")
+            endif()
             if(ASTRO_PWSH_EXECUTABLE AND ASTRO_DOTNET_ROOT)
                 add_test(NAME editor.native_editor_appcontainer_benchmark.integration
                     COMMAND "${ASTRO_PWSH_EXECUTABLE}" -NoProfile -File

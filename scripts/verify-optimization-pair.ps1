@@ -5,6 +5,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'NativeCandidateBinding.ps1')
 
 function Assert-NoReparsePoints([string]$Path) {
     $fullPath = [IO.Path]::GetFullPath($Path)
@@ -55,7 +56,7 @@ try {
     if ($actualSha256 -cne $ExpectedSha256.ToLowerInvariant()) { throw 'Optimization report SHA-256 does not match the supplied digest.' }
     $jsonText = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
     $report = ConvertFrom-Json -InputObject $jsonText -AsHashtable -Depth 12
-    if ($report.format -cne 'ASTRO_OPTIMIZATION_PAIR' -or $report.version -notin @(1, 2) -or
+    if ($report.format -cne 'ASTRO_OPTIMIZATION_PAIR' -or $report.version -notin @(1, 2, 3) -or
         $report.automaticAcceptance -ne $false -or
         $report.gameplayBehaviorEvidence -cne 'NOT_CAPTURED' -or
         $report.environmentFingerprint -notmatch '^[0-9a-f]{64}$' -or
@@ -99,6 +100,14 @@ try {
                 [Security.Cryptography.SHA256]::HashData($canonicalManifestBytes)).ToLowerInvariant()
             if ($provenance.manifestSha256 -cne $canonicalManifestSha256) {
                 throw 'Optimization build provenance does not match its canonical manifest digest.'
+            }
+            if ($report.version -ge 3 -and $entry.expectedCaptureDirectory -ceq 'candidate' -and
+                -not (Test-NativeCandidateBinding $binary.candidateArtifactBinding $provenance $binary.executableSha256)) {
+                throw 'Optimization candidate proposal/build-result binding is missing, inconsistent, or tampered.'
+            }
+            if ($report.version -ge 3 -and $entry.expectedCaptureDirectory -ceq 'baseline' -and
+                $binary.Contains('candidateArtifactBinding')) {
+                throw 'Candidate artifact binding must be attached only to the candidate executable.'
             }
         }
         $expectedCounts = @(1, 100, 500, 1000)

@@ -6,11 +6,13 @@ param(
     [Parameter(Mandatory = $true)][string]$ValidatorDll,
     [Parameter(Mandatory = $true)][string]$Fixture,
     [string]$OutputDirectory = '',
+    [string]$CandidateBuildResultPath = '',
     [switch]$VerifyIntegrityFailure
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+. (Join-Path $PSScriptRoot 'NativeCandidateBinding.ps1')
 $buildRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot 'build'))
 $defaultOutputDirectory = Join-Path $repoRoot 'build/OptimizationReports'
 
@@ -334,6 +336,14 @@ $baselinePath = [IO.Path]::GetFullPath($BaselineExecutable)
 $candidatePath = [IO.Path]::GetFullPath($CandidateExecutable)
 $baselineBuild = Get-ReleaseBuildRoot $baselinePath
 $candidateBuild = Get-ReleaseBuildRoot $candidatePath
+$candidateArtifactBinding = $null
+if (-not [string]::IsNullOrWhiteSpace($CandidateBuildResultPath)) {
+    $resultPath = [IO.Path]::GetFullPath($CandidateBuildResultPath)
+    if (-not (Test-ContainedPath $resultPath $buildRoot)) { throw 'Candidate build result must be inside this repository build/ directory.' }
+    Assert-NoReparsePoints $resultPath
+    $candidateProvenance = Get-BuildProvenance $candidatePath $candidateBuild
+    $candidateArtifactBinding = Get-NativeCandidateBinding $resultPath $candidateProvenance.manifest.executable.sha256 $candidateProvenance
+}
 $outputPath = [IO.Path]::GetFullPath($OutputDirectory)
 if (-not (Test-ContainedPath $outputPath $buildRoot)) { throw 'Output must be inside this repository build/ directory.' }
 Assert-NoReparsePoints $outputPath
@@ -349,6 +359,7 @@ New-Item -ItemType Directory -Path $candidateCaptureDirectory | Out-Null
 
 $baseline = Invoke-Benchmark $baselinePath 'Baseline' $baselineCaptureDirectory $runDirectory
 $candidate = Invoke-Benchmark $candidatePath 'Candidate' $candidateCaptureDirectory $runDirectory
+if ($null -ne $candidateArtifactBinding) { $candidate['candidateArtifactBinding'] = $candidateArtifactBinding }
 if ($baseline.renderer -cne $candidate.renderer) { throw 'Baseline and candidate used different renderer backends.' }
 
 $gpu = 'unavailable'
@@ -414,7 +425,7 @@ $visualEvidenceStatus = if ($allVisualUnchanged) { 'CAPTURED_AND_NO_PIXEL_DIFFER
 $destination = Join-Path $runDirectory ($runId + '.json')
 $report = [ordered]@{
     format = 'ASTRO_OPTIMIZATION_PAIR'
-    version = 2
+    version = if ($null -ne $candidateArtifactBinding) { 3 } else { 2 }
     runId = $runId
     createdUtc = [DateTime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
     environmentFingerprint = $environmentFingerprint
@@ -432,7 +443,12 @@ $report = [ordered]@{
 }
 $json = ConvertTo-Json -InputObject $report -Depth 10
 $validated = $json | ConvertFrom-Json -Depth 10
-if ($validated.format -cne 'ASTRO_OPTIMIZATION_PAIR' -or $validated.version -ne 2 -or $validated.comparisons.Count -ne 4 -or $validated.automaticAcceptance -ne $false -or @($validated.baseline.scenes | Where-Object { $_.sampleCount -ne 48 -or -not $_.renderContractPassed }).Count -ne 0 -or @($validated.candidate.scenes | Where-Object { $_.sampleCount -ne 48 -or -not $_.renderContractPassed }).Count -ne 0) {
+if ($validated.format -cne 'ASTRO_OPTIMIZATION_PAIR' -or $validated.version -notin @(2, 3) -or
+    ($null -ne $candidateArtifactBinding -and $validated.version -ne 3) -or
+    ($null -eq $candidateArtifactBinding -and $validated.version -ne 2) -or
+    $validated.comparisons.Count -ne 4 -or $validated.automaticAcceptance -ne $false -or
+    @($validated.baseline.scenes | Where-Object { $_.sampleCount -ne 48 -or -not $_.renderContractPassed }).Count -ne 0 -or
+    @($validated.candidate.scenes | Where-Object { $_.sampleCount -ne 48 -or -not $_.renderContractPassed }).Count -ne 0) {
     throw 'Serialized optimization evidence failed its strict local consistency checks.'
 }
 $selfPairCaptureFailure = $validated.baseline.executableSha256 -ceq $validated.candidate.executableSha256 -and ($validated.baseline.captures.Count -ne 4 -or $validated.candidate.captures.Count -ne 4 -or @($validated.comparisons | Where-Object { -not $_.visualComparison.comparable -or $null -eq $_.visualComparison.metrics -or $_.visualComparison.metrics.comparedPixels -eq 0 -or $_.visualComparison.metrics.differentPixels -ne 0 }).Count -ne 0)

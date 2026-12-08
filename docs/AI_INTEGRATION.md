@@ -1,5 +1,9 @@
 # Codex / AI Integration и безопасность
 
+## Native candidate provenance binding (09.135)
+
+`run-optimization-pair.ps1 -CandidateBuildResultPath <build-result.json>` emits report v3. It embeds the exact UTF-8 build-result bytes and SHA-256, then checks the result against the candidate executable and its post-build provenance: proposal ID/hash, candidate snapshot manifest/tree, provenance and EXE digests. The report verifier rejects mismatched or modified embedded result bytes. Existing report v1/v2 remains readable; self-pairs without a candidate build result stay v2. This is unsigned local traceability, not proof of authorship, producer identity, approval or exact compiler reads. Native programs still run only through the fixed AppContainer + Job supervisor. The 09.135 measured candidate was rejected on performance and not applied. See D416 and [09.135](reports/09.135-native-candidate-provenance-binding.md).
+
 ## Native optimization pair sandbox boundary (09.134)
 
 The paired runner now starts only the local .NET metadata-validator supervisor. Each baseline/candidate executable is copied to a temporary input root and launched there under the fixed no-capability AppContainer + Job benchmark contract. The supervisor validates scene metrics and TGA pixel hashes before a create-new export into an empty output directory; the script restricts evidence to `build/` and compares images without invoking either Editor binary a second time. This covers the current Windows fixed benchmark route, not every native candidate execution path, signatures, tamper-proof evidence or all Windows escape classes. The CTest self-pair verifies identical pixels for the current binary only. See D414 and [09.134](reports/09.134-sandboxed-native-benchmark-pairs.md).

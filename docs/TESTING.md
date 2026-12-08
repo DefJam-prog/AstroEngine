@@ -1,5 +1,17 @@
 # Проверки и критерии готовности функций
 
+## 09.135 — hash-bound native candidate pair evidence
+
+Windows x64, MSVC 19.44, Ninja, PowerShell 7 and local .NET SDK 10.0.404:
+
+```powershell
+cmake --build build\07.2d-release-clean --config Release --target astro_editor --parallel 8
+ctest --test-dir build\07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(ai\.native_candidate_binding\.integration|editor\.native_editor_appcontainer_benchmark\.integration|editor\.ai_optimization_pair\.integration)$"
+ctest --test-dir build\07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(ai\.native_candidate_snapshot\.integration|ai\.codex_mcp_stdio\.integration)$"
+```
+
+The binding integration test verifies a valid result plus tampered-byte, proposal-hash and executable-hash refusal. The pair runner accepts `-CandidateBuildResultPath` only under repository `build/`; with that option it embeds the exact result bytes, emits v3 and revalidates the candidate identity against post-build provenance and EXE hashes. Without that option the existing v2 self-pair remains unchanged. Three actual v3 Release pairs on 2026-12-08 used one candidate build and D3D11/AppContainer+Job; all four image comparisons per pair reported zero changed pixels. The candidate regressed the 1000-mesh preparation and full-frame p95 and was rejected. Full suite in this display session: **109/184 passed, 73 failed, 2 conditional skips** in **292.91 s**; `uiScale=2` caused the GUI screenshot/click failures. The `csharp_metadata_diagnostics.unit` failure (`sentinel-inherited=0`) remains reproducible. Following CMake cache provenance refresh, the pair and candidate binding focused checks passed; see the report for the exact command evidence and hashes.
+
 ## 09.134 — sandboxed native optimization pair
 
 Build and focused checks (Windows x64, MSVC 19.44, Ninja, local .NET SDK 10.0.404):

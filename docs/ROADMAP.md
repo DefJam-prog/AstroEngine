@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.135 привязка candidate к paired benchmark (completed, кандидат отклонён)
+
+Report v3 связывает embedded build-result, proposal ID/hash, snapshot/tree hashes, post-build provenance и EXE hash; verifier отказывает при несовпадении привязки. Три Windows Release пары были запущены через AppContainer + Job, четыре фиксированные сцены дали нулевые pixel differences. Проверенный прямой доступ к model-space origin уменьшил медианный preparation p95 на 500 мешах на 5,8%, но ухудшил его на 1000 мешах на 33,7%, полный frame p95 1000 мешей — на 2,1%, а EXE вырос на 512 байт. Кандидат не принят и в production не применён. Полный CTest в этой сессии: 109/184 passed, 73 failed, 2 conditional skips; основная масса GUI smoke запускалась при `uiScale=2`, один C# diagnostics unit нестабилен. См. D416 и [09.135 report](reports/09.135-native-candidate-provenance-binding.md). Stage 09 остаётся открытым, Stage 10 не начинался.
+
 ## Stage 09 continuation — 09.134 безопасный парный запуск нативных кандидатов (completed)
 
 Парный runner больше не стартует baseline/candidate Editor напрямую и не вызывает candidate для сравнения изображений. Каждый бинарник запускается только фиксированным AppContainer + Job супервизором; экспортируются ровно четыре проверенные TGA в новый пустой каталог под `build/`. Полный Windows Release CTest: **182 passed, 0 failed, 1 conditional mixed-DPI skip из 183**. Self-pair дал четыре сравнимых снимка и ноль разных пикселей. Это проверяет безопасный маршрут и отчёт, но не закрывает подпись/аутентичность provenance и качество отличающегося кандидата. Stage 09 остаётся открытым, Stage 10 не начат. См. D414 и [09.134 report](reports/09.134-sandboxed-native-benchmark-pairs.md).

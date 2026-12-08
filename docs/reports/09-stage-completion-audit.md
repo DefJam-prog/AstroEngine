@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.149 audit addendum — read-only Linux sandbox API discovery
+
+Added runtime probes for Landlock ABI version, seccomp filter-action availability, and `PR_GET_NO_NEW_PRIVS` query support. On the current WSL Linux 6.18.58.1 kernel, Landlock reported ABI 7 and both other checks were available. The probe did not install a filter or alter process policy. The pure readiness model checks 54 combinations and always leaves worker execution disabled because enforcement and worker integration are not implemented. Linux build and full CTest passed **71/71**. This is system-API discovery only, not a sandbox claim. Stage 09 remains open; Stage 10 has not started. See D430 and [09.149](09.149-linux-sandbox-api-probe.md).
+
 ## 09.148 audit addendum — POSIX C# worker security gate
 
 Reviewed the current Win32 process paths and the POSIX assembly opener against official platform documentation. Recorded separate threat boundaries for metadata-only PE parsing, project build tools and intentional script execution; defined Linux and macOS prerequisites plus concrete deny/limit integration tests. No worker or feature flag was enabled. Linux Landlock capability is runtime/kernel-dependent; seccomp alone does not provide filesystem confinement. macOS App Sandbox has a distinct signed-app/helper model. Stage 09 remains open; Stage 10 has not started. See D429, [09.148](09.148-posix-worker-security-gate.md) and [requirements](../CSHARP_WORKER_SECURITY.md).

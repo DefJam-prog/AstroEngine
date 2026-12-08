@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — Linux sandbox API capability probe (09.149)
+
+Added a read-only Linux probe for Landlock ABI, seccomp filter-action discoverability and `PR_GET_NO_NEW_PRIVS` query support. On this WSL host it reported Landlock ABI **7** and both other API checks available. A pure capability model checks **54** state/ABI combinations and deliberately keeps `worker_execution=disabled` even when all APIs are discoverable; the runtime smoke installs no policy. Linux CTest passed **71/71**. This does not prove that a sandbox can be installed or that any process is confined. See [09.149 report](docs/reports/09.149-linux-sandbox-api-probe.md), D430 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.
+
 ## Stage 09 continuation — POSIX C# worker security gate (09.148)
 
 Recorded the threat model and acceptance gate for any future POSIX metadata worker. The current POSIX file policy/descriptor does not sandbox a process; metadata inspection, intentional Play Mode script execution and C# build steps have different trust levels. Linux worker execution must fail closed if its runtime filesystem/network/process controls are unavailable; macOS requires its own signed-App-Sandbox/helper validation. No process worker or C# execution was enabled in this step. See [09.148 report](docs/reports/09.148-posix-worker-security-gate.md), [worker security requirements](docs/CSHARP_WORKER_SECURITY.md), D429 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.

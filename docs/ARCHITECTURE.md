@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.149 — read-only Linux sandbox API probe
+
+`probeLinuxSandboxApis()` только спрашивает версию Landlock ABI, доступность seccomp action и возможность запросить `PR_GET_NO_NEW_PRIVS`; он не устанавливает `PR_SET_NO_NEW_PRIVS`, Landlock ruleset или seccomp filter. `evaluatePosixSandboxCapability()` сообщает обнаруженные prerequisites, но всегда оставляет `workerExecutionEnabled=false` и причину `WorkerNotImplemented`, даже если все API доступны. Это runtime discovery, не capability enforcement, не sandbox и не signal для запуска дочернего процесса. См. D430 и [09.149](reports/09.149-linux-sandbox-api-probe.md).
+
 ## Stage 09.148 — security gate для POSIX C# worker
 
 Не объединять path policy, metadata parse, запуск инструмента сборки и Play Mode execution в одну capability. Win32 metadata процесс с ограниченным наследованием HANDLE не является AppContainer; AppContainer + Job относится к отдельным проверенным маршрутам. На POSIX capability worker должна оставаться выключенной, пока runtime-probed filesystem/network/process restrictions, child cleanup, ресурсоограничения и реальные denial-smoke tests не доказаны для конкретной ОС. Linux Landlock ABI проверяется во время запуска и доступность функций зависит от версии ядра; seccomp дополняет ограничения syscall, но сам по себе не задаёт filesystem policy. macOS требует отдельного подписанного sandbox/helper маршрута; одинаковые POSIX file APIs не означают одинаковую изоляцию. См. D429 и [security requirements](CSHARP_WORKER_SECURITY.md).

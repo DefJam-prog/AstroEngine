@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.149 Linux sandbox API probe
+
+Добавлен только read-only Linux probe Landlock ABI, seccomp action и `PR_GET_NO_NEW_PRIVS`; текущий WSL сообщил ABI 7 и доступность всех трёх запросов. Exhaustive unit проверил 54 сочетания статусов/ABI; runtime smoke подтвердил, что `worker_execution` остаётся disabled, и не менял политику процесса. Linux CTest: **71/71**. Sandbox worker и его enforcement отсутствуют. Stage 09 открыт, Stage 10 не начинался. См. D430, [отчёт 09.149](reports/09.149-linux-sandbox-api-probe.md) и [аудит](reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — 09.148 POSIX worker threat model
 
 Создан проверяемый security gate для будущего POSIX metadata worker: разделены метаданные, сборка C# и исполнение скриптов; описаны обязательные runtime-проверки изоляции, ограничения ресурсов, секретов, сети, файлов и жизненного цикла дочерних процессов. Capability исполнения остаётся выключенной, Linux/macOS worker не создавался. Учтены официальные различия Landlock/seccomp и macOS App Sandbox. Это design-only подэтап, поэтому тесты кода не добавлялись и не запускались; предыдущие Linux 69/69 и 10/10 остаются результатами 09.147, не проверкой этого документа. Stage 09 открыт, Stage 10 не начинался. См. D429, [отчёт 09.148](reports/09.148-posix-worker-security-gate.md), [security requirements](CSHARP_WORKER_SECURITY.md) и [аудит](reports/09-stage-completion-audit.md).

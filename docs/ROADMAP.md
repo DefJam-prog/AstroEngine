@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.149 Linux sandbox API probe
+
+Добавлен Linux-only read-only probe Landlock ABI/seccomp action/`PR_GET_NO_NEW_PRIVS` и чистая модель причины отсутствия worker. На WSL выявлены Landlock ABI **7**, seccomp API и no-new-privileges query. Unit проверил **54** сочетания; runtime smoke не менял policy, полный Linux CTest прошёл **71/71**. При любых найденных API `worker_execution` остаётся disabled: обнаружение системных вызовов не доказывает применение политики. См. D430 и [09.149 report](reports/09.149-linux-sandbox-api-probe.md).
+
 ## Stage 09 continuation — 09.148 POSIX C# worker security gate
 
 Зафиксированы разные границы доверия для metadata inspection, C# build и исполнения игровых скриптов. POSIX worker нельзя включать только на основании descriptor-safe пути или наличия `dotnet`; нужно доказать ограничения чтения/записи/сети, окружения и наследуемых handle, время/ресурсы и закрытие дерева процессов. Linux Landlock требует runtime probe ABI и fail-closed для обязательных гарантий; seccomp не заменяет файловые правила. macOS App Sandbox/helper проверяется отдельно с подписью/entitlements. В этом подэтапе реализация worker не добавлялась и capability остаётся выключенной. См. D429, [09.148 report](reports/09.148-posix-worker-security-gate.md) и [security gate](CSHARP_WORKER_SECURITY.md).

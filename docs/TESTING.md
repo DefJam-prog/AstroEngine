@@ -1,5 +1,15 @@
 # Проверки и критерии готовности функций
 
+## 09.149 — Linux sandbox API probe
+
+```bash
+cmake --build build/09.119-linux-graphics --parallel 4
+ctest --test-dir build/09.119-linux-graphics --output-on-failure --parallel 1 --output-log build/09.119-linux-graphics/09.149-full-ctest.log
+build/09.119-linux-graphics/tests/astro_posix_sandbox_capability_tests --runtime-probe
+```
+
+Linux build succeeded; full CTest passed **71/71** in **2.65 s**. `editor.posix_sandbox_capability.unit` checks 54 model combinations; `editor.posix_sandbox_api_probe.smoke` makes only read-only availability queries. This host reported Landlock ABI 7, seccomp action query available, and `PR_GET_NO_NEW_PRIVS` query available. No filter or process attribute was changed; the model always reports execution disabled. These results do not prove that an enforcing policy can be installed. See [09.149 report](reports/09.149-linux-sandbox-api-probe.md).
+
 ## 09.148 — POSIX C# worker security gate (design only)
 
 Изменений кода/поведения нет, поэтому новый CTest не запускался. Для будущего worker критерии и обязательные реальные denial-тесты описаны в [CSHARP_WORKER_SECURITY.md](CSHARP_WORKER_SECURITY.md): недоступные запрещённые файлы и запись в проект, сетевые попытки, наследование лишних fd/env, fork/descendant cleanup, timeout/cancel, CPU/memory/output limits, malformed metadata, отсутствие runtime sandbox capability и отказ без unsandboxed fallback. Проверки должны выполняться на конкретной поддерживаемой ОС/ядре/entitlement-сборке; документ не подтверждает, что они уже пройдены. См. [09.148 report](reports/09.148-posix-worker-security-gate.md).

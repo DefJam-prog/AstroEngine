@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.148 POSIX worker threat model
+
+Создан проверяемый security gate для будущего POSIX metadata worker: разделены метаданные, сборка C# и исполнение скриптов; описаны обязательные runtime-проверки изоляции, ограничения ресурсов, секретов, сети, файлов и жизненного цикла дочерних процессов. Capability исполнения остаётся выключенной, Linux/macOS worker не создавался. Учтены официальные различия Landlock/seccomp и macOS App Sandbox. Это design-only подэтап, поэтому тесты кода не добавлялись и не запускались; предыдущие Linux 69/69 и 10/10 остаются результатами 09.147, не проверкой этого документа. Stage 09 открыт, Stage 10 не начинался. См. D429, [отчёт 09.148](reports/09.148-posix-worker-security-gate.md), [security requirements](CSHARP_WORKER_SECURITY.md) и [аудит](reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — 09.147 bounded POSIX descriptor reads
 
 Добавлено чтение в caller-owned `span<byte>` через `pread`, без выделения памяти API и с проверкой offset range. Unit-тест покрывает chunk-bound, короткий read/EOF, invalid offset, а также рост/усечение открытого файла через другой fd. Linux CTest **69/69**, новый security-тест прошёл **10 последовательных запусков**. API не задаёт aggregate лимит и не обещает snapshot; процессный worker не подключён. Windows source не менялся и в этом шаге не пересобирался. Stage 09 открыт, Stage 10 не начинался. См. D428, [отчёт 09.147](reports/09.147-bounded-posix-reads.md) и [аудит Stage 09](reports/09-stage-completion-audit.md).

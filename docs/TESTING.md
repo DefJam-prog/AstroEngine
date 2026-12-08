@@ -1,5 +1,9 @@
 # Проверки и критерии готовности функций
 
+## 09.148 — POSIX C# worker security gate (design only)
+
+Изменений кода/поведения нет, поэтому новый CTest не запускался. Для будущего worker критерии и обязательные реальные denial-тесты описаны в [CSHARP_WORKER_SECURITY.md](CSHARP_WORKER_SECURITY.md): недоступные запрещённые файлы и запись в проект, сетевые попытки, наследование лишних fd/env, fork/descendant cleanup, timeout/cancel, CPU/memory/output limits, malformed metadata, отсутствие runtime sandbox capability и отказ без unsandboxed fallback. Проверки должны выполняться на конкретной поддерживаемой ОС/ядре/entitlement-сборке; документ не подтверждает, что они уже пройдены. См. [09.148 report](reports/09.148-posix-worker-security-gate.md).
+
 ## 09.147 — bounded POSIX assembly reads
 
 ```bash

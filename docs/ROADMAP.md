@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.148 POSIX C# worker security gate
+
+Зафиксированы разные границы доверия для metadata inspection, C# build и исполнения игровых скриптов. POSIX worker нельзя включать только на основании descriptor-safe пути или наличия `dotnet`; нужно доказать ограничения чтения/записи/сети, окружения и наследуемых handle, время/ресурсы и закрытие дерева процессов. Linux Landlock требует runtime probe ABI и fail-closed для обязательных гарантий; seccomp не заменяет файловые правила. macOS App Sandbox/helper проверяется отдельно с подписью/entitlements. В этом подэтапе реализация worker не добавлялась и capability остаётся выключенной. См. D429, [09.148 report](reports/09.148-posix-worker-security-gate.md) и [security gate](CSHARP_WORKER_SECURITY.md).
+
 ## Stage 09 continuation — 09.147 bounded POSIX descriptor reads
 
 Добавлен `readAt(offset, span<byte>)` без внутренних heap allocation. Каждый вызов ограничен переданным буфером; `EINTR` повторяется, большие/некорректные смещения отклоняются, EOF и короткое чтение сообщают фактический размер. Тест проверил частичный chunk, EOF, недопустимое смещение, рост и усечение backing file через другое имя. Linux CTest **69/69**, security test **10/10 повторов**. API не задаёт общего лимита всей операции, не snapshot-ит файл и не подключён к worker. См. D428 и [09.147 report](reports/09.147-bounded-posix-reads.md).

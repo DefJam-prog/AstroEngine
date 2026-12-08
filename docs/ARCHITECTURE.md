@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.148 — security gate для POSIX C# worker
+
+Не объединять path policy, metadata parse, запуск инструмента сборки и Play Mode execution в одну capability. Win32 metadata процесс с ограниченным наследованием HANDLE не является AppContainer; AppContainer + Job относится к отдельным проверенным маршрутам. На POSIX capability worker должна оставаться выключенной, пока runtime-probed filesystem/network/process restrictions, child cleanup, ресурсоограничения и реальные denial-smoke tests не доказаны для конкретной ОС. Linux Landlock ABI проверяется во время запуска и доступность функций зависит от версии ядра; seccomp дополняет ограничения syscall, но сам по себе не задаёт filesystem policy. macOS требует отдельного подписанного sandbox/helper маршрута; одинаковые POSIX file APIs не означают одинаковую изоляцию. См. D429 и [security requirements](CSHARP_WORKER_SECURITY.md).
+
 ## Stage 09.147 — bounded descriptor reads
 
 `PosixAssemblyFile::readAt(offset, span<byte>)` выполняет `pread` без heap allocation, не пишет за границы caller-owned span, повторяет вызов после `EINTR`, валидирует диапазон относительно `off_t` и возвращает фактическое число байт (меньше span при EOF). Каждый вызов ограничен переданным буфером; общего aggregate лимита API не задаёт — потребитель обязан задавать лимиты/буферизацию. FD не является snapshot: параллельная запись, рост или усечение видны последующим чтениям. Нет интеграции с process worker. См. D428 и [09.147](reports/09.147-bounded-posix-reads.md).

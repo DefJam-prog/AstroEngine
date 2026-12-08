@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — POSIX C# worker security gate (09.148)
+
+Recorded the threat model and acceptance gate for any future POSIX metadata worker. The current POSIX file policy/descriptor does not sandbox a process; metadata inspection, intentional Play Mode script execution and C# build steps have different trust levels. Linux worker execution must fail closed if its runtime filesystem/network/process controls are unavailable; macOS requires its own signed-App-Sandbox/helper validation. No process worker or C# execution was enabled in this step. See [09.148 report](docs/reports/09.148-posix-worker-security-gate.md), [worker security requirements](docs/CSHARP_WORKER_SECURITY.md), D429 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.
+
 ## Stage 09 continuation — bounded reads from POSIX assembly handles (09.147)
 
 `PosixAssemblyFile::readAt` now reads directly into a caller-owned span, handles `EINTR`, caps each read to the span, rejects offsets outside `off_t`, and reports short reads/EOF. Tests cover a small chunk, end-of-file, invalid offset, and append/truncate through another handle. Linux CTest passed **69/69**; the security test passed **10 consecutive runs**. This API has no aggregate read/heap cap of its own: callers choose and own buffer sizes, and the handle is not an immutable snapshot. No worker or C# execution is connected. See [09.147 report](docs/reports/09.147-bounded-posix-reads.md), D428 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.

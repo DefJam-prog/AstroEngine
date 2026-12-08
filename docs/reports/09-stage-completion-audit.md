@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.148 audit addendum — POSIX C# worker security gate
+
+Reviewed the current Win32 process paths and the POSIX assembly opener against official platform documentation. Recorded separate threat boundaries for metadata-only PE parsing, project build tools and intentional script execution; defined Linux and macOS prerequisites plus concrete deny/limit integration tests. No worker or feature flag was enabled. Linux Landlock capability is runtime/kernel-dependent; seccomp alone does not provide filesystem confinement. macOS App Sandbox has a distinct signed-app/helper model. Stage 09 remains open; Stage 10 has not started. See D429, [09.148](09.148-posix-worker-security-gate.md) and [requirements](../CSHARP_WORKER_SECURITY.md).
+
 ## 09.147 audit addendum — bounded reads from an opened POSIX assembly
 
 Added descriptor-based `pread` into caller-owned `span<byte>` storage. One call cannot read or allocate beyond that span; it retries `EINTR`, rejects offsets beyond `off_t`, and returns actual bytes so callers can observe short reads and EOF. Tests also mutate the underlying file through another name to document that the descriptor is not an immutable snapshot. Full WSL Linux profile passed **69/69** and the security test passed **10 consecutive runs**. Aggregate multi-call bounds remain the caller's responsibility; no worker or C# execution was added. Windows code was not changed or rebuilt for this POSIX-only step. Stage 09 remains open; Stage 10 has not started. See D428 and [09.147](09.147-bounded-posix-reads.md).

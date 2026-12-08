@@ -674,6 +674,11 @@ if(BUILD_TESTING)
             COMMAND astro_editor --smoke-ai-game-tester-game-view-evidence)
         set_tests_properties(editor.ai_game_tester.game_view_evidence.smoke PROPERTIES
             TIMEOUT 30 LABELS "smoke;editor;ai;game-test;evidence;render3d" RUN_SERIAL TRUE)
+        add_test(NAME editor.ai_game_tester.game_view_evidence.vulkan.smoke
+            COMMAND astro_editor --smoke-ai-game-tester-game-view-evidence-vulkan)
+        set_tests_properties(editor.ai_game_tester.game_view_evidence.vulkan.smoke PROPERTIES
+            TIMEOUT 45 LABELS "smoke;editor;ai;game-test;evidence;render3d;vulkan" RUN_SERIAL TRUE
+            SKIP_RETURN_CODE 77)
     endif()
 
     add_test(NAME editor.ai_sprite_visibility_review.smoke

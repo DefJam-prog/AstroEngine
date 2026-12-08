@@ -1,5 +1,16 @@
 # Проверки и критерии готовности функций
 
+## 09.140 — D3D11 and Vulkan Game View evidence capture
+
+```powershell
+cmake -S . -B build/07.2d-release-clean -DCMAKE_BUILD_TYPE=Release
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --target astro_editor astro_editor_localization_tests --parallel 8'
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^(editor\.ai_game_tester\.game_view_evidence(\.vulkan)?\.smoke|editor\.bgfx\.backend\.vulkan\.smoke)$"
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 --output-log build/07.2d-release-clean/09.140-full-ctest-final.log
+```
+
+Configure and build succeeded. Focused D3D11/Vulkan evidence and Vulkan backend tests passed **3/3**. Full CTest passed **184**, failed **0**, and conditionally skipped only the equal-scale mixed-DPI test (**1 of 185**, 328.35 s). Verbose evidence output showed `renderer Vulkan`, device `AMD Radeon Graphics`, 286×166 TGA and **676 red, 676 green, 676 blue** fixture pixels. Vulkan test uses return code 77 only for backend unavailability; it is not reported as passed in that case. The captured backend evidence is one Windows driver, not a mobile or cross-platform validation. See [09.140 report](reports/09.140-vulkan-game-view-evidence.md).
+
 ## 09.139 — multi-texture sprite batches and encoded Game View pixels
 
 Release build and focused regression command:

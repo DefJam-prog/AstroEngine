@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.140 audit addendum — Vulkan rendered Game View evidence
+
+The 09.139 capture-content smoke now has an opt-in BGFX Vulkan variant. The available AMD Radeon Graphics device actually ran it; the encoded 286×166 TGA contained **676 red, 676 green and 676 blue pixels**, with no backend skip. The default D3D11 evidence smoke and Vulkan variant agree on the fixed fixture. Focused checks passed **3/3** and full Windows Release CTest passed **184, failed 0, 1 conditional same-scale mixed-DPI skip of 185 in 328.35 s**. This validates one Windows Vulkan driver only and does not close general gameplay visual testing or other platform support. Stage 09 remains open; Stage 10 has not started. See D421 and [09.140](09.140-vulkan-game-view-evidence.md).
+
 ## 09.139 audit addendum — multiple sprite texture groups reach Game View
 
 Corrected the Scene View batch indices to be local to each bound vertex subrange. The dedicated Game View capture smoke now contains **676 red, 676 green and 676 blue fixture pixels** in its encoded 286×166 TGA. The full Windows Release CTest passed **183, failed 0, and conditionally skipped 1 mixed-DPI test out of 184 in 330.24 s**. Related 3D alpha/mask baselines now omit unrelated smoke-only 2D markers; the sprite-visibility review retains its own visibility assertion, and no visual thresholds were lowered. The MASK-only textured Scene View baseline matched 768/768 samples exactly. This verifies the current Windows D3D11 test path only; Vulkan, macOS/mobile and general gameplay-frame coverage remain unverified. Stage 09 remains open; Stage 10 has not started. See D420 and [09.139](09.139-multitexture-sprite-batching.md).

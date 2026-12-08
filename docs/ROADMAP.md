@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.140 Vulkan Game View evidence
+
+Added a separate CTest variant for the same encoded three-color Game View capture smoke under BGFX Vulkan. The local AMD Radeon Graphics device ran the Vulkan path; the 286×166 TGA contained **676 red, 676 green and 676 blue fixture pixels**, matching D3D11. The test is skipped with return code 77 only when Vulkan is not exposed by BGFX. Configure/build succeeded, focused checks passed **3/3**, full Windows Release CTest passed **184**, failed **0**, skipped **1 conditional mixed-DPI test out of 185 (328.35 s)**. This validates only the present Windows Vulkan driver and the smoke fixture. AI provider authorization/application, general gameplay-frame coverage and macOS/Linux Editor/mobile targets remain unresolved. Stage 09 remains open; Stage 10 has not started. See D421, [09.140 report](reports/09.140-vulkan-game-view-evidence.md), and the [Stage 09 audit](reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — 09.139 multi-texture sprite batches
 
 Fixed texture-group vertex/index addressing in the Scene View renderer. The Game View evidence test now proves that separate red, green and blue textures all reached the encoded framebuffer (676 classified pixels per color on the tested Windows D3D11 host). Isolated unrelated 3D alpha/mask smokes from 2D smoke markers without lowering pixel thresholds. Release build passed; focused checks passed **8/8**; full CTest passed **183**, failed **0**, and conditionally skipped mixed-DPI (**1 of 184**, 330.24 s). The fix is verified on this Windows backend only. Stage 09 remains open: general gameplay frame evidence, full live model-to-Apply security boundary, Stage 08 game-template prerequisites, and macOS/Linux Editor/iOS/Android builds remain unresolved. See D420, [09.139 report](reports/09.139-multitexture-sprite-batching.md), and the [Stage 09 audit](reports/09-stage-completion-audit.md).

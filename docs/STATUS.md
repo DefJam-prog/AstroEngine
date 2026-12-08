@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.140 Game View evidence на Vulkan
+
+Добавлен отдельный Vulkan вариант того же теста захвата Game View; CTest помечает skip только при отсутствии Vulkan в BGFX. На текущем ПК Vulkan smoke выполнился на AMD Radeon Graphics и нашёл в 286×166 TGA **676 красных, 676 зелёных и 676 синих пикселей**. Configure/build и профильная группа прошли **3/3**; полный Release CTest: **184 passed, 0 failed, 1 условный mixed-DPI skip из 185 за 328,35 с**. Это только Windows Vulkan проверка на одном GPU/драйвере. Stage 09 открыт, Stage 10 не начинался. См. D421 и [отчёт 09.140](reports/09.140-vulkan-game-view-evidence.md).
+
 ## Stage 09 continuation — 09.139 sprite texture-batch correctness
 
 Исправлена адресация вершин в последовательных texture batches Scene View: индексы теперь локальны привязанному vertex subrange. До исправления проверка кадра показывала только один цвет; после — в сохранённом 286×166 Game View TGA smoke обнаружил **676 красных, 676 зелёных и 676 синих пикселей**. Тестовые 2D-маркеры изолированы от 3D alpha/mask фикстур; отдельный sprite-visibility smoke оставлен активным. C++ Release-сборка прошла; целевые проверки **8/8**, полный CTest **183 passed, 0 failed, 1 условный mixed-DPI skip из 184 за 330,24 с**. Подтверждена конфигурация Windows D3D11, другие GPU/platform не проверялись. Stage 09 открыт; Stage 10 не начинался. См. D420 и [отчёт 09.139](reports/09.139-multitexture-sprite-batching.md).

@@ -20551,8 +20551,11 @@ int main(int argc, char** argv)
     const bool rendererBackendSmoke = arg == "--smoke-bgfx-backend" || arg == "--smoke-bgfx-vulkan";
     const bool vulkanSceneViewOnlySmoke = arg == "--smoke-bgfx-vulkan-scene-view-material";
     const bool runtimeBgfxVulkanGameViewTextureSmoke = arg == "--smoke-runtime-bgfx-vulkan-game-view-texture";
+    const bool aiGameTesterGameViewEvidenceVulkanSmoke =
+        arg == "--smoke-ai-game-tester-game-view-evidence-vulkan";
     const bool expectVulkanRenderer = arg == "--smoke-bgfx-vulkan"
-        || vulkanSceneViewOnlySmoke || runtimeBgfxVulkanGameViewTextureSmoke;
+        || vulkanSceneViewOnlySmoke || runtimeBgfxVulkanGameViewTextureSmoke
+        || aiGameTesterGameViewEvidenceVulkanSmoke;
     const bool mipBoundaryBelow = arg == "--smoke-mask-mips-boundary-below-near"
         || arg == "--smoke-mask-mips-boundary-below-far";
     const bool mipBoundaryFirstPassing = arg == "--smoke-mask-mips-boundary-first-pass-near"
@@ -20593,7 +20596,8 @@ int main(int argc, char** argv)
     const bool codexCSharpChangeSmoke = arg == "--smoke-ai-csharp-change-review";
     const bool codexNativeOptimizationProposalSmoke = arg == "--smoke-ai-native-proposal-review";
     const bool aiGameTesterCancellationSmoke = arg == "--smoke-ai-game-tester-cancel";
-    const bool aiGameTesterGameViewEvidenceSmoke = arg == "--smoke-ai-game-tester-game-view-evidence";
+    const bool aiGameTesterGameViewEvidenceSmoke = arg == "--smoke-ai-game-tester-game-view-evidence"
+        || aiGameTesterGameViewEvidenceVulkanSmoke;
     const bool aiGameTesterEvidenceSmoke = arg == "--smoke-ai-game-tester-evidence"
         || aiGameTesterGameViewEvidenceSmoke;
     const bool aiGameTesterCaseVisualCampaignSmoke = arg == "--smoke-ai-game-tester-case-visual-campaign";

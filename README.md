@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — Vulkan Game View evidence smoke (09.140)
+
+Added an opt-in Vulkan run of the same AI Game Tester Game View capture-content check. This machine selected the Vulkan backend on AMD Radeon Graphics and its encoded 286×166 TGA contained **676 red, 676 green and 676 blue fixture pixels**, matching D3D11. The test returns CTest skip code 77 only when BGFX reports Vulkan unavailable. Build/configure succeeded; focused backend/evidence checks passed **3/3**; full CTest passed **184, failed 0, 1 conditional mixed-DPI skip of 185 (328.35 s)**. This covers one Windows Vulkan driver only. See [09.140 report](docs/reports/09.140-vulkan-game-view-evidence.md), D421 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.
+
 ## Stage 09 continuation — multi-texture Scene/Game View batching (09.139)
 
 Fixed the Scene View sprite batch index range: each texture batch now uses indices local to its bound vertex subrange, so later texture groups address their own quads. The AI Game Tester Game View capture smoke now checks red, green and blue fixture pixels in the encoded 286×166 TGA (**676 of each** on Windows D3D11). Smoke-only 2D markers are isolated from unrelated 3D alpha/mask baselines; the dedicated sprite-visibility smoke continues to exercise Scene View marker behavior. Focused checks passed **8/8** and final full Windows Release CTest passed **183, 0 failed, 1 conditional mixed-DPI skip of 184 (330.24 s)**. This is not a claim of general gameplay correctness or cross-platform validation. See [09.139 report](docs/reports/09.139-multitexture-sprite-batching.md), D420 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.

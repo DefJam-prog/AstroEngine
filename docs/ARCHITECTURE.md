@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Editor smoke DPI boundary (09.137)
+
+Coordinate-based Editor smoke tests may set `ASTRO_EDITOR_TEST_UI_SCALE` to a finite scale from 1 to 4. `Editor::run` reads this variable only when launched in smoke mode and ignores it for the dedicated mixed-DPI transition scenario. Normal Editor launch always derives ImGui scaling from `SDL_GetWindowDisplayScale`. CTest assigns 1.0 to Editor smoke cases so fixed logical-coordinate inputs and screenshot probes do not depend on the machine display setting; it does not claim that those UI interactions cover high-DPI layout. The UI scale policy unit test covers 100%, 125%, 150%, 200%, and clamp behavior, while mixed-DPI movement remains a separate conditional integration check. See D418 and [09.137](reports/09.137-editor-smoke-dpi-stability.md).
+
 ## Безопасный запуск парного native benchmark (09.134)
 
 `scripts/run-optimization-pair.ps1` запускает только локальный .NET metadata-validator supervisor. Он копирует каждый фиксированный `astro_editor.exe`, ограниченное дерево `.bin` шейдеров и тестовый triangle glTF во временные входы, затем запускает Editor внутри no-capability AppContainer и Job Object с фиксированным `--benchmark-3d`. Supervisor проверяет четыре набора метрик и четыре TGA до их create-new экспорта в заранее созданную пустую папку. Скрипт принимает evidence только в уникальном `build/` каталоге и сравнивает нормализованные пиксели без повторного запуска baseline/candidate. Маршрут больше не вызывает native Editor напрямую; это не подтверждает подпись provenance, общую безопасность произвольного native-кода или пользу отличающегося кандидата. См. D414 и [09.134](reports/09.134-sandboxed-native-benchmark-pairs.md).

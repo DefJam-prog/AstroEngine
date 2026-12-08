@@ -5947,6 +5947,7 @@ class Editor
     int monitorTransitionPhase_ = 0;
     bool monitorTransitionSmokePassed_ = false;
     std::optional<astro::editor::EditorUiScalePolicy> uiScalePolicy_;
+    std::optional<float> smokeUiScaleOverride_;
     astro::editor::EditorWorkspaceLayoutPlan workspaceLayout_{};
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
 #if defined(ASTRO_EDITOR_HAS_RENDER3D_SCENE_VIEW)
@@ -5973,7 +5974,8 @@ class Editor
         if (!uiScalePolicy_) return;
         const auto displayScale = SDL_GetWindowDisplayScale(window);
         auto& style = ImGui::GetStyle();
-        if (uiScalePolicy_->apply(displayScale, style))
+        const auto requestedScale = smokeUiScaleOverride_.value_or(displayScale);
+        if (uiScalePolicy_->apply(requestedScale, style))
             std::cout << "[editor] uiScaleChanged=" << uiScalePolicy_->appliedScale()
                       << " fontScale=" << style.FontScaleMain
                       << " windowPadding=" << style.WindowPadding.x << 'x' << style.WindowPadding.y << '\n';
@@ -6404,6 +6406,20 @@ public:
         const bool codexPlanFileSmoke,
         const bool codexCSharpChangeSmoke, const bool codexNativeOptimizationProposalSmoke)
     {
+        if (smoke && !monitorDpiSmoke)
+        {
+            if (const char* const overrideText = SDL_getenv("ASTRO_EDITOR_TEST_UI_SCALE");
+                overrideText && *overrideText)
+            {
+                float requestedScale = 0.0f;
+                if (!astro::editor::EditorUiScalePolicy::parseTestScaleOverride(overrideText, requestedScale))
+                    throw std::runtime_error("ASTRO_EDITOR_TEST_UI_SCALE must be a finite value between 1 and 4");
+                smokeUiScaleOverride_ = requestedScale;
+                updateUiDisplayScale();
+                std::cout << "[editor-test] displayScale=" << SDL_GetWindowDisplayScale(window)
+                          << " uiScaleOverride=" << requestedScale << '\n';
+            }
+        }
         if (benchmark3d && SDL_getenv("ASTRO_EDITOR_REQUIRE_APPCONTAINER")
             && std::strcmp(SDL_getenv("ASTRO_EDITOR_REQUIRE_APPCONTAINER"), "1") == 0)
         {
@@ -19826,7 +19842,8 @@ public:
             SDL_GetWindowSize(window, &logicalWidth, &logicalHeight);
             SDL_GetWindowSizeInPixels(window, &pixelWidth, &pixelHeight);
             const auto displayScale = SDL_GetWindowDisplayScale(window);
-            const auto expectedScale = astro::editor::EditorUiScalePolicy::normalizeScale(displayScale);
+            const auto expectedScale = smokeUiScaleOverride_.value_or(
+                astro::editor::EditorUiScalePolicy::normalizeScale(displayScale));
             SDL_Rect workArea{};
             if (!currentDisplayWorkArea(workArea) || logicalWidth > workArea.w || logicalHeight > workArea.h)
                 throw std::runtime_error("Editor smoke found the window exceeds its display usable work area");
@@ -19843,6 +19860,7 @@ public:
                       << " pixelDensity=" << SDL_GetWindowPixelDensity(window)
                       << " displayScale=" << displayScale
                       << " uiScale=" << uiScalePolicy_->appliedScale()
+                      << " uiScaleOverride=" << (smokeUiScaleOverride_ ? "enabled" : "disabled")
                       << " fontScale=" << style.FontScaleMain
                       << " windowPaddingX=" << style.WindowPadding.x
                       << " workArea=" << workArea.w << 'x' << workArea.h

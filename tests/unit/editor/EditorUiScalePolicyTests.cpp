@@ -14,6 +14,29 @@ bool near(const float lhs, const float rhs) noexcept
 
 int main()
 {
+    float parsedOverride = -1.0f;
+    if (!astro::editor::EditorUiScalePolicy::parseTestScaleOverride("1", parsedOverride)
+        || !near(parsedOverride, 1.0f)
+        || !astro::editor::EditorUiScalePolicy::parseTestScaleOverride("2.5", parsedOverride)
+        || !near(parsedOverride, 2.5f)
+        || !astro::editor::EditorUiScalePolicy::parseTestScaleOverride("4", parsedOverride)
+        || !near(parsedOverride, 4.0f))
+    {
+        std::fputs("Valid test UI scale overrides were rejected or parsed incorrectly\n", stderr);
+        return 1;
+    }
+    for (const auto invalid : {std::string_view{}, std::string_view("0"), std::string_view("4.01"),
+             std::string_view("nan"), std::string_view("inf"), std::string_view("2x")})
+    {
+        parsedOverride = 2.0f;
+        if (astro::editor::EditorUiScalePolicy::parseTestScaleOverride(invalid, parsedOverride)
+            || !near(parsedOverride, 2.0f))
+        {
+            std::fputs("Invalid test UI scale override was accepted or modified the output value\n", stderr);
+            return 1;
+        }
+    }
+
     ImGuiStyle base;
     base.WindowPadding = ImVec2(8.0f, 6.0f);
     base.FramePadding = ImVec2(4.0f, 3.0f);
@@ -50,6 +73,13 @@ int main()
         || !near(style.FramePadding.x, 4.0f) || !near(style.FontScaleMain, 1.0f))
     {
         std::fputs("Returning to 100% did not restore the base style\n", stderr);
+        return 1;
+    }
+    if (!policy.apply(2.0f, style) || !near(style.WindowPadding.x, 16.0f)
+        || !near(style.FramePadding.x, 8.0f) || !near(style.FontScaleMain, 2.0f)
+        || !policy.apply(1.0f, style) || !near(style.WindowPadding.x, 8.0f))
+    {
+        std::fputs("200% scale did not apply cleanly or restore the base style\n", stderr);
         return 1;
     }
     if (policy.apply(std::numeric_limits<float>::quiet_NaN(), style)

@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.137 надёжные Editor smoke на high-DPI host
+
+Пиксельные и coordinate-driven Editor smoke получают CTest-only `ASTRO_EDITOR_TEST_UI_SCALE=1`; приложение принимает override только в smoke-режиме, проверяет значение в диапазоне 1–4 и сообщает реальный SDL scale отдельно. Обычное окно продолжает масштабироваться по SDL, а mixed-DPI transition исключён из override. Исправлен ложноположительный sentinel-тест Win32: тест проверяет состояние конкретного родительского Event, а не только повторно используемый числовой handle. Windows Release CTest: **183 passed, 0 failed, 1 условный mixed-DPI skip из 184 за 321.49 s**. Это стабилизирует тестовый набор, но не заменяет отдельные interaction/visual проверки high-DPI; Linux Editor, macOS/mobile, игровые шаблоны и прочие gap audit остаются открыты. Stage 09 не объявлен завершённым; Stage 10 не начинался. См. D418 и [09.137 report](reports/09.137-editor-smoke-dpi-stability.md).
+
 ## Stage 09 continuation — 09.135 привязка candidate к paired benchmark (completed, кандидат отклонён)
 
 Report v3 связывает embedded build-result, proposal ID/hash, snapshot/tree hashes, post-build provenance и EXE hash; verifier отказывает при несовпадении привязки. Три Windows Release пары были запущены через AppContainer + Job, четыре фиксированные сцены дали нулевые pixel differences. Проверенный прямой доступ к model-space origin уменьшил медианный preparation p95 на 500 мешах на 5,8%, но ухудшил его на 1000 мешах на 33,7%, полный frame p95 1000 мешей — на 2,1%, а EXE вырос на 512 байт. Кандидат не принят и в production не применён. Полный CTest в этой сессии: 109/184 passed, 73 failed, 2 conditional skips; основная масса GUI smoke запускалась при `uiScale=2`, один C# diagnostics unit нестабилен. См. D416 и [09.135 report](reports/09.135-native-candidate-provenance-binding.md). Stage 09 остаётся открытым, Stage 10 не начинался.

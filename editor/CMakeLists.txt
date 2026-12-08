@@ -837,4 +837,19 @@ if(BUILD_TESTING)
     target_compile_options(astro_sdl_input_adapter_tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
     add_test(NAME input.sdl.adapter.smoke COMMAND astro_sdl_input_adapter_tests)
     set_tests_properties(input.sdl.adapter.smoke PROPERTIES TIMEOUT 15 LABELS "smoke;input;SDL3")
+
+    # Keep coordinate-based Editor smoke tests deterministic on high-DPI hosts.
+    # The dedicated mixed-DPI smoke must continue using the actual SDL display scale.
+    get_property(_astro_editor_tests DIRECTORY PROPERTY TESTS)
+    foreach(_astro_test IN LISTS _astro_editor_tests)
+        if(_astro_test MATCHES "^editor\\..*" AND NOT _astro_test STREQUAL "editor.window_mixed_dpi.sdl.smoke")
+            get_property(_astro_test_labels TEST "${_astro_test}" PROPERTY LABELS)
+            if("smoke" IN_LIST _astro_test_labels)
+                get_property(_astro_test_environment TEST "${_astro_test}" PROPERTY ENVIRONMENT)
+                list(APPEND _astro_test_environment "ASTRO_EDITOR_TEST_UI_SCALE=1")
+                set_tests_properties("${_astro_test}" PROPERTIES
+                    ENVIRONMENT "${_astro_test_environment}")
+            endif()
+        endif()
+    endforeach()
 endif()

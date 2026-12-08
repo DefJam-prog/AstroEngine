@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — stable Editor smoke layout at high system DPI (09.137)
+
+Coordinate-driven Editor smoke tests now use a validated test-only UI scale of 100%, so they remain deterministic on systems whose SDL display scale is higher. The override is honored only by smoke-mode Editor launches; ordinary Editor windows continue to follow SDL, and the dedicated mixed-DPI test does not receive the override. Added direct 200% policy coverage. Also corrected a false-positive Win32 child-handle test: it now checks whether the specific parent event was signaled instead of treating a reused numeric handle as proof of inheritance. Full Windows Release CTest passed **183 tests with 1 conditional mixed-DPI skip (184 total)**. Stage 09 remains open; see [09.137 report](docs/reports/09.137-editor-smoke-dpi-stability.md), D418, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — candidate provenance and paired review 09.135
 
 Native candidate benchmark reports can now bind a hash-verified build result to the proposal ID/hash, candidate snapshot/tree, post-build provenance, and candidate executable. Three Windows Release pairs used the isolated AppContainer + Job route and report v3; every fixed-scene image comparison had zero different pixels. The tested direct model-origin read candidate was rejected: 1000-mesh preparation p95 regressed by 33.7% and the executable grew by 512 bytes. It was not applied to production. Full CTest was affected by this session's `uiScale=2` GUI harness (109/184 passed, 73 failed, 2 conditional skips); focused candidate, AppContainer and pair checks passed. See [09.135 report](docs/reports/09.135-native-candidate-provenance-binding.md), D416, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).

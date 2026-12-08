@@ -1,6 +1,7 @@
 #pragma once
 
 #include <imgui.h>
+#include <string_view>
 
 namespace astro::editor
 {
@@ -13,6 +14,7 @@ public:
     // Returns true only when a new scale was applied.
     bool apply(float displayScale, ImGuiStyle& style) noexcept;
     static float normalizeScale(float displayScale) noexcept;
+    static bool parseTestScaleOverride(std::string_view text, float& scale) noexcept;
 
     float appliedScale() const noexcept { return appliedScale_; }
     const ImGuiStyle& baseStyle() const noexcept { return baseStyle_; }

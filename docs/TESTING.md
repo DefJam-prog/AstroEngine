@@ -1,5 +1,23 @@
 # Проверки и критерии готовности функций
 
+## 09.137 — Editor smoke DPI isolation and metadata worker handle check
+
+Windows x64, MSVC 19.44, Ninja, CMake 4.4.4, Release. Build and targeted checks:
+
+```powershell
+cmake -S . -B build/07.2d-release-clean
+cmake --build build/07.2d-release-clean --config Release --target astro_editor astro_editor_ui_scale_policy_tests astro_csharp_metadata_diagnostics_tests --parallel 8
+ctest --test-dir build/07.2d-release-clean --output-on-failure --parallel 1 -R "^(editor\.smoke|editor\.primitive_material\.smoke|editor\.ui_scale_policy\.unit|editor\.window_mixed_dpi\.sdl\.smoke)$"
+ctest --test-dir build/07.2d-release-clean --output-on-failure --repeat until-fail:5 -R "^editor\.csharp_metadata_diagnostics\.unit$"
+ctest --test-dir build/07.2d-release-clean --output-on-failure --parallel 1
+```
+
+Release Editor and policy unit targets built. Final targeted set: **4 passed, 0 failed, 1 conditional mixed-DPI skip**. The C# metadata diagnostics unit passed **5 consecutive runs**. Final full suite: **183 passed, 0 failed, 1 conditional mixed-DPI skip of 184 in 321.49 s**. Full log: `build/07.2d-release-clean/09.137-full-ctest-final2-20261207.log` (ignored build output).
+
+CTest applies UI override 1.0 only to Editor tests labelled `smoke`, except `editor.window_mixed_dpi.sdl.smoke`. The app ignores the variable outside smoke mode and reports both SDL `displayScale` and whether the test override was active. This stabilizes fixed screen-coordinate checks on the host reporting `displayScale=2`; it does not validate editor usability at 200%. The unit policy covers 2.0 scaling directly, and the mixed-monitor transition remains conditional; it was skipped here because no pair of attached displays had differing SDL scale values.
+
+The earlier full run exposed a false positive in the C# handle-inheritance test: a child may reuse an un-inherited numeric handle slot for another object. The revised fixture checks that the specific parent event remains unsignaled after the worker finishes. The actual `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` and production worker are unchanged.
+
 ## 09.135 — hash-bound native candidate pair evidence
 
 Windows x64, MSVC 19.44, Ninja, PowerShell 7 and local .NET SDK 10.0.404:

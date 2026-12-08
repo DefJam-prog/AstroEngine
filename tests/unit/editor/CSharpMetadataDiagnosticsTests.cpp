@@ -47,19 +47,21 @@ int fakeDotnetMain(const int argc, wchar_t** argv)
     wchar_t sentinelValue[64]{};
     const DWORD sentinelLength = GetEnvironmentVariableW(L"ASTRO_TEST_METADATA_SENTINEL_HANDLE",
         sentinelValue, static_cast<DWORD>(std::size(sentinelValue)));
-    bool sentinelInherited = false;
+    bool sentinelProbeAttempted = false;
+    bool sentinelHandleAcceptedAsEvent = false;
     if (sentinelLength != 0 && sentinelLength < std::size(sentinelValue))
     {
         wchar_t* end{};
         const auto numeric = _wcstoui64(sentinelValue, &end, 10);
         if (end != sentinelValue && *end == L'\0')
         {
-            DWORD flags{};
-            sentinelInherited = GetHandleInformation(reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(numeric)),
-                &flags) != FALSE;
+            sentinelProbeAttempted = true;
+            sentinelHandleAcceptedAsEvent = SetEvent(
+                reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(numeric))) != FALSE;
         }
     }
-    output += sentinelInherited ? "sentinel-inherited=1\n" : "sentinel-inherited=0\n";
+    output += sentinelProbeAttempted ? "sentinel-probe-attempted=1\n" : "sentinel-probe-attempted=0\n";
+    output += sentinelHandleAcceptedAsEvent ? "sentinel-handle-accepted=1\n" : "sentinel-handle-accepted=0\n";
 
     char inputByte{};
     DWORD read{};
@@ -227,11 +229,18 @@ int wmain(const int argc, wchar_t** argv)
     CHECK(sentinelEnvironment.set(std::to_wstring(reinterpret_cast<std::uintptr_t>(unrelated))));
 
     const auto workerResult = astro::editor::runCSharpMetadataValidation(dotnetRoot, fakeValidator, plan.value());
+    const auto sentinelWaitResult = WaitForSingleObject(unrelated, 0);
     CloseHandle(unrelated);
     CHECK(workerResult.passed);
     CHECK(workerResult.exitCode == 0);
     CHECK(workerResult.managedTypeCount == 1 && workerResult.workerBatchCount == 1);
-    CHECK(workerResult.output.find("sentinel-inherited=0\n") != std::string::npos);
+    if (workerResult.output.find("sentinel-probe-attempted=1\n") == std::string::npos
+        || sentinelWaitResult != WAIT_TIMEOUT)
+    {
+        std::cerr << "Metadata worker sentinel check failed (wait=" << sentinelWaitResult << "):\n"
+                  << workerResult.output << '\n';
+        return 1;
+    }
     CHECK(workerResult.output.find("stdin-eof\n") != std::string::npos);
     CHECK(workerResult.output.find(utf8(fakeValidator.wstring())) != std::string::npos);
     CHECK(workerResult.output.find(utf8(plan.value().assemblyPath.wstring())) != std::string::npos);

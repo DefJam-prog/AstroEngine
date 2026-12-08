@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — test-only Linux filesystem/network denials (09.150)
+
+Added a Linux integration fixture that applies Landlock filesystem restrictions and a seccomp filter only inside a temporary child process. It verified that the fixture file inside the allow-list remains readable, an outside read is denied, writes to the project fixture and allow-listed file are denied, and creating an IPv4 socket returns `EPERM`. The focused CTest passed on this WSL host. This is a narrow denial test, not a production sandbox: unhandled/new filesystem rights, inherited descriptors, process-tree/resource limits, complete network isolation and worker integration are not covered. POSIX C# execution remains disabled. See the [09.150 report](docs/reports/09.150-landlock-seccomp-denial-fixture.md), D431, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.
+
 ## Stage 09 continuation — Linux sandbox API capability probe (09.149)
 
 Added a read-only Linux probe for Landlock ABI, seccomp filter-action discoverability and `PR_GET_NO_NEW_PRIVS` query support. On this WSL host it reported Landlock ABI **7** and both other API checks available. A pure capability model checks **54** state/ABI combinations and deliberately keeps `worker_execution=disabled` even when all APIs are discoverable; the runtime smoke installs no policy. Linux CTest passed **71/71**. This does not prove that a sandbox can be installed or that any process is confined. See [09.149 report](docs/reports/09.149-linux-sandbox-api-probe.md), D430 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.

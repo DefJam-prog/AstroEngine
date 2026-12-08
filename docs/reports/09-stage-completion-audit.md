@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.150 audit addendum — narrow Linux sandbox denials in a test child
+
+Added a Linux-only CTest that applies Landlock filesystem restrictions for rights known to its build headers/runtime and a seccomp filter in a forked test child. It proves only the covered fixture operations: allow-listed read, denied outside read, denied project/allow-list writes, and denied IPv4 socket creation. The focused test passed 10 consecutive runs; full Linux build succeeded and CTest passed **72/72** in **2.38 s** with no skips. This does not establish a production sandbox: unknown/new filesystem rights, inherited descriptors/pre-opened sockets, broad network paths, descendant cleanup, environment sanitization and resource limits are not covered. The worker remains disabled, Stage 09 remains open, and Stage 10 has not started. See D431 and [09.150](09.150-landlock-seccomp-denial-fixture.md).
+
 ## 09.149 audit addendum — read-only Linux sandbox API discovery
 
 Added runtime probes for Landlock ABI version, seccomp filter-action availability, and `PR_GET_NO_NEW_PRIVS` query support. On the current WSL Linux 6.18.58.1 kernel, Landlock reported ABI 7 and both other checks were available. The probe did not install a filter or alter process policy. The pure readiness model checks 54 combinations and always leaves worker execution disabled because enforcement and worker integration are not implemented. Linux build and full CTest passed **71/71**. This is system-API discovery only, not a sandbox claim. Stage 09 remains open; Stage 10 has not started. See D430 and [09.149](09.149-linux-sandbox-api-probe.md).

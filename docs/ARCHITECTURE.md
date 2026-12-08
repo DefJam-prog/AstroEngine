@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.150 — test-only Linux enforcement fixture
+
+`editor.posix_sandbox_enforcement.integration` forks a temporary child and installs Landlock restrictions for filesystem rights known to the build headers/runtime plus a seccomp filter that denies selected network syscalls. It tests reads within one fixture allow-list, denied reads outside it, denied writes both inside and outside, and denied IPv4 socket creation. The policy code exists only in this test executable; it is not connected to the Editor, a C# worker, or runtime capability reporting. Unhandled or newer filesystem rights, inherited descriptors, already-open sockets, complete network denial, descendant cleanup, and resource limits are outside this fixture. Worker execution remains disabled. See D431 and [09.150](reports/09.150-landlock-seccomp-denial-fixture.md).
+
 ## Stage 09.149 — read-only Linux sandbox API probe
 
 `probeLinuxSandboxApis()` только спрашивает версию Landlock ABI, доступность seccomp action и возможность запросить `PR_GET_NO_NEW_PRIVS`; он не устанавливает `PR_SET_NO_NEW_PRIVS`, Landlock ruleset или seccomp filter. `evaluatePosixSandboxCapability()` сообщает обнаруженные prerequisites, но всегда оставляет `workerExecutionEnabled=false` и причину `WorkerNotImplemented`, даже если все API доступны. Это runtime discovery, не capability enforcement, не sandbox и не signal для запуска дочернего процесса. См. D430 и [09.149](reports/09.149-linux-sandbox-api-probe.md).

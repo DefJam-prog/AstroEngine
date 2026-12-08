@@ -1,5 +1,16 @@
 # Проверки и критерии готовности функций
 
+## 09.150 — Linux Landlock/seccomp denial fixture
+
+Build/run the focused enforcement test:
+
+```sh
+cmake --build build/09.119-linux-graphics --target astro_posix_sandbox_enforcement_tests -j2
+ctest --test-dir build/09.119-linux-graphics -R editor.posix_sandbox_enforcement.integration --output-on-failure
+```
+
+The test returns CTest skip code 77 when the required headers/syscalls or Landlock ABI >= 3 are unavailable; an installation failure after the runtime probe reports support is a failure, not a skip. On the current WSL host, the focused test passed **10 consecutive runs**. It forks a temporary child, allows read access only beneath a temporary fixture directory, checks denied reads/writes, and verifies that seccomp rejects IPv4 socket creation with `EPERM`. This is a narrow policy test and not a production worker sandbox. The full Linux build succeeded and CTest passed **72/72** in **2.38 s**. Log: `build/09.119-linux-graphics/09.150-full-ctest.log`. See [09.150 report](reports/09.150-landlock-seccomp-denial-fixture.md).
+
 ## 09.149 — Linux sandbox API probe
 
 ```bash

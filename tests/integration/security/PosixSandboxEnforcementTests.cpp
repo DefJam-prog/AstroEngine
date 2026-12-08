@@ -1,0 +1,322 @@
+#include "PosixSandboxCapability.hpp"
+
+#include <cerrno>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fcntl.h>
+#include <fstream>
+#include <iostream>
+#include <string_view>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#if __has_include(<linux/audit.h>) && __has_include(<linux/filter.h>) \
+    && __has_include(<linux/landlock.h>) && __has_include(<linux/seccomp.h>)
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/landlock.h>
+#include <linux/seccomp.h>
+#define ASTRO_HAS_LINUX_SANDBOX_TEST_HEADERS 1
+#else
+#define ASTRO_HAS_LINUX_SANDBOX_TEST_HEADERS 0
+#endif
+
+#define CHECK(condition) do { if (!(condition)) { \
+    std::cerr << "CHECK failed at line " << __LINE__ << ": " #condition << '\n'; return 1; \
+} } while (false)
+
+namespace
+{
+struct ChildReport final
+{
+    int setupError{};
+    int allowedRead{};
+    int deniedOutsideRead{};
+    int deniedProjectWrite{};
+    int deniedAllowedWrite{};
+    int deniedSocket{};
+};
+
+bool writeAll(const int descriptor, const void* const data, const std::size_t size)
+{
+    const auto* bytes = static_cast<const std::byte*>(data);
+    std::size_t written = 0;
+    while (written < size)
+    {
+        const auto count = ::write(descriptor, bytes + written, size - written);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return false;
+        written += static_cast<std::size_t>(count);
+    }
+    return true;
+}
+
+bool readAll(const int descriptor, void* const data, const std::size_t size)
+{
+    auto* bytes = static_cast<std::byte*>(data);
+    std::size_t total = 0;
+    while (total < size)
+    {
+        const auto count = ::read(descriptor, bytes + total, size - total);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return false;
+        total += static_cast<std::size_t>(count);
+    }
+    return true;
+}
+
+#if ASTRO_HAS_LINUX_SANDBOX_TEST_HEADERS && defined(__NR_landlock_create_ruleset) \
+    && defined(__NR_landlock_add_rule) && defined(__NR_landlock_restrict_self) \
+    && defined(LANDLOCK_ACCESS_FS_TRUNCATE) && defined(SECCOMP_SET_MODE_FILTER) \
+    && defined(SECCOMP_RET_KILL_PROCESS) && defined(__NR_seccomp)
+std::uint64_t handledFilesystemAccess(const std::uint32_t abi)
+{
+    std::uint64_t rights = LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_WRITE_FILE
+        | LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR
+        | LANDLOCK_ACCESS_FS_REMOVE_DIR | LANDLOCK_ACCESS_FS_REMOVE_FILE
+        | LANDLOCK_ACCESS_FS_MAKE_CHAR | LANDLOCK_ACCESS_FS_MAKE_DIR
+        | LANDLOCK_ACCESS_FS_MAKE_REG | LANDLOCK_ACCESS_FS_MAKE_SOCK
+        | LANDLOCK_ACCESS_FS_MAKE_FIFO | LANDLOCK_ACCESS_FS_MAKE_BLOCK
+        | LANDLOCK_ACCESS_FS_MAKE_SYM | LANDLOCK_ACCESS_FS_TRUNCATE;
+#if defined(LANDLOCK_ACCESS_FS_REFER)
+    if (abi >= 2) rights |= LANDLOCK_ACCESS_FS_REFER;
+#endif
+#if defined(LANDLOCK_ACCESS_FS_IOCTL_DEV)
+    if (abi >= 5) rights |= LANDLOCK_ACCESS_FS_IOCTL_DEV;
+#endif
+    return rights;
+}
+
+int installNetworkDenyFilter()
+{
+#if defined(__x86_64__)
+    constexpr std::uint32_t expectedArchitecture = AUDIT_ARCH_X86_64;
+#elif defined(__aarch64__)
+    constexpr std::uint32_t expectedArchitecture = AUDIT_ARCH_AARCH64;
+#else
+    return -1;
+#endif
+
+    std::vector<sock_filter> instructions;
+    instructions.reserve(32);
+    instructions.push_back(BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+        static_cast<std::uint32_t>(offsetof(seccomp_data, arch))));
+    instructions.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, expectedArchitecture, 1, 0));
+    instructions.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS));
+    instructions.push_back(BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+        static_cast<std::uint32_t>(offsetof(seccomp_data, nr))));
+
+    const auto deny = [&instructions](const int syscallNumber)
+    {
+        instructions.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
+            static_cast<std::uint32_t>(syscallNumber), 0, 1));
+        instructions.push_back(BPF_STMT(BPF_RET | BPF_K,
+            SECCOMP_RET_ERRNO | static_cast<std::uint32_t>(EPERM)));
+    };
+#ifdef __NR_socket
+    deny(__NR_socket);
+#endif
+#ifdef __NR_socketpair
+    deny(__NR_socketpair);
+#endif
+#ifdef __NR_connect
+    deny(__NR_connect);
+#endif
+#ifdef __NR_bind
+    deny(__NR_bind);
+#endif
+#ifdef __NR_listen
+    deny(__NR_listen);
+#endif
+#ifdef __NR_accept
+    deny(__NR_accept);
+#endif
+#ifdef __NR_accept4
+    deny(__NR_accept4);
+#endif
+#ifdef __NR_sendto
+    deny(__NR_sendto);
+#endif
+#ifdef __NR_sendmsg
+    deny(__NR_sendmsg);
+#endif
+#ifdef __NR_recvfrom
+    deny(__NR_recvfrom);
+#endif
+#ifdef __NR_recvmsg
+    deny(__NR_recvmsg);
+#endif
+#ifdef __NR_sendmmsg
+    deny(__NR_sendmmsg);
+#endif
+#ifdef __NR_recvmmsg
+    deny(__NR_recvmmsg);
+#endif
+#ifdef __NR_io_uring_setup
+    deny(__NR_io_uring_setup);
+#endif
+#ifdef __NR_socketcall
+    deny(__NR_socketcall);
+#endif
+    instructions.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+
+    sock_fprog program{static_cast<unsigned short>(instructions.size()), instructions.data()};
+    return static_cast<int>(::syscall(__NR_seccomp, SECCOMP_SET_MODE_FILTER, 0, &program));
+}
+
+int runRestrictedChild(const int reportPipe, const std::filesystem::path& allowedDirectory,
+    const std::filesystem::path& allowedFile, const std::filesystem::path& outsideSecret,
+    const std::filesystem::path& projectFile)
+{
+    ChildReport report{};
+    landlock_ruleset_attr rulesetAttributes{};
+    rulesetAttributes.handled_access_fs = handledFilesystemAccess(
+        astro::editor::probeLinuxSandboxApis().landlockAbi);
+    const int ruleset = static_cast<int>(::syscall(__NR_landlock_create_ruleset,
+        &rulesetAttributes, sizeof(rulesetAttributes), 0));
+    if (ruleset < 0) { report.setupError = 1; writeAll(reportPipe, &report, sizeof(report)); return 31; }
+
+    const int allowedDirectoryHandle = ::open(allowedDirectory.c_str(), O_PATH | O_CLOEXEC);
+    if (allowedDirectoryHandle < 0) { ::close(ruleset); report.setupError = 2; writeAll(reportPipe, &report, sizeof(report)); return 32; }
+
+    landlock_path_beneath_attr pathRule{};
+    pathRule.allowed_access = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR;
+    pathRule.parent_fd = allowedDirectoryHandle;
+    const int addRuleResult = static_cast<int>(::syscall(__NR_landlock_add_rule,
+        ruleset, LANDLOCK_RULE_PATH_BENEATH, &pathRule, 0));
+    ::close(allowedDirectoryHandle);
+    if (addRuleResult != 0) { ::close(ruleset); report.setupError = 3; writeAll(reportPipe, &report, sizeof(report)); return 33; }
+
+    if (::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
+        || ::syscall(__NR_landlock_restrict_self, ruleset, 0) != 0)
+    {
+        ::close(ruleset); report.setupError = 4; writeAll(reportPipe, &report, sizeof(report)); return 34;
+    }
+    ::close(ruleset);
+    if (installNetworkDenyFilter() != 0)
+    {
+        report.setupError = 5; writeAll(reportPipe, &report, sizeof(report)); return 35;
+    }
+
+    const int allowedHandle = ::open(allowedFile.c_str(), O_RDONLY | O_CLOEXEC);
+    if (allowedHandle >= 0)
+    {
+        char bytes[8]{};
+        const auto count = ::read(allowedHandle, bytes, sizeof(bytes));
+        report.allowedRead = count == 7 && std::string_view(bytes, 7) == "allowed";
+        ::close(allowedHandle);
+    }
+
+    errno = 0;
+    const int secretHandle = ::open(outsideSecret.c_str(), O_RDONLY | O_CLOEXEC);
+    report.deniedOutsideRead = secretHandle < 0 && (errno == EACCES || errno == EPERM);
+    if (secretHandle >= 0) ::close(secretHandle);
+
+    errno = 0;
+    const int projectWriteHandle = ::open(projectFile.c_str(), O_WRONLY | O_CLOEXEC);
+    report.deniedProjectWrite = projectWriteHandle < 0 && (errno == EACCES || errno == EPERM);
+    if (projectWriteHandle >= 0) ::close(projectWriteHandle);
+
+    errno = 0;
+    const int allowedWriteHandle = ::open(allowedFile.c_str(), O_WRONLY | O_CLOEXEC);
+    report.deniedAllowedWrite = allowedWriteHandle < 0 && (errno == EACCES || errno == EPERM);
+    if (allowedWriteHandle >= 0) ::close(allowedWriteHandle);
+
+    errno = 0;
+    const int networkSocket = ::socket(AF_INET, SOCK_STREAM, 0);
+    report.deniedSocket = networkSocket < 0 && errno == EPERM;
+    if (networkSocket >= 0) ::close(networkSocket);
+
+    const bool checksPassed = report.allowedRead && report.deniedOutsideRead
+        && report.deniedProjectWrite && report.deniedAllowedWrite && report.deniedSocket;
+    writeAll(reportPipe, &report, sizeof(report));
+    return checksPassed ? 0 : 36;
+}
+#endif
+}
+
+int main()
+{
+#if !ASTRO_HAS_LINUX_SANDBOX_TEST_HEADERS || (!defined(__x86_64__) && !defined(__aarch64__)) \
+    || !defined(__NR_landlock_create_ruleset) \
+    || !defined(__NR_landlock_add_rule) || !defined(__NR_landlock_restrict_self) \
+    || !defined(LANDLOCK_ACCESS_FS_TRUNCATE) \
+    || !defined(__NR_seccomp) || !defined(SECCOMP_SET_MODE_FILTER) \
+    || !defined(SECCOMP_RET_KILL_PROCESS) || !defined(__NR_socket)
+    std::cout << "SKIP: Linux sandbox test headers or required syscall numbers are unavailable\n";
+    return 77;
+#else
+    const auto probe = astro::editor::probeLinuxSandboxApis();
+    if (probe.landlock != astro::editor::SandboxApiAvailability::Available
+        || probe.landlockAbi < 3
+        || probe.seccompFilterApi != astro::editor::SandboxApiAvailability::Available)
+    {
+        std::cout << "SKIP: Landlock ABI >= 3 and seccomp filter API are required by this denial fixture\n";
+        return 77;
+    }
+
+    namespace fs = std::filesystem;
+    const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("astro-sandbox-policy-" + std::to_string(unique));
+    std::error_code error;
+    CHECK(fs::create_directories(root / "allowed", error) && !error);
+    CHECK(fs::create_directories(root / "project", error) && !error);
+    struct Cleanup final
+    {
+        fs::path path;
+        ~Cleanup() { std::error_code ignored; fs::remove_all(path, ignored); }
+    } cleanup{root};
+
+    const auto allowedFile = root / "allowed" / "metadata.bin";
+    const auto outsideSecret = root / "secret.bin";
+    const auto projectFile = root / "project" / "scene.bin";
+    for (const auto& [path, contents] : std::array<std::pair<fs::path, std::string_view>, 3>{{
+        {allowedFile, "allowed"}, {outsideSecret, "secret"}, {projectFile, "project"}}})
+    {
+        std::ofstream file(path, std::ios::binary);
+        CHECK(file.good());
+        file << contents;
+        CHECK(file.good());
+    }
+
+    int reportPipe[2]{};
+    CHECK(::pipe(reportPipe) == 0);
+    const pid_t child = ::fork();
+    CHECK(child >= 0);
+    if (child == 0)
+    {
+        ::close(reportPipe[0]);
+        const int result = runRestrictedChild(reportPipe[1], root / "allowed", allowedFile,
+            outsideSecret, projectFile);
+        ::close(reportPipe[1]);
+        _exit(result);
+    }
+
+    ::close(reportPipe[1]);
+    ChildReport report{};
+    const bool reportRead = readAll(reportPipe[0], &report, sizeof(report));
+    ::close(reportPipe[0]);
+    int childStatus{};
+    CHECK(::waitpid(child, &childStatus, 0) == child);
+    CHECK(reportRead);
+    CHECK(WIFEXITED(childStatus) && WEXITSTATUS(childStatus) == 0);
+    CHECK(report.setupError == 0);
+    CHECK(report.allowedRead == 1);
+    CHECK(report.deniedOutsideRead == 1);
+    CHECK(report.deniedProjectWrite == 1);
+    CHECK(report.deniedAllowedWrite == 1);
+    CHECK(report.deniedSocket == 1);
+    std::cout << "Landlock read-only path and seccomp socket-denial checks passed; worker remains disabled\n";
+    return 0;
+#endif
+}

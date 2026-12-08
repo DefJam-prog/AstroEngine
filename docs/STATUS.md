@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.150 Linux enforcement denial fixture
+
+Добавлен Linux-only CTest с реальным применением Landlock и seccomp в дочернем тестовом процессе. Проверяются точечные разрешения чтения и запреты чтения/записи за пределами политики и запрет создания IPv4 socket. На текущем WSL focused CTest прошёл 10/10 запусков; полный набор после этого прошёл 72/72. Тест не включает worker и не доказывает полную изоляцию: новые/необработанные права, очистка наследуемых handle, уже открытые sockets, все сетевые пути, ограничения ресурсов/времени и завершение потомков не проверены. POSIX worker остаётся disabled; Stage 09 открыт, Stage 10 не начинался. См. D431, [09.150 report](reports/09.150-landlock-seccomp-denial-fixture.md) и [аудит](reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — 09.149 Linux sandbox API probe
 
 Добавлен только read-only Linux probe Landlock ABI, seccomp action и `PR_GET_NO_NEW_PRIVS`; текущий WSL сообщил ABI 7 и доступность всех трёх запросов. Exhaustive unit проверил 54 сочетания статусов/ABI; runtime smoke подтвердил, что `worker_execution` остаётся disabled, и не менял политику процесса. Linux CTest: **71/71**. Sandbox worker и его enforcement отсутствуют. Stage 09 открыт, Stage 10 не начинался. См. D430, [отчёт 09.149](reports/09.149-linux-sandbox-api-probe.md) и [аудит](reports/09-stage-completion-audit.md).

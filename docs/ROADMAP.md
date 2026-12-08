@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.150 Linux enforcement denial fixture
+
+Добавлен Linux-only integration test, который устанавливает Landlock-ограничения для прав файловой системы, известных заголовкам/ABI, и seccomp запрет выбранных сетевых syscall только в дочернем тестовом процессе. Проверены чтение разрешённого fixture, запрет чтения вне allow-list, запрет записи внутри и снаружи, отказ IPv4 `socket`. Это проверка конкретных отказов ядра, а не production sandbox: новые/необработанные права, наследуемые дескрипторы, уже открытые sockets, полная сетевая изоляция, лимиты ресурсов и дерево процессов ещё не покрыты. Worker остаётся выключенным. См. D431 и [09.150 report](reports/09.150-landlock-seccomp-denial-fixture.md).
+
 ## Stage 09 continuation — 09.149 Linux sandbox API probe
 
 Добавлен Linux-only read-only probe Landlock ABI/seccomp action/`PR_GET_NO_NEW_PRIVS` и чистая модель причины отсутствия worker. На WSL выявлены Landlock ABI **7**, seccomp API и no-new-privileges query. Unit проверил **54** сочетания; runtime smoke не менял policy, полный Linux CTest прошёл **71/71**. При любых найденных API `worker_execution` остаётся disabled: обнаружение системных вызовов не доказывает применение политики. См. D430 и [09.149 report](reports/09.149-linux-sandbox-api-probe.md).

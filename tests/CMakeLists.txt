@@ -134,6 +134,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         COMMAND astro_posix_sandbox_capability_tests --runtime-probe)
     set_tests_properties(editor.posix_sandbox_api_probe.smoke PROPERTIES
         LABELS "smoke;editor;security;linux" TIMEOUT 15)
+
+    add_executable(astro_posix_sandbox_enforcement_tests
+        integration/security/PosixSandboxEnforcementTests.cpp ../editor/PosixSandboxCapabilityLinux.cpp)
+    target_include_directories(astro_posix_sandbox_enforcement_tests PRIVATE ../editor)
+    target_compile_features(astro_posix_sandbox_enforcement_tests PRIVATE cxx_std_20)
+    target_compile_options(astro_posix_sandbox_enforcement_tests PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME editor.posix_sandbox_enforcement.integration COMMAND astro_posix_sandbox_enforcement_tests)
+    set_tests_properties(editor.posix_sandbox_enforcement.integration PROPERTIES
+        LABELS "integration;editor;security;linux" TIMEOUT 15 SKIP_RETURN_CODE 77)
 endif()
 
 add_executable(astro_editor_csharp_approval_tests unit/editor/CSharpPlayApprovalTests.cpp ../editor/CSharpPlayApproval.cpp)

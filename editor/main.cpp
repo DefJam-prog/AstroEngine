@@ -2405,7 +2405,7 @@ std::uint64_t smokeScreenshotSceneViewWhitePixels(const std::filesystem::path& f
     return whitePixels;
 }
 
-std::uint64_t smokeScreenshotModelPreviewPixels(const std::filesystem::path& file,
+std::uint64_t smokeScreenshotVisiblePixels(const std::filesystem::path& file,
     const std::array<float, 4>& normalizedPreviewRect)
 {
     std::ifstream input(file, std::ios::binary);
@@ -2440,6 +2440,50 @@ std::uint64_t smokeScreenshotModelPreviewPixels(const std::filesystem::path& fil
         }
     }
     return visibleModelPixels;
+}
+
+std::uint64_t smokeScreenshotPixelsDifferentFromColor(const std::filesystem::path& file,
+    const std::array<float, 4>& normalizedRect, const std::array<std::uint8_t, 3>& rgb,
+    const std::uint8_t channelTolerance)
+{
+    std::ifstream input(file, std::ios::binary);
+    std::array<std::uint8_t, 18> header{};
+    if (!input.read(reinterpret_cast<char*>(header.data()), header.size()) || header[2] != 2 || header[16] != 32)
+        return 0;
+    const auto width = std::uint32_t(header[12]) | (std::uint32_t(header[13]) << 8);
+    const auto height = std::uint32_t(header[14]) | (std::uint32_t(header[15]) << 8);
+    const auto pixelCount = std::uint64_t(width) * height;
+    if (!width || !height || pixelCount > 100'000'000 || normalizedRect[0] < 0.0f
+        || normalizedRect[1] < 0.0f || normalizedRect[2] > 1.0f || normalizedRect[3] > 1.0f
+        || normalizedRect[0] >= normalizedRect[2] || normalizedRect[1] >= normalizedRect[3])
+        return 0;
+    input.seekg(18u + header[0], std::ios::beg);
+    std::vector<std::uint8_t> pixels(static_cast<std::size_t>(pixelCount) * 4);
+    if (!input.read(reinterpret_cast<char*>(pixels.data()), static_cast<std::streamsize>(pixels.size()))) return 0;
+    const auto x0 = static_cast<std::uint32_t>(normalizedRect[0] * float(width));
+    const auto y0 = static_cast<std::uint32_t>(normalizedRect[1] * float(height));
+    const auto x1 = std::min(width, static_cast<std::uint32_t>(std::ceil(normalizedRect[2] * float(width))));
+    const auto y1 = std::min(height, static_cast<std::uint32_t>(std::ceil(normalizedRect[3] * float(height))));
+    const bool topOrigin = (header[17] & 0x20u) != 0, rightOrigin = (header[17] & 0x10u) != 0;
+    std::uint64_t changedPixels = 0;
+    for (std::uint32_t y = y0; y < y1; ++y)
+    {
+        const auto storedY = topOrigin ? y : height - 1u - y;
+        for (std::uint32_t x = x0; x < x1; ++x)
+        {
+            const auto storedX = rightOrigin ? width - 1u - x : x;
+            const auto offset = (std::size_t(storedY) * width + storedX) * 4;
+            const auto blue = pixels[offset], green = pixels[offset + 1], red = pixels[offset + 2];
+            const auto exceedsTolerance = [channelTolerance](const std::uint8_t actual, const std::uint8_t expected) {
+                return std::abs(int(actual) - int(expected)) > channelTolerance;
+            };
+            if (pixels[offset + 3] >= 200
+                && (exceedsTolerance(red, rgb[0]) || exceedsTolerance(green, rgb[1])
+                    || exceedsTolerance(blue, rgb[2])))
+                ++changedPixels;
+        }
+    }
+    return changedPixels;
 }
 
 std::uint64_t smokeScreenshotSceneViewBaseColorPixels(const std::filesystem::path& file,
@@ -6709,6 +6753,7 @@ public:
         std::uint64_t runtimeBgfxGameViewTexturePixels = 0;
         std::uint64_t runtimeBgfxGameViewSourceTexturePixels = 0;
         std::uint64_t runtimeBgfxGameViewMaskColorPixels = 0;
+        std::uint64_t runtimeBgfxGameViewChangedPixels = 0;
         std::uint64_t runtimeBgfxDirectionalLightPixels = 0;
         std::uint64_t runtimeBgfxPointLightPixels = 0;
         std::vector<std::uint8_t> sceneViewReadbackPixels, gameViewReadbackPixels;
@@ -15970,7 +16015,8 @@ public:
                     ImGui::Image(static_cast<ImTextureID>(renderedTexture.idx + 1), available,
                         framebufferUv0(), framebufferUv1());
 #if defined(ASTRO_EDITOR_HAS_RENDER3D_SCENE_VIEW)
-                    if (framebufferReadbackSmoke || runtimeBgfxDirectionalLightSmoke || vulkanColorChartSmoke)
+                    if (framebufferReadbackSmoke || runtimeBgfxGameViewSmoke
+                        || runtimeBgfxDirectionalLightSmoke || vulkanColorChartSmoke)
                     {
                         const auto* mainViewport = ImGui::GetMainViewport();
                         const auto& io = ImGui::GetIO();
@@ -19324,7 +19370,7 @@ public:
             if (assetBrowserModelPreviewSmoke)
             {
                 projectModelPreviewVisiblePixels = projectModelPreviewRectValid
-                    ? smokeScreenshotModelPreviewPixels(screenshotFile, projectModelPreviewRectNormalized) : 0;
+                    ? smokeScreenshotVisiblePixels(screenshotFile, projectModelPreviewRectNormalized) : 0;
                 if (projectModelPreviewVisiblePixels < 32)
                     throw std::runtime_error("Project model preview screenshot contains too few visible model pixels: "
                         + std::to_string(projectModelPreviewVisiblePixels));
@@ -19350,6 +19396,13 @@ public:
                 ? smokeScreenshotSceneViewBaseColorPixels(screenshotFile, sceneViewRectNormalized) : 0;
             runtimeBgfxGameViewTexturePixels = runtimeBgfxGameViewTextureSmoke && gameViewRectValid
                 ? smokeScreenshotSceneViewBaseColorPixels(screenshotFile, gameViewRectNormalized) : 0;
+            runtimeBgfxGameViewChangedPixels = runtimeBgfxGameViewSmoke && gameViewRectValid
+                ? smokeScreenshotPixelsDifferentFromColor(screenshotFile, gameViewRectNormalized,
+                    {18, 24, 34}, 3) : 0;
+            if (runtimeBgfxGameViewSmoke && runtimeBgfxGameViewChangedPixels < 64)
+                throw std::runtime_error("Runtime BGFX Game View screenshot contains too few pixels beyond its clear-color tolerance: "
+                    + std::to_string(runtimeBgfxGameViewChangedPixels) + " rect-valid="
+                    + (gameViewRectValid ? "1" : "0"));
             runtimeBgfxGameViewSourceTexturePixels = runtimeBgfxGameViewTextureSmoke && gameViewRectValid
                 ? smokeScreenshotSceneViewBaseColorPixels(screenshotFile, gameViewRectNormalized, true) : 0;
             runtimeBgfxGameViewMaskColorPixels = runtimeBgfxGameViewMaskVertexColorSmoke && gameViewRectValid
@@ -20064,6 +20117,7 @@ public:
                             ? runtimeBgfxSmokeMipFilter() : 0)
                        << " runtimeBgfxGameViewTexturePixels=" << runtimeBgfxGameViewTexturePixels
                        << " runtimeBgfxGameViewSourceTexturePixels=" << runtimeBgfxGameViewSourceTexturePixels
+                       << " runtimeBgfxGameViewChangedPixels=" << runtimeBgfxGameViewChangedPixels
                        << " runtimeBgfxGameViewLitMaskColorSubmissions=" << gameTarget.frameRuntimeBgfxLitMaskColorSubmissions()
                        << " runtimeBgfxGameViewLitMaskTexturedSubmissions=" << gameTarget.frameRuntimeBgfxLitMaskTexturedSubmissions()
                        << " runtimeBgfxGameViewMaskColorPixels=" << runtimeBgfxGameViewMaskColorPixels

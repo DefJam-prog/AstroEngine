@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.155 Runtime Game View visible-content assertion
+
+Исправлен test instrumentation: базовый Runtime Game View smoke ранее не заполнял bounds viewport, поэтому содержимое нельзя было проверить. Теперь он измеряет TGA-пиксели в Game View относительно `#121822` с допуском 3/channel и требует ≥64; на текущей Windows D3D11 сцене — **49 800**. Сборка `astro_editor` Release прошла, 12 связанных renderer smoke прошли, полный Windows CTest: **185 passed, 0 failed, 1 условный mixed-DPI skip из 186, 321.17 с**. Это фиксированная сцена, не произвольная визуальная регрессия. Stage 09 открыт. См. D436, [09.155 report](reports/09.155-runtime-gameview-pixel-smoke.md).
+
 ## Stage 09 continuation — 09.154 private temp root and FD budget
 
 Тестовый root теперь создаётся `mkdtemp` с owner-only mode и проверкой прав; cleanup RAII действует с момента создания. В дочернем процессе проверяется `RLIMIT_NOFILE` ≤ 32 и ожидаемый `EMFILE`. Focused CTest прошёл 10/10; полный Linux CTest — 72/72 без skip за 2.06 с; после запуска временных директорий теста не осталось. Не проверены production limits, CPU/memory/disk budget или интеграция worker. Worker остаётся disabled. См. D435 и [09.154 report](reports/09.154-linux-temp-and-fd-budget.md).

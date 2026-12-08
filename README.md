@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — assert 3D content in Runtime Game View (09.155)
+
+The fixed Windows Release smoke now checks pixels inside the actual Runtime Game View against its `#121822` clear color and requires at least 64 changed pixels. It also reports the measured count; the current D3D11 test produced **49,800**. This catches a blank frame even if the BGFX adapter reports a mesh submission. All 12 related renderer smokes passed; full Release CTest passed **185/186**, with one conditional mixed-DPI skip. This is one fixed smoke scene/backend, not general gameplay visual testing. See [09.155 report](docs/reports/09.155-runtime-gameview-pixel-smoke.md) and D436.
+
 ## Stage 09 continuation — private test workspace and FD budget (09.154)
 
 The Linux sandbox fixture now creates its temporary root atomically with owner-only permissions and verifies the mode. Its child also lowers `RLIMIT_NOFILE` to a bounded value and confirms descriptor creation stops with `EMFILE`. Ten focused repetitions and all 72 Linux tests passed; the fixture left no temp directories. This is a test harness check, not a production worker limit policy. See [09.154 report](docs/reports/09.154-linux-temp-and-fd-budget.md), D435.

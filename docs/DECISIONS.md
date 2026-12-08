@@ -2389,3 +2389,7 @@ Verify `socketpair`, `connect`, and `sendto` are rejected with `EPERM`, in addit
 # D435 — Keep Linux sandbox fixtures private and bound descriptor use (Stage 09.154)
 
 Create the unique temporary test root atomically with owner-only permissions, verify that group/other permission bits are absent, and construct RAII cleanup immediately. In the child, cap `RLIMIT_NOFILE` at min(32, inherited hard limit), then exercise descriptor allocation until the kernel returns `EMFILE`; skip only if the host limit is too low to test or cannot provide the required syscall. These are fixture/process-local checks, not production worker quotas. Do not claim CPU, memory, output, storage, or time limits. See [09.154 report](reports/09.154-linux-temp-and-fd-budget.md).
+
+# D436 — Assert rendered pixels in the baseline Runtime Game View smoke (Stage 09.155)
+
+Record the actual Game View viewport bounds for the fixed base Runtime BGFX smoke, count TGA pixels that differ from the known `#121822` clear color by more than 3 per channel, and require at least 64 changed pixels. Keep the count in application diagnostics and validate it in the CMake smoke wrapper. This complements adapter/submission counters and catches blank output for that fixture, but covers only the tested scene/backend. Do not call it arbitrary gameplay visual coverage or an AI visual oracle. Windows Release target build, 12 related renderer smokes and full 185-pass/1 conditional mixed-DPI skip CTest passed. See [09.155 report](reports/09.155-runtime-gameview-pixel-smoke.md).

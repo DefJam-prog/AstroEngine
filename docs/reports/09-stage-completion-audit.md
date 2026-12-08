@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.155 audit addendum — Runtime Game View pixel evidence
+
+The base Runtime BGFX fixture now records the actual viewport bounds and verifies that the screenshot has at least 64 pixels differing from its `#121822` clear color by >3/channel. The tested Windows D3D11 frame produced **49,800** changed pixels. This closes a false-confidence gap where an adapter submission counter could pass without captured frame content. Build succeeded, the related renderer subset passed **12/12**, and full Windows Release CTest passed **185/186**, 0 failures, with one conditional equal-scale mixed-DPI skip in **321.17 s**. This is still one fixed fixture/backend and not general gameplay visual testing. Other Stage 09 gaps (verified model-provider Apply/provenance, trustworthy beneficial native candidate authorship, Stage 08 template prerequisites, Linux Editor and macOS/mobile builds) remain. Stage 09 remains open; Stage 10 has not started. See D436 and [09.155](09.155-runtime-gameview-pixel-smoke.md).
+
 ## 09.154 audit addendum — private temporary fixture and FD limit
 
 The Linux test fixture now creates its unique temp root with `mkdtemp`, confirms owner-only mode, and installs cleanup immediately. The child caps `RLIMIT_NOFILE` at 32 (or a lower host hard limit) and confirms further opens fail with `EMFILE`. Focused test passed **10/10**; full Linux CTest passed **72/72**, no skips, in **2.06 s**; no test directories remained in `/tmp`. This does not add production CPU/memory/disk/time/output limits or connect a worker. Stage 09 remains open; Stage 10 has not started. See D435 and [09.154](09.154-linux-temp-and-fd-budget.md).

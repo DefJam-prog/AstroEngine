@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.155 — assert Runtime Game View pixels for a fixed 3D fixture
+
+The baseline Runtime BGFX Game View smoke records the normalized rectangle of the rendered Game View and counts TGA pixels whose RGB differs by more than 3/channel from the known `#121822` viewport clear color. It requires >=64 changed pixels and prints the measured count; Windows D3D11 produced 49,800. This catches a missing/blank render despite adapter submission counters. It covers one fixed unlit cube scene and one Windows backend; it is not a general visual oracle. See D436 and [09.155](reports/09.155-runtime-gameview-pixel-smoke.md).
+
 ## Stage 09.154 — private Linux fixture and descriptor budget
 
 The denial test creates its unique root with `mkdtemp` (owner-only permissions), checks that group/other permission bits are absent, and places cleanup RAII immediately after creation. Its child lowers `RLIMIT_NOFILE` to at most 32 and verifies further opens fail with `EMFILE`. These checks are isolated to the test process and do not implement production worker quotas or disk/memory/CPU limits. See D435 and [09.154](reports/09.154-linux-temp-and-fd-budget.md).

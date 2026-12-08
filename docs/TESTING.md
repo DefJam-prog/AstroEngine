@@ -1,5 +1,17 @@
 # Проверки и критерии готовности функций
 
+## 09.155 — Runtime Game View rendered pixels
+
+The Runtime BGFX smoke records the actual Game View image rectangle, then checks the saved TGA for >=64 pixels differing from BGRA clear color `#121822` by more than 3 in any RGB channel. The smoke executable and CMake wrapper both validate/report the count.
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --target astro_editor --parallel 8'
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R 'runtime_bgfx_(game_view|directional_light)'
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 --output-log build/07.2d-release-clean/09.155-full-ctest.log
+```
+
+Release editor target build succeeded. Related renderer smokes: **12/12 passed**. Full CTest: **185 passed, 0 failed, 1 conditional mixed-DPI skip of 186 in 321.17 s**. Current D3D11 fixed-scene count: **49,800** changed pixels. The single skip is `editor.window_mixed_dpi.sdl.smoke`, because available displays shared one content scale. See [09.155 report](reports/09.155-runtime-gameview-pixel-smoke.md).
+
 ## 09.154 — private temp root and file-descriptor limit
 
 The Linux denial fixture creates a unique owner-only directory with `mkdtemp`, verifies the mode, and applies RAII cleanup immediately. The child caps `RLIMIT_NOFILE` at 32 or the lower inherited hard limit, then requires opening `/dev/null` to stop with `EMFILE`. A limit below 8 is a CTest skip because the host cannot exercise the probe safely. The full test result is in [09.154 report](reports/09.154-linux-temp-and-fd-budget.md).

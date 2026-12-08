@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.155 Runtime Game View pixel assertion
+
+Базовый Windows Runtime BGFX smoke теперь фиксирует область настоящего Game View и проверяет, что минимум 64 TGA-пикселя отличаются от цвета очистки `#121822` более чем на 3 значения канала. D3D11 выдал **49 800** изменённых пикселей. Это ловит пустой кадр при ненулевом счётчике submission, но доказывает только одну тестовую сцену и backend, не произвольный gameplay. См. D436 и [09.155 report](reports/09.155-runtime-gameview-pixel-smoke.md).
+
 ## Stage 09 continuation — 09.154 private temp root and FD budget
 
 В denial fixture корень создаётся атомарно через `mkdtemp` с правами только владельца; тест проверяет отсутствие group/other permission bits, а RAII-очистка ставится сразу после создания. В child `RLIMIT_NOFILE` ограничивается максимум 32, затем проверяется отказ новых open с `EMFILE`. Это только test harness, не политика лимитов production worker и не ограничения CPU/RAM/disk. См. D435 и [09.154 report](reports/09.154-linux-temp-and-fd-budget.md).

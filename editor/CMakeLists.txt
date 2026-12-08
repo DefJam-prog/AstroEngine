@@ -22,7 +22,8 @@ set_property(TARGET astro_editor APPEND PROPERTY LINK_DEPENDS
     "${PROJECT_SOURCE_DIR}/editor/CSharpProjectBuild.hpp"
     "${PROJECT_SOURCE_DIR}/editor/CSharpProjectBuildWin32.cpp"
     "${PROJECT_SOURCE_DIR}/editor/CSharpMetadataWorkerWin32.hpp"
-    "${PROJECT_SOURCE_DIR}/editor/CSharpMetadataWorkerWin32.cpp")
+    "${PROJECT_SOURCE_DIR}/editor/CSharpMetadataWorkerWin32.cpp"
+    "${PROJECT_SOURCE_DIR}/editor/CSharpMetadataWorker.hpp")
 include("${PROJECT_SOURCE_DIR}/cmake/AstroEditorPlatform.cmake")
 astro_configure_editor_platform(astro_editor)
 file(TO_CMAKE_PATH "${PROJECT_SOURCE_DIR}" _astro_editor_repository_root)

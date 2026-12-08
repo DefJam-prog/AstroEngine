@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — metadata worker boundary (09.142)
+
+Moved temporary output-file ownership, bounded output reading and cleanup into the Windows metadata-worker adapter. The platform-neutral batch result leaves metadata type batching and the 128 KiB report cap in the diagnostics layer. The Windows worker security test still verifies the restricted inherited-handle list, Unicode arguments and stdin EOF; it now also checks temporary-file cleanup. Full Windows Release CTest passed **185, failed 0, and conditionally skipped 1 equal-scale mixed-DPI test out of 186 (374.97 s)**. The interface compiles under WSL GCC; no POSIX worker or Linux Editor is claimed. See [09.142 report](docs/reports/09.142-metadata-worker-output-boundary.md), D423 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.
+
 ## Stage 09 continuation — Editor process capability reporting (09.141)
 
 The Project C# panel now distinguishes compiled child-process launch, restricted metadata-worker handle inheritance, and the AppContainer + Job benchmark runner. These are build-configuration indicators only: they do not prove the host OS policy, general sandbox effectiveness, or safety of arbitrary scripts. The capability model is platform-neutral and its unit test builds under both MSVC and WSL GCC; this does not enable or validate a Linux Editor. Full Windows Release CTest passed **185, failed 0, and conditionally skipped 1 equal-scale mixed-DPI test out of 186 (358 s)**. See [09.141 report](docs/reports/09.141-editor-native-process-capabilities.md), D422 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.

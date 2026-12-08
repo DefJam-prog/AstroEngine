@@ -1,15 +1,19 @@
+#include "CSharpMetadataWorker.hpp"
 #include "CSharpMetadataWorkerWin32.hpp"
 
 #define NOMINMAX
 #include <windows.h>
 
 #include <string>
+#include <array>
+#include <utility>
 
 namespace astro::editor
 {
 namespace
 {
 constexpr DWORD validatorTimeoutMs = 90'000;
+constexpr std::size_t maxWorkerOutputBytes = 32 * 1024;
 
 std::wstring toWideUtf8(const std::string& value)
 {
@@ -46,6 +50,71 @@ std::wstring quoteArgument(const std::wstring& value)
     result.push_back(L'"');
     return result;
 }
+
+std::filesystem::path makeTemporaryOutputPath()
+{
+    std::array<wchar_t, MAX_PATH> directory{};
+    const auto length = GetTempPathW(static_cast<DWORD>(directory.size()), directory.data());
+    if (length == 0 || length >= directory.size()) return {};
+    std::array<wchar_t, MAX_PATH> file{};
+    if (GetTempFileNameW(directory.data(), L"ast", 0, file.data()) == 0) return {};
+    return file.data();
+}
+
+std::string readOutput(HANDLE file)
+{
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size) || size.QuadPart < 0
+        || size.QuadPart > static_cast<LONGLONG>(maxWorkerOutputBytes))
+        return "Metadata validator output was missing or exceeded 32 KiB.";
+    LARGE_INTEGER start{};
+    if (!SetFilePointerEx(file, start, nullptr, FILE_BEGIN))
+        return "Could not seek metadata validator output.";
+    std::string bytes(static_cast<std::size_t>(size.QuadPart), '\0');
+    DWORD read = 0;
+    if (!bytes.empty() && (!ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr)
+        || read != bytes.size()))
+        return "Could not read complete metadata validator output.";
+    if (bytes.size() >= 3 && static_cast<unsigned char>(bytes[0]) == 0xEF
+        && static_cast<unsigned char>(bytes[1]) == 0xBB && static_cast<unsigned char>(bytes[2]) == 0xBF)
+        bytes.erase(0, 3);
+    return bytes;
+}
+
+class TemporaryMetadataOutput final
+{
+public:
+    ~TemporaryMetadataOutput()
+    {
+        if (handle_ != INVALID_HANDLE_VALUE) CloseHandle(handle_);
+        if (!path_.empty()) DeleteFileW(path_.c_str());
+    }
+
+    bool create(CSharpMetadataWorkerResult& result)
+    {
+        path_ = makeTemporaryOutputPath();
+        if (path_.empty())
+        {
+            result.output = "Could not create a temporary metadata validator output file.";
+            return false;
+        }
+        SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        handle_ = CreateFileW(path_.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+            &attributes, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+        if (handle_ == INVALID_HANDLE_VALUE)
+        {
+            result.output = "Could not open metadata validator output file.";
+            return false;
+        }
+        return true;
+    }
+
+    [[nodiscard]] HANDLE handle() const noexcept { return handle_; }
+
+private:
+    std::filesystem::path path_;
+    HANDLE handle_{INVALID_HANDLE_VALUE};
+};
 }
 
 bool launchCSharpMetadataWorkerWin32(const std::filesystem::path& dotnetRoot,
@@ -126,5 +195,19 @@ bool launchCSharpMetadataWorkerWin32(const std::filesystem::path& dotnetRoot,
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
     return wait == WAIT_OBJECT_0 || wait == WAIT_TIMEOUT;
+}
+
+CSharpMetadataWorkerResult runCSharpMetadataWorker(const std::filesystem::path& dotnetRoot,
+    const std::filesystem::path& validatorAssembly, const CSharpMetadataValidationPlan& plan)
+{
+    CSharpMetadataWorkerResult result;
+    TemporaryMetadataOutput output;
+    if (!output.create(result)) return result;
+
+    const bool started = launchCSharpMetadataWorkerWin32(dotnetRoot, validatorAssembly, plan,
+        output.handle(), result.exitCode, result.timedOut);
+    result.started = started;
+    result.output = readOutput(output.handle());
+    return result;
 }
 }

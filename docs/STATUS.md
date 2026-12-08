@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.142 граница metadata worker
+
+Вынесены создание/чтение/удаление временного output-файла и владение HANDLE одного metadata batch в Windows adapter с общим результатом запуска. Сохранились allow-list наследуемых HANDLE, Unicode-пути, EOF stdin, timeout 90 с, предел 32 KiB на batch и 128 KiB для отчёта. Security-тест подтвердил отсутствие временного `ast*.tmp` после worker; WSL GCC проверил переносимость объявления интерфейса. Полный Windows Release CTest: **185 passed, 0 failed, 1 условный equal-scale mixed-DPI skip из 186 за 374,97 с**. Win32-проверки reparse-point и Linux Editor остаются неподдержанными. Stage 09 открыт, Stage 10 не начинался. См. D423 и [отчёт 09.142](reports/09.142-metadata-worker-output-boundary.md).
+
 ## Stage 09 continuation — 09.141 возможности процессов Editor
 
 В панели C# проекта показаны три раздельные compile-time возможности: запуск дочернего процесса, metadata worker с ограниченным списком наследуемых HANDLE и фиксированный benchmark в AppContainer + Job. Модель не меняет поведение workers и не утверждает безопасность произвольного кода или фактическую политику ОС. MSVC Release сборка успешна; модель отдельно скомпилирована и проверена GCC в WSL. Полный CTest: **185 passed, 0 failed, 1 условный equal-scale mixed-DPI skip из 186 за 358 с**. Поддержка Linux Editor не включена. Stage 09 остаётся открытым, Stage 10 не начинался. См. D422 и [отчёт 09.141](reports/09.141-editor-native-process-capabilities.md).

@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.142 — граница результата metadata worker
+
+`CSharpMetadataWorker.hpp` описывает платформенно-нейтральный результат одного уже проверенного batch: запуск, timeout, exit code и текстовый вывод. Windows adapter владеет временным output-файлом и native handles, сохраняет `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` только для `NUL` stdin и output, прежний 90-секундный предел и ограничение вывода 32 KiB на batch; файл удаляется при штатном завершении и ошибках раннего выхода. `CSharpMetadataDiagnostics` по-прежнему отвечает за проверку DLL-пути, разбиение типов и предел отчёта 128 KiB. Там остаются Windows reparse-point проверки; POSIX backend не реализован и Linux Editor не включён. См. D423 и [09.142](reports/09.142-metadata-worker-output-boundary.md).
+
 ## Stage 09.141 — диагностика возможностей процессов Editor
 
 `EditorNativeProcessCapabilities.hpp` — платформенно-нейтральная модель compile-time доступности трёх уже существующих путей: запуск дочернего процесса, запуск metadata worker с ограниченным наследованием HANDLE, запуск фиксированного нативного benchmark через AppContainer + Job. CMake задаёт соответствующие флаги только для Windows/MSVC Editor. Project C# panel показывает `Configured`/`Not configured` и причину отсутствия реализации. Статус означает только наличие кода в этой сборке: он не выполняет runtime-проверку политики Windows, не оценивает эффективность песочницы и не сертифицирует произвольные скрипты. Семантика запуска и текущие Win32-вызовы не менялись; Linux Editor остаётся отключён. См. D422 и [09.141](reports/09.141-editor-native-process-capabilities.md).

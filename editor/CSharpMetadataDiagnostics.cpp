@@ -1,11 +1,10 @@
 #include "CSharpMetadataDiagnostics.hpp"
-#include "CSharpMetadataWorkerWin32.hpp"
+#include "CSharpMetadataWorker.hpp"
 
 #define NOMINMAX
 #include <windows.h>
 
 #include <algorithm>
-#include <array>
 #include <cwchar>
 #include <string_view>
 #include <system_error>
@@ -17,7 +16,6 @@ namespace
 using astro::core::ErrorCode;
 using astro::core::Result;
 
-constexpr std::size_t maxWorkerOutputBytes = 32 * 1024;
 constexpr std::size_t maxReportOutputBytes = 128 * 1024;
 constexpr std::size_t maxWorkerTypeCount = 64;
 constexpr std::size_t maxTypeNameCharactersPerBatch = 8192;
@@ -73,35 +71,6 @@ bool hasReparsePoint(const std::filesystem::path& root, const std::filesystem::p
             return true;
     }
     return false;
-}
-
-std::string readOutput(HANDLE file)
-{
-    LARGE_INTEGER size{};
-    if (!GetFileSizeEx(file, &size) || size.QuadPart < 0 || size.QuadPart > static_cast<LONGLONG>(maxWorkerOutputBytes))
-        return "Metadata validator output was missing or exceeded 32 KiB.";
-    LARGE_INTEGER start{};
-    if (!SetFilePointerEx(file, start, nullptr, FILE_BEGIN))
-        return "Could not seek metadata validator output.";
-    std::string bytes(static_cast<std::size_t>(size.QuadPart), '\0');
-    DWORD read = 0;
-    if (!bytes.empty() && (!ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr)
-        || read != bytes.size()))
-        return "Could not read complete metadata validator output.";
-    if (bytes.size() >= 3 && static_cast<unsigned char>(bytes[0]) == 0xEF
-        && static_cast<unsigned char>(bytes[1]) == 0xBB && static_cast<unsigned char>(bytes[2]) == 0xBF)
-        bytes.erase(0, 3);
-    return bytes;
-}
-
-std::filesystem::path makeTemporaryOutputPath()
-{
-    std::array<wchar_t, MAX_PATH> directory{};
-    const auto length = GetTempPathW(static_cast<DWORD>(directory.size()), directory.data());
-    if (length == 0 || length >= directory.size()) return {};
-    std::array<wchar_t, MAX_PATH> file{};
-    if (GetTempFileNameW(directory.data(), L"ast", 0, file.data()) == 0) return {};
-    return file.data();
 }
 
 }
@@ -198,21 +167,6 @@ CSharpMetadataValidationResult runCSharpMetadataValidation(const std::filesystem
     }
     result.managedTypeCount = plan.managedTypes.size();
     result.workerBatchCount = batches.value().size();
-    const auto outputPath = makeTemporaryOutputPath();
-    if (outputPath.empty())
-    {
-        result.output = "Could not create a temporary metadata validator output file.";
-        return result;
-    }
-    SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-    HANDLE output = CreateFileW(outputPath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
-        &attributes, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
-    if (output == INVALID_HANDLE_VALUE)
-    {
-        DeleteFileW(outputPath.c_str());
-        result.output = "Could not open metadata validator output file.";
-        return result;
-    }
 
     bool allStarted = true;
     bool outputTruncated = false;
@@ -220,27 +174,20 @@ CSharpMetadataValidationResult runCSharpMetadataValidation(const std::filesystem
     for (std::size_t batchIndex = 0; batchIndex < batches.value().size(); ++batchIndex)
     {
         const auto& batch = batches.value()[batchIndex];
-        LARGE_INTEGER start{};
-        SetFilePointerEx(output, start, nullptr, FILE_BEGIN);
-        SetEndOfFile(output);
-        std::uint32_t exitCode = 1;
-        const bool started = launchCSharpMetadataWorkerWin32(dotnetRoot, validatorAssembly, batch,
-            output, exitCode, result.timedOut);
-        result.exitCode = static_cast<std::uint32_t>(exitCode);
-        allStarted = allStarted && started;
-        const auto batchOutput = readOutput(output);
+        const auto worker = runCSharpMetadataWorker(dotnetRoot, validatorAssembly, batch);
+        result.exitCode = worker.exitCode;
+        result.timedOut = result.timedOut || worker.timedOut;
+        allStarted = allStarted && worker.started;
         if (result.output.size() < maxReportOutputBytes)
         {
             const auto remaining = maxReportOutputBytes - result.output.size();
-            result.output.append(batchOutput.data(), std::min(remaining, batchOutput.size()));
-            outputTruncated = outputTruncated || batchOutput.size() > remaining;
+            result.output.append(worker.output.data(), std::min(remaining, worker.output.size()));
+            outputTruncated = outputTruncated || worker.output.size() > remaining;
         }
         else outputTruncated = true;
-        result.passed = result.passed && started && !result.timedOut && result.exitCode == 0;
-        if (!started || result.timedOut) break;
+        result.passed = result.passed && worker.started && !worker.timedOut && result.exitCode == 0;
+        if (!worker.started || worker.timedOut) break;
     }
-    CloseHandle(output);
-    DeleteFileW(outputPath.c_str());
     if (result.timedOut) result.output = "Metadata validation exceeded the 90-second process limit and was terminated.\n" + result.output;
     else if (!allStarted) result.output = "Could not start the isolated metadata validator process.\n" + result.output;
     if (outputTruncated)

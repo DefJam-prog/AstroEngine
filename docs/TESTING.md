@@ -1,5 +1,16 @@
 # Проверки и критерии готовности функций
 
+## 09.142 — C# metadata worker output boundary
+
+Windows Release verification:
+
+```powershell
+cmake --build build\07.2d-release-clean --config Release --parallel 8
+ctest --test-dir build\07.2d-release-clean -C Release --output-on-failure --parallel 1 --output-log build\07.2d-release-clean\09.142-full-ctest.log
+```
+
+Focused `editor.csharp_metadata_diagnostics.unit`, `editor.native_process_capabilities.unit`, and `editor.csharp_project_build_process.unit` passed **3/3** before the full run. Full CTest passed **185**, failed **0**, and conditionally skipped only `editor.window_mixed_dpi.sdl.smoke` because attached displays report the same scale (**186 total, 374.97 s**). The metadata diagnostics integration test launches its controlled fake `dotnet.exe`, checks the restricted inherited-handle set and Unicode arguments, and now compares `ast*.tmp` files in its isolated test temp directory before/after. WSL GCC 13 `-fsyntax-only` also passed for `CSharpMetadataWorker.hpp`; this is interface compile evidence only. Full log: ignored `build/07.2d-release-clean/09.142-full-ctest.log`. See [09.142 report](reports/09.142-metadata-worker-output-boundary.md).
+
 ## 09.141 — Editor process capability status
 
 Windows Release build and the complete CTest suite were run with the current VS 2022 Build Tools environment:

@@ -227,8 +227,18 @@ int wmain(const int argc, wchar_t** argv)
         && (unrelatedFlags & HANDLE_FLAG_INHERIT) != 0);
     ScopedEnvironment sentinelEnvironment(L"ASTRO_TEST_METADATA_SENTINEL_HANDLE");
     CHECK(sentinelEnvironment.set(std::to_wstring(reinterpret_cast<std::uintptr_t>(unrelated))));
+    ScopedEnvironment temporaryDirectory(L"TMP");
+    CHECK(temporaryDirectory.set(root.wstring()));
+    const auto countWorkerOutputFiles = [&]() {
+        return std::count_if(fs::directory_iterator(root), fs::directory_iterator{}, [](const auto& entry) {
+            const auto filename = entry.path().filename();
+            return filename.native().starts_with(L"ast") && filename.extension() == L".tmp";
+        });
+    };
+    const auto workerOutputCountBefore = countWorkerOutputFiles();
 
     const auto workerResult = astro::editor::runCSharpMetadataValidation(dotnetRoot, fakeValidator, plan.value());
+    CHECK(countWorkerOutputFiles() == workerOutputCountBefore);
     const auto sentinelWaitResult = WaitForSingleObject(unrelated, 0);
     CloseHandle(unrelated);
     CHECK(workerResult.passed);

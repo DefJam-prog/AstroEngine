@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.142 C# metadata worker output boundary
+
+Moved the per-batch temporary output file and native handle lifecycle behind `CSharpMetadataWorker.hpp` and the existing Win32 implementation. The metadata security regression still proves its explicit HANDLE allow-list and Unicode launch arguments, and now confirms no `ast*.tmp` output file remains after a worker run. Focused diagnostics/process checks passed; WSL GCC syntax-check passed for the platform-neutral interface. Full Windows Release CTest passed **185/186**, with one conditional equal-scale mixed-DPI skip and zero failures (374.97 s). DLL path/reparse validation remains Windows-specific; this does not add a POSIX worker or enable Linux Editor. Stage 09 remains open; Stage 10 has not started. See D423, [09.142 report](reports/09.142-metadata-worker-output-boundary.md), and the [Stage 09 audit](reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — 09.141 Editor process capability reporting
 
 The Project C# panel now exposes build-time status for child process launch, restricted metadata-worker handles, and the AppContainer + Job native benchmark. A portable policy model and exhaustive unit coverage make “not compiled” explicit; Windows/MSVC is the only Editor configuration that sets these implementation flags. MSVC Release build succeeded; the model also compiled and passed under WSL GCC. Full Windows Release CTest passed **185/186**, with one conditional equal-scale mixed-DPI skip and zero failures (358 s). This reports compile-time availability only and does not prove runtime sandbox policy, Linux Editor support, or arbitrary script safety. Stage 09 remains open; Stage 10 has not started. See D422, [09.141 report](reports/09.141-editor-native-process-capabilities.md), and the [Stage 09 audit](reports/09-stage-completion-audit.md).

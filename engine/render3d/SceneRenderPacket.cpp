@@ -126,17 +126,21 @@ core::Result<std::array<float, 16>> SceneWorldTransformCache::resolve(const scen
 {
     if (const auto cached = resolved_.find(entityId); cached != resolved_.end())
         return core::Result<std::array<float, 16>>::success(cached->second);
-    std::vector<const scene::Entity*> chain;
-    std::unordered_set<scene::EntityId> visiting;
+    auto& chain = chainScratch_;
+    chain.clear();
     const auto initial = entitiesById_.find(entityId);
     if (initial == entitiesById_.end())
         return core::Result<std::array<float, 16>>::failure(
             {core::ErrorCode::NotFound, "Scene entity does not exist"});
     const scene::Entity* current = initial->second;
+    const std::size_t entityCount = document_.entities().size();
+    const scene::Entity* cycleAnchor = current;
+    std::size_t cyclePower = 1;
+    std::size_t cycleLength = 0;
     while (current)
     {
         if (const auto cached = resolved_.find(current->id); cached != resolved_.end()) break;
-        if (!visiting.insert(current->id).second || chain.size() >= document_.entities().size())
+        if (chain.size() >= entityCount)
             return core::Result<std::array<float, 16>>::failure(invalid("Scene hierarchy contains a parent cycle"));
         chain.push_back(current);
         if (!current->parent) { current = nullptr; break; }
@@ -144,6 +148,17 @@ core::Result<std::array<float, 16>> SceneWorldTransformCache::resolve(const scen
         if (parent == entitiesById_.end())
             return core::Result<std::array<float, 16>>::failure(invalid("Scene hierarchy contains a missing parent"));
         current = parent->second;
+        // Brent's constant-space cycle check keeps malformed hierarchies bounded
+        // without allocating a hash node for each visited entity on every resolve.
+        ++cycleLength;
+        if (current == cycleAnchor)
+            return core::Result<std::array<float, 16>>::failure(invalid("Scene hierarchy contains a parent cycle"));
+        if (cycleLength == cyclePower)
+        {
+            cycleAnchor = current;
+            cycleLength = 0;
+            cyclePower = cyclePower > entityCount / 2 ? entityCount : cyclePower * 2;
+        }
     }
 
     Matrix world{};

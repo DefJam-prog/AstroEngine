@@ -4028,3 +4028,16 @@ rg --files C:\Users\zheka\Desktop\gpt -g '*.astro-scene' -g '*.astroproj' -g '*.
 ```
 
 Result: four `.astro-scene` test fixtures under `AstroEngine/tests/fixtures` and no project files. Inspection of `NativeEditorBenchmarkTests.ps1` confirms that the safe runner accepts only the fixed `triangle.gltf` fixture and `astro_editor.exe --benchmark-3d`, whose scene set is fixed; it cannot profile arbitrary project Scene input. The Release build was current (`ninja: no work to do`). No test was run because no product code changed and the required real Scene input is absent. Do not interpret the existing synthetic mesh-grid timings as measurements of a user game.
+
+## Stage 09.136 — transform cache scratch reuse
+
+Release build and focused regression command:
+
+```powershell
+cmake --build build\07.2d-release-clean --config Release --target astro_editor astro_scene_render3d_tests --parallel 8
+ctest --test-dir build\07.2d-release-clean --output-on-failure --parallel 1 -R "runtime\.render3d\.scene_packet\.unit|runtime\.render3d\.camera_mesh\.unit|editor\.scene_view_camera3d\.unit|editor\.native_editor_appcontainer_benchmark\.integration"
+```
+
+The build succeeded and focused tests passed **4/4**. The transform unit test also resolves a 64-entity parent chain followed by its root using the same cache. Full Release CTest log: `build/07.2d-release-clean/09.136-full-ctest.log`, **110 passed, 72 failed, 2 skipped of 184 in 394.03 s**. That full run preceded the final constant-space cycle-check refinement; after it, the Release build and all four focused tests passed again. Most failing Editor UI tests reported `uiScale=2`; one unrelated managed diagnostics test failed its `sentinel-inherited=0` assertion. The two skips were the Vulkan texture smoke (unavailable runtime path) and mixed-DPI smoke (equal attached display scales).
+
+Five matched pairs used `scripts/run-optimization-pair.ps1`; each binary was supervised in AppContainer + Job, measured 48 frames across the fixed 1/100/500/1000 mesh scenes, and captured all four Scene Views. The report verifier passed for every pair; all 20 captures had zero differing pixels. Reports and local SHA-256 values are in [09.136 report](reports/09.136-transform-resolver-scratch-reuse.md). Reports are local and unsigned; synthetic fixtures do not establish real-project or other-GPU performance.

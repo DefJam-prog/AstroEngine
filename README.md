@@ -656,3 +656,7 @@ Scene View now resolves hierarchical world transforms through one reusable per-f
 ## Stage 09.133 — real-project profile availability
 
 The checkout and `C:\Users\zheka\Desktop\gpt` contain no user-authored project Scene; the only `.astro-scene` files are renderer/C# test fixtures. No real-project performance run was made. See [09.133 assessment](docs/reports/09.133-real-project-profile-assessment.md). The synthetic 3D mesh-grid benchmark remains explicitly labeled synthetic.
+
+## Stage 09.136 — hierarchical transform scratch reuse
+
+Scene View reuses the parent-chain scratch vector inside its per-frame world-transform cache and uses a constant-space cycle check, avoiding transient per-entity hash-set allocations without changing transform results or error diagnostics. Five matched Windows Release AppContainer + Job pairs showed mesh-preparation p95 improvement of 11.9% for 1,000 meshes; the 500-mesh p95 gain was small at 2.1%, with a 9.4% p50 improvement. All 20 captures were pixel-identical. Full-frame p50 remained around 10 ms and no general FPS gain is claimed. See [09.136 report](docs/reports/09.136-transform-resolver-scratch-reuse.md). Stage 09 remains open; Stage 10 has not started.

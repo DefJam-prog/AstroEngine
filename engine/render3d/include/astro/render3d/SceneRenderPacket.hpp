@@ -98,6 +98,7 @@ struct SceneRenderPacket final
 
 /// Reusable world-transform resolver for a read-only Scene snapshot.
 /// Construct one per frame/packet and discard it before mutating the Scene.
+/// Parent-chain scratch capacity is retained for reuse during that snapshot.
 class SceneWorldTransformCache final
 {
 public:
@@ -108,6 +109,7 @@ private:
     const scene::Scene& document_;
     std::unordered_map<scene::EntityId, const scene::Entity*> entitiesById_;
     std::unordered_map<scene::EntityId, std::array<float, 16>> resolved_;
+    std::vector<const scene::Entity*> chainScratch_;
 };
 
 /// Builds a backend-neutral, owned snapshot of visible 3D Scene items.

@@ -132,6 +132,34 @@ int main()
     check(!render3d::inverseTransposeNormalMatrix(nonFiniteNormalTransform),
         "non-finite transform rejects invalid normal matrices");
 
+    scene::Scene deepHierarchy(3, "Transform cache scratch reuse");
+    auto chainRoot = deepHierarchy.createEntity("Chain root");
+    check(chainRoot.hasValue(), "create root for a deep transform cache chain");
+    if (chainRoot)
+    {
+        scene::Transform rootTransform;
+        rootTransform.position = {1.0, 0.0, 0.0};
+        check(deepHierarchy.setTransform(chainRoot.value(), rootTransform).hasValue(), "position deep-chain root");
+        auto previous = chainRoot.value();
+        scene::EntityId deepest = previous;
+        for (int depth = 0; depth < 64; ++depth)
+        {
+            const auto child = deepHierarchy.createEntity("Chain child " + std::to_string(depth), previous);
+            check(child.hasValue(), "create child in deep transform cache chain");
+            if (!child) break;
+            scene::Transform childTransform;
+            childTransform.position = {0.25, 0.0, 0.0};
+            check(deepHierarchy.setTransform(child.value(), childTransform).hasValue(), "set deep-chain child position");
+            previous = deepest = child.value();
+        }
+        render3d::SceneWorldTransformCache deepCache(deepHierarchy);
+        const auto deepWorld = deepCache.resolve(deepest);
+        const auto rootWorld = deepCache.resolve(chainRoot.value());
+        check(deepWorld && rootWorld && near(deepWorld.value()[12], 17.0f)
+            && near(rootWorld.value()[12], 1.0f),
+            "reused transform-chain scratch resolves deep and root entities independently");
+    }
+
     check(document.setCamera3DActive(camera.value(), false).hasValue(), "deactivate camera");
     check(!render3d::buildSceneRenderPacket(document), "scene without active camera fails packet build");
     check(document.setCamera3DActive(camera.value(), true).hasValue(), "reactivate camera");

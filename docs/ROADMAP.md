@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.154 private temp root and FD budget
+
+В denial fixture корень создаётся атомарно через `mkdtemp` с правами только владельца; тест проверяет отсутствие group/other permission bits, а RAII-очистка ставится сразу после создания. В child `RLIMIT_NOFILE` ограничивается максимум 32, затем проверяется отказ новых open с `EMFILE`. Это только test harness, не политика лимитов production worker и не ограничения CPU/RAM/disk. См. D435 и [09.154 report](reports/09.154-linux-temp-and-fd-budget.md).
+
 ## Stage 09 continuation — 09.153 additional network denials
 
 Seccomp denial fixture дополнен проверками `socketpair`, `connect` и `sendto`; для connect/sendto используется созданный до фильтрации IPv4 UDP socket и loopback-адрес. При наличии syscall в текущих заголовках отдельно проверяется `io_uring_setup`. Эти конкретные операции обязаны завершиться `EPERM`; они не дают гарантии для всех сетевых путей или production worker. См. D434 и [09.153 report](reports/09.153-linux-network-denials.md).

@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.154 audit addendum — private temporary fixture and FD limit
+
+The Linux test fixture now creates its unique temp root with `mkdtemp`, confirms owner-only mode, and installs cleanup immediately. The child caps `RLIMIT_NOFILE` at 32 (or a lower host hard limit) and confirms further opens fail with `EMFILE`. Focused test passed **10/10**; full Linux CTest passed **72/72**, no skips, in **2.06 s**; no test directories remained in `/tmp`. This does not add production CPU/memory/disk/time/output limits or connect a worker. Stage 09 remains open; Stage 10 has not started. See D435 and [09.154](09.154-linux-temp-and-fd-budget.md).
+
 ## 09.153 audit addendum — additional Linux network syscall denials
 
 Extended the test seccomp matrix to `socketpair`, `connect`, `sendto`, and `io_uring_setup` (available in this host's headers), in addition to `socket`. The latter two run against an IPv4 UDP descriptor opened before filter installation and target only loopback; the blocked calls return `EPERM`. Focused test passed **10/10**; the full Linux suite passed **72/72**, no skips, in **2.01 s**. This does not cover all syscalls, inherited network channels, IPC, or production worker integration. POSIX worker remains disabled, Stage 09 remains open and Stage 10 has not started. See D434 and [09.153](09.153-linux-network-denials.md).

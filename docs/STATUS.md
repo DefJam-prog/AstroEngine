@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.154 private temp root and FD budget
+
+Тестовый root теперь создаётся `mkdtemp` с owner-only mode и проверкой прав; cleanup RAII действует с момента создания. В дочернем процессе проверяется `RLIMIT_NOFILE` ≤ 32 и ожидаемый `EMFILE`. Focused CTest прошёл 10/10; полный Linux CTest — 72/72 без skip за 2.06 с; после запуска временных директорий теста не осталось. Не проверены production limits, CPU/memory/disk budget или интеграция worker. Worker остаётся disabled. См. D435 и [09.154 report](reports/09.154-linux-temp-and-fd-budget.md).
+
 ## Stage 09 continuation — 09.153 additional Linux network denials
 
 В тесте seccomp проверяются `socketpair`, `connect` и `sendto`, в том числе на UDP-сокете, открытом до установки filter; `io_uring_setup` блокируется, поскольку syscall доступен в текущих заголовках. Все вызовы возвращают ожидаемый `EPERM`; endpoint только loopback и реального сетевого обмена нет. Focused CTest прошёл 10/10 повторов; полный Linux CTest — 72/72 без skip за 2.01 с. Это не полная сетевая изоляция: другие syscall/IPC пути и production worker не проверены. См. D434 и [09.153 report](reports/09.153-linux-network-denials.md).

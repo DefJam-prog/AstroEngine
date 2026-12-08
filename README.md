@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — private test workspace and FD budget (09.154)
+
+The Linux sandbox fixture now creates its temporary root atomically with owner-only permissions and verifies the mode. Its child also lowers `RLIMIT_NOFILE` to a bounded value and confirms descriptor creation stops with `EMFILE`. Ten focused repetitions and all 72 Linux tests passed; the fixture left no temp directories. This is a test harness check, not a production worker limit policy. See [09.154 report](docs/reports/09.154-linux-temp-and-fd-budget.md), D435.
+
 ## Stage 09 continuation — broaden Linux network syscall denials (09.153)
 
 Extended the Linux sandbox fixture to check `socketpair`, `connect`, `sendto`, and `io_uring_setup` in addition to socket creation. A UDP socket is opened before seccomp is installed; later network operations on that existing descriptor must still fail with `EPERM`. The loopback target is never contacted because seccomp rejects the syscall. This does not cover every network path or inherit/close policies in a production worker. See [09.153 report](docs/reports/09.153-linux-network-denials.md) and D434.

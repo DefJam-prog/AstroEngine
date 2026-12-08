@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.154 — private Linux fixture and descriptor budget
+
+The denial test creates its unique root with `mkdtemp` (owner-only permissions), checks that group/other permission bits are absent, and places cleanup RAII immediately after creation. Its child lowers `RLIMIT_NOFILE` to at most 32 and verifies further opens fail with `EMFILE`. These checks are isolated to the test process and do not implement production worker quotas or disk/memory/CPU limits. See D435 and [09.154](reports/09.154-linux-temp-and-fd-budget.md).
+
 ## Stage 09.153 — additional Linux network syscall checks
 
 The fixture verifies that seccomp rejects `socket`, `socketpair`, `connect`, `sendto`, and (when the syscall number exists in the build headers) `io_uring_setup`. For `connect` and `sendto`, it opens an IPv4 UDP socket before installing seccomp and uses only a loopback destination; the filter must reject the calls with `EPERM`. This remains a selected-syscall test, not complete network isolation. See D434 and [09.153](reports/09.153-linux-network-denials.md).

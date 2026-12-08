@@ -1,11 +1,13 @@
 #include "PosixSandboxCapability.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fcntl.h>
 #include <fstream>
@@ -19,6 +21,7 @@
 #include <utility>
 #include <vector>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -62,6 +65,7 @@ struct ChildReport final
     int deniedConnect{};
     int deniedSendTo{};
     int deniedIoUringSetup{1};
+    int fileDescriptorBudgetEnforced{};
 };
 
 bool writeAll(const int descriptor, const void* const data, const std::size_t size)
@@ -220,6 +224,40 @@ int runRestrictedChild(const int reportPipe, const std::filesystem::path& allowe
     errno = 0;
     const bool writeEndClosed = ::fcntl(sentinelWriteDescriptor, F_GETFD) < 0 && errno == EBADF;
     report.inheritedSentinelClosed = readEndClosed && writeEndClosed;
+
+    rlimit descriptorLimit{};
+    if (::getrlimit(RLIMIT_NOFILE, &descriptorLimit) != 0)
+    {
+        report.setupError = 9;
+        writeAll(reportPipe, &report, sizeof(report));
+        return 38;
+    }
+    constexpr rlim_t desiredDescriptorLimit = 32;
+    const rlim_t effectiveLimit = std::min(descriptorLimit.rlim_max, desiredDescriptorLimit);
+    if (effectiveLimit < 8)
+    {
+        report.setupError = 10;
+        writeAll(reportPipe, &report, sizeof(report));
+        return 77;
+    }
+    descriptorLimit.rlim_cur = effectiveLimit;
+    if (::setrlimit(RLIMIT_NOFILE, &descriptorLimit) != 0)
+    {
+        report.setupError = 11;
+        writeAll(reportPipe, &report, sizeof(report));
+        return 39;
+    }
+    std::vector<int> descriptorProbe;
+    descriptorProbe.reserve(static_cast<std::size_t>(effectiveLimit));
+    int descriptorError = 0;
+    for (std::size_t attempt = 0; attempt < static_cast<std::size_t>(effectiveLimit); ++attempt)
+    {
+        const int descriptor = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (descriptor < 0) { descriptorError = errno; break; }
+        descriptorProbe.push_back(descriptor);
+    }
+    report.fileDescriptorBudgetEnforced = descriptorError == EMFILE && !descriptorProbe.empty();
+    for (const int descriptor : descriptorProbe) ::close(descriptor);
 #else
     (void)sentinelReadDescriptor;
     (void)sentinelWriteDescriptor;
@@ -363,7 +401,7 @@ int runRestrictedChild(const int reportPipe, const std::filesystem::path& allowe
         && report.deniedTruncate && report.deniedCreateFile && report.deniedCreateDirectory
         && report.deniedUnlinkProject && report.deniedUnlinkAllowed && report.deniedRename
         && report.deniedSymlink && report.inheritedSentinelClosed && report.deniedSocketPair
-        && report.deniedConnect && report.deniedSendTo;
+        && report.deniedConnect && report.deniedSendTo && report.fileDescriptorBudgetEnforced;
     const bool allNetworkChecksPassed = checksPassed && report.deniedIoUringSetup;
     writeAll(reportPipe, &report, sizeof(report));
     return allNetworkChecksPassed ? 0 : 36;
@@ -394,15 +432,24 @@ int main()
 
     namespace fs = std::filesystem;
     const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto root = fs::temp_directory_path() / ("astro-sandbox-policy-" + std::to_string(unique));
-    std::error_code error;
-    CHECK(fs::create_directories(root / "allowed", error) && !error);
-    CHECK(fs::create_directories(root / "project", error) && !error);
+    auto rootTemplate = (fs::temp_directory_path()
+        / ("astro-sandbox-policy-" + std::to_string(unique) + "-XXXXXX")).string();
+    std::vector<char> rootBuffer(rootTemplate.begin(), rootTemplate.end());
+    rootBuffer.push_back('\0');
+    char* const createdRoot = ::mkdtemp(rootBuffer.data());
+    CHECK(createdRoot != nullptr);
+    const fs::path root{createdRoot};
     struct Cleanup final
     {
         fs::path path;
         ~Cleanup() { std::error_code ignored; fs::remove_all(path, ignored); }
     } cleanup{root};
+    struct stat rootStatus{};
+    CHECK(::stat(root.c_str(), &rootStatus) == 0);
+    CHECK((rootStatus.st_mode & 077) == 0);
+    std::error_code error;
+    CHECK(fs::create_directories(root / "allowed", error) && !error);
+    CHECK(fs::create_directories(root / "project", error) && !error);
 
     const auto allowedFile = root / "allowed" / "metadata.bin";
     const auto outsideSecret = root / "secret.bin";
@@ -449,7 +496,7 @@ int main()
     CHECK(reportRead);
     if (WIFEXITED(childStatus) && WEXITSTATUS(childStatus) == 77)
     {
-        std::cout << "SKIP: close_range is unavailable for descriptor hygiene checks\n";
+        std::cout << "SKIP: required Linux sandbox or resource-limit prerequisite is unavailable\n";
         return 77;
     }
     CHECK(WIFEXITED(childStatus) && WEXITSTATUS(childStatus) == 0);
@@ -471,6 +518,7 @@ int main()
     CHECK(report.deniedConnect == 1);
     CHECK(report.deniedSendTo == 1);
     CHECK(report.deniedIoUringSetup == 1);
+    CHECK(report.fileDescriptorBudgetEnforced == 1);
     const auto fileContents = [](const fs::path& path)
     {
         std::ifstream file(path, std::ios::binary);

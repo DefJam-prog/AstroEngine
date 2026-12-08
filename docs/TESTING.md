@@ -1,5 +1,9 @@
 # Проверки и критерии готовности функций
 
+## 09.154 — private temp root and file-descriptor limit
+
+The Linux denial fixture creates a unique owner-only directory with `mkdtemp`, verifies the mode, and applies RAII cleanup immediately. The child caps `RLIMIT_NOFILE` at 32 or the lower inherited hard limit, then requires opening `/dev/null` to stop with `EMFILE`. A limit below 8 is a CTest skip because the host cannot exercise the probe safely. The full test result is in [09.154 report](reports/09.154-linux-temp-and-fd-budget.md).
+
 ## 09.153 — selected network syscall denials
 
 The Linux integration child checks `socket`, `socketpair`, `connect`, `sendto`, and `io_uring_setup` when available. It creates a local UDP socket before seccomp setup; after filter installation, connect/sendto to loopback must return `EPERM`. No listener is started and no external network is used. This is a finite deny matrix; it does not prove complete network isolation. See [09.153 report](reports/09.153-linux-network-denials.md).

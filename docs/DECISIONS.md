@@ -2385,3 +2385,7 @@ In the test child only, close descriptors from 3 upward with Linux `close_range`
 # D434 — Exercise more selected Linux network denials (Stage 09.153)
 
 Verify `socketpair`, `connect`, and `sendto` are rejected with `EPERM`, in addition to `socket`; open a UDP socket before seccomp installation so connect/sendto denial is checked against an existing descriptor. Use only a loopback address and never establish a listener or external connection. Also test `io_uring_setup` when its syscall number is present in build headers. This remains a finite syscall matrix and must not be described as complete network isolation. Preserve the earlier narrow claims and keep production C# worker execution disabled. See [09.153 report](reports/09.153-linux-network-denials.md).
+
+# D435 — Keep Linux sandbox fixtures private and bound descriptor use (Stage 09.154)
+
+Create the unique temporary test root atomically with owner-only permissions, verify that group/other permission bits are absent, and construct RAII cleanup immediately. In the child, cap `RLIMIT_NOFILE` at min(32, inherited hard limit), then exercise descriptor allocation until the kernel returns `EMFILE`; skip only if the host limit is too low to test or cannot provide the required syscall. These are fixture/process-local checks, not production worker quotas. Do not claim CPU, memory, output, storage, or time limits. See [09.154 report](reports/09.154-linux-temp-and-fd-budget.md).

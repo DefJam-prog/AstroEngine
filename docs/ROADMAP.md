@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.151 filesystem mutation denials
+
+Расширен Linux denial test: Landlock должен отвергнуть truncate, создание файла/каталога/symlink, unlink проекта и разрешённого файла, rename. Родитель проверяет исходные fixture-байты и отсутствие всех новых/переименованных путей после child. Это конкретная матрица системных вызовов для обработанных прав, не гарантия против неизвестных прав или production worker. См. D432 и [09.151 report](reports/09.151-landlock-denial-matrix.md).
+
 ## Stage 09 continuation — 09.150 Linux enforcement denial fixture
 
 Добавлен Linux-only integration test, который устанавливает Landlock-ограничения для прав файловой системы, известных заголовкам/ABI, и seccomp запрет выбранных сетевых syscall только в дочернем тестовом процессе. Проверены чтение разрешённого fixture, запрет чтения вне allow-list, запрет записи внутри и снаружи, отказ IPv4 `socket`. Это проверка конкретных отказов ядра, а не production sandbox: новые/необработанные права, наследуемые дескрипторы, уже открытые sockets, полная сетевая изоляция, лимиты ресурсов и дерево процессов ещё не покрыты. Worker остаётся выключенным. См. D431 и [09.150 report](reports/09.150-landlock-seccomp-denial-fixture.md).

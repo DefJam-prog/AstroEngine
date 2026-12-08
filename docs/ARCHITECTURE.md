@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.151 — Landlock mutation-denial matrix
+
+The Linux-only fixture also attempts `truncate`, file/directory/symlink creation, unlinking both a project and allow-listed file, and rename. Parent-side checks verify original fixture bytes remain intact and no attempted output path exists. These assertions validate the specific syscalls covered by the active Landlock handled-rights set; unknown/new rights and production worker behavior remain outside scope. See D432 and [09.151](reports/09.151-landlock-denial-matrix.md).
+
 ## Stage 09.150 — test-only Linux enforcement fixture
 
 `editor.posix_sandbox_enforcement.integration` forks a temporary child and installs Landlock restrictions for filesystem rights known to the build headers/runtime plus a seccomp filter that denies selected network syscalls. It tests reads within one fixture allow-list, denied reads outside it, denied writes both inside and outside, and denied IPv4 socket creation. The policy code exists only in this test executable; it is not connected to the Editor, a C# worker, or runtime capability reporting. Unhandled or newer filesystem rights, inherited descriptors, already-open sockets, complete network denial, descendant cleanup, and resource limits are outside this fixture. Worker execution remains disabled. See D431 and [09.150](reports/09.150-landlock-seccomp-denial-fixture.md).

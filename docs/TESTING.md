@@ -1,5 +1,15 @@
 # Проверки и критерии готовности функций
 
+## 09.151 — filesystem mutation denial matrix
+
+```sh
+cmake --build build/09.119-linux-graphics --target astro_posix_sandbox_enforcement_tests -j2
+ctest --test-dir build/09.119-linux-graphics -R editor.posix_sandbox_enforcement.integration --repeat until-fail:10 --output-on-failure
+ctest --test-dir build/09.119-linux-graphics --output-on-failure --parallel 1 --output-log build/09.119-linux-graphics/09.151-full-ctest.log
+```
+
+The test checks denied truncation, file/directory/symlink creation, unlink of project and allow-list fixtures, and rename, then confirms the fixture contents and paths remain unchanged. Build and final test results are recorded in [09.151 report](reports/09.151-landlock-denial-matrix.md). Unsupported runtime prerequisites are CTest skips, not passes.
+
 ## 09.150 — Linux Landlock/seccomp denial fixture
 
 Build/run the focused enforcement test:

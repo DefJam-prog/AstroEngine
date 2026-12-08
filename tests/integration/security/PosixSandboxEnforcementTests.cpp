@@ -5,10 +5,12 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fcntl.h>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string_view>
 #include <string>
 #include <system_error>
@@ -16,6 +18,7 @@
 #include <vector>
 #include <sys/prctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -45,6 +48,13 @@ struct ChildReport final
     int deniedProjectWrite{};
     int deniedAllowedWrite{};
     int deniedSocket{};
+    int deniedTruncate{};
+    int deniedCreateFile{};
+    int deniedCreateDirectory{};
+    int deniedUnlinkProject{};
+    int deniedUnlinkAllowed{};
+    int deniedRename{};
+    int deniedSymlink{};
 };
 
 bool writeAll(const int descriptor, const void* const data, const std::size_t size)
@@ -233,12 +243,48 @@ int runRestrictedChild(const int reportPipe, const std::filesystem::path& allowe
     if (allowedWriteHandle >= 0) ::close(allowedWriteHandle);
 
     errno = 0;
+    report.deniedTruncate = ::truncate(projectFile.c_str(), 0) != 0
+        && (errno == EACCES || errno == EPERM);
+
+    const auto createdFile = projectFile.parent_path() / "created.bin";
+    errno = 0;
+    const int createdHandle = ::open(createdFile.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    report.deniedCreateFile = createdHandle < 0 && (errno == EACCES || errno == EPERM);
+    if (createdHandle >= 0) ::close(createdHandle);
+
+    const auto createdDirectory = projectFile.parent_path() / "created-directory";
+    errno = 0;
+    report.deniedCreateDirectory = ::mkdir(createdDirectory.c_str(), 0700) != 0
+        && (errno == EACCES || errno == EPERM);
+
+    errno = 0;
+    report.deniedUnlinkProject = ::unlink(projectFile.c_str()) != 0
+        && (errno == EACCES || errno == EPERM);
+
+    errno = 0;
+    report.deniedUnlinkAllowed = ::unlink(allowedFile.c_str()) != 0
+        && (errno == EACCES || errno == EPERM);
+
+    const auto renamedFile = projectFile.parent_path() / "renamed.bin";
+    errno = 0;
+    report.deniedRename = ::rename(projectFile.c_str(), renamedFile.c_str()) != 0
+        && (errno == EACCES || errno == EPERM);
+
+    const auto createdSymlink = projectFile.parent_path() / "created-link";
+    errno = 0;
+    report.deniedSymlink = ::symlink(allowedFile.c_str(), createdSymlink.c_str()) != 0
+        && (errno == EACCES || errno == EPERM);
+
+    errno = 0;
     const int networkSocket = ::socket(AF_INET, SOCK_STREAM, 0);
     report.deniedSocket = networkSocket < 0 && errno == EPERM;
     if (networkSocket >= 0) ::close(networkSocket);
 
     const bool checksPassed = report.allowedRead && report.deniedOutsideRead
-        && report.deniedProjectWrite && report.deniedAllowedWrite && report.deniedSocket;
+        && report.deniedProjectWrite && report.deniedAllowedWrite && report.deniedSocket
+        && report.deniedTruncate && report.deniedCreateFile && report.deniedCreateDirectory
+        && report.deniedUnlinkProject && report.deniedUnlinkAllowed && report.deniedRename
+        && report.deniedSymlink;
     writeAll(reportPipe, &report, sizeof(report));
     return checksPassed ? 0 : 36;
 }
@@ -316,7 +362,26 @@ int main()
     CHECK(report.deniedProjectWrite == 1);
     CHECK(report.deniedAllowedWrite == 1);
     CHECK(report.deniedSocket == 1);
-    std::cout << "Landlock read-only path and seccomp socket-denial checks passed; worker remains disabled\n";
+    CHECK(report.deniedTruncate == 1);
+    CHECK(report.deniedCreateFile == 1);
+    CHECK(report.deniedCreateDirectory == 1);
+    CHECK(report.deniedUnlinkProject == 1);
+    CHECK(report.deniedUnlinkAllowed == 1);
+    CHECK(report.deniedRename == 1);
+    CHECK(report.deniedSymlink == 1);
+    const auto fileContents = [](const fs::path& path)
+    {
+        std::ifstream file(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    };
+    CHECK(fileContents(allowedFile) == "allowed");
+    CHECK(fileContents(outsideSecret) == "secret");
+    CHECK(fileContents(projectFile) == "project");
+    CHECK(!fs::exists(root / "project" / "created.bin"));
+    CHECK(!fs::exists(root / "project" / "created-directory"));
+    CHECK(!fs::exists(root / "project" / "renamed.bin"));
+    CHECK(!fs::exists(root / "project" / "created-link"));
+    std::cout << "Landlock mutation-denial matrix and seccomp socket-denial checks passed; worker remains disabled\n";
     return 0;
 #endif
 }

@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.151 audit addendum — Landlock filesystem mutation denial matrix
+
+Extended the Linux test child with denied truncate, file/directory/symlink creation, project and allow-list unlink, and rename attempts. Parent-side checks verify original fixture contents and absence of created/replaced paths. Focused test passed **10/10** repetitions; the full Linux build was up to date and CTest passed **72/72**, no skips, in **2.29 s**. This only tests the enumerated Landlock rights/syscalls, not unknown rights, inherited descriptors, all network routes, worker lifecycle, or resource controls. POSIX worker remains disabled; Stage 09 remains open; Stage 10 has not started. See D432 and [09.151](09.151-landlock-denial-matrix.md).
+
 ## 09.150 audit addendum — narrow Linux sandbox denials in a test child
 
 Added a Linux-only CTest that applies Landlock filesystem restrictions for rights known to its build headers/runtime and a seccomp filter in a forked test child. It proves only the covered fixture operations: allow-listed read, denied outside read, denied project/allow-list writes, and denied IPv4 socket creation. The focused test passed 10 consecutive runs; full Linux build succeeded and CTest passed **72/72** in **2.38 s** with no skips. This does not establish a production sandbox: unknown/new filesystem rights, inherited descriptors/pre-opened sockets, broad network paths, descendant cleanup, environment sanitization and resource limits are not covered. The worker remains disabled, Stage 09 remains open, and Stage 10 has not started. See D431 and [09.150](09.150-landlock-seccomp-denial-fixture.md).

@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — expand Linux filesystem denial matrix (09.151)
+
+Extended the Linux sandbox denial fixture to test file truncation, file/directory/symlink creation, unlinking in both the project and allow-list, and rename attempts. The parent then verifies fixture bytes and paths remain unchanged. The production worker remains disabled; this still does not cover new/unhandled rights, inherited descriptors, or complete network/process isolation. See [09.151 report](docs/reports/09.151-landlock-denial-matrix.md) and D432.
+
 ## Stage 09 continuation — test-only Linux filesystem/network denials (09.150)
 
 Added a Linux integration fixture that applies Landlock filesystem restrictions and a seccomp filter only inside a temporary child process. It verified that the fixture file inside the allow-list remains readable, an outside read is denied, writes to the project fixture and allow-listed file are denied, and creating an IPv4 socket returns `EPERM`. The focused CTest passed on this WSL host. This is a narrow denial test, not a production sandbox: unhandled/new filesystem rights, inherited descriptors, process-tree/resource limits, complete network isolation and worker integration are not covered. POSIX C# execution remains disabled. See the [09.150 report](docs/reports/09.150-landlock-seccomp-denial-fixture.md), D431, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.

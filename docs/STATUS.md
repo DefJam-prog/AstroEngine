@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.151 filesystem mutation denials
+
+Linux-only integration расширен проверками truncate, создания обычного файла, каталога и symlink, удаления файлов внутри/снаружи allow-list и rename. Родитель после child подтвердил неизменность содержимого всех fixtures и отсутствие созданных/переименованных путей. Focused CTest прошёл 10/10 повторов; полный Linux CTest — 72/72 без skip за 2.29 с. Worker execution остаётся disabled. Неизвестные права ядра, наследование handle, все сетевые способы и process/resource limits этим тестом не охватываются. См. D432 и [09.151 report](reports/09.151-landlock-denial-matrix.md).
+
 ## Stage 09 continuation — 09.150 Linux enforcement denial fixture
 
 Добавлен Linux-only CTest с реальным применением Landlock и seccomp в дочернем тестовом процессе. Проверяются точечные разрешения чтения и запреты чтения/записи за пределами политики и запрет создания IPv4 socket. На текущем WSL focused CTest прошёл 10/10 запусков; полный набор после этого прошёл 72/72. Тест не включает worker и не доказывает полную изоляцию: новые/необработанные права, очистка наследуемых handle, уже открытые sockets, все сетевые пути, ограничения ресурсов/времени и завершение потомков не проверены. POSIX worker остаётся disabled; Stage 09 открыт, Stage 10 не начинался. См. D431, [09.150 report](reports/09.150-landlock-seccomp-denial-fixture.md) и [аудит](reports/09-stage-completion-audit.md).

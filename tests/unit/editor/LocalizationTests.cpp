@@ -131,6 +131,10 @@ int main()
             EditorLanguage::Russian))
             == "Проверяет только физические кнопки и состояния действий; игровые скрипты не запускаются.",
         "Runtime input test controls and scope explanation are localized");
+    check(std::string_view(translateEditorText(
+            "Captured Game View does not contain the expected rendered smoke sprite.", EditorLanguage::Russian))
+            == "В снимке Game View не найден ожидаемый отрисованный тестовый спрайт.",
+        "Game View rendered-content failure is localized");
     check(std::string_view(translateEditorText("Entities reparented: %zu", EditorLanguage::Russian))
             == "Переподчинено сущностей: %zu"
         && std::string_view(translateEditorText("Selected entities already have this parent", EditorLanguage::Russian))

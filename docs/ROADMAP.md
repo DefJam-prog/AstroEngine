@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.138 content assertion for Game View evidence
+
+The AI Game Tester screenshot smoke now verifies that the real Game View framebuffer TGA contains the red SpriteRenderer marker from its disposable smoke project. This prevents a blank or unrelated image from passing solely because capture/save works or a just-captured frame was copied as its own baseline. This proves only one rendered marker and the capture path; arbitrary gameplay frame testing, multi-scene visual baselines and provider-integrated capture remain open. Focused checks passed **4/4**; full Windows Release CTest passed **183, skipped 1 conditional mixed-DPI test, failed 0 (184 total, 352.75 s)**. See [09.138 report](reports/09.138-game-view-capture-content-smoke.md), D419, and the [Stage 09 audit](reports/09-stage-completion-audit.md). Stage 09 remains open; Stage 10 has not started.
+
 ## Stage 09 continuation — 09.137 надёжные Editor smoke на high-DPI host
 
 Пиксельные и coordinate-driven Editor smoke получают CTest-only `ASTRO_EDITOR_TEST_UI_SCALE=1`; приложение принимает override только в smoke-режиме, проверяет значение в диапазоне 1–4 и сообщает реальный SDL scale отдельно. Обычное окно продолжает масштабироваться по SDL, а mixed-DPI transition исключён из override. Исправлен ложноположительный sentinel-тест Win32: тест проверяет состояние конкретного родительского Event, а не только повторно используемый числовой handle. Windows Release CTest: **183 passed, 0 failed, 1 условный mixed-DPI skip из 184 за 321.49 s**. Это стабилизирует тестовый набор, но не заменяет отдельные interaction/visual проверки high-DPI; Linux Editor, macOS/mobile, игровые шаблоны и прочие gap audit остаются открыты. Stage 09 не объявлен завершённым; Stage 10 не начинался. См. D418 и [09.137 report](reports/09.137-editor-smoke-dpi-stability.md).

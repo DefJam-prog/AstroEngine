@@ -1,5 +1,15 @@
 # Проверки и критерии готовности функций
 
+## 09.138 — rendered content in Game View evidence smoke
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --target astro_editor astro_editor_localization_tests --parallel 8'
+ctest --test-dir build/07.2d-release-clean --output-on-failure --parallel 1 -R "^(editor\.ai_game_tester\.game_view_evidence\.smoke|editor\.ai_game_tester\.evidence\.smoke|editor\.localization\.unit|editor\.primitive_material\.smoke)$"
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 --output-log build/07.2d-release-clean/09.138-full-ctest.log
+```
+
+Release build and focused checks passed; focused result **4/4**. Full CTest passed **183**, failed **0**, and conditionally skipped the mixed-DPI test (**1 of 184**, 352.75 s). The skip was because attached displays share the same scale. Final full output: `build/07.2d-release-clean/09.138-full-ctest-final.log`; see [09.138 report](reports/09.138-game-view-capture-content-smoke.md).
+
 ## 09.137 — Editor smoke DPI isolation and metadata worker handle check
 
 Windows x64, MSVC 19.44, Ninja, CMake 4.4.4, Release. Build and targeted checks:

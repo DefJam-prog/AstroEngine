@@ -631,6 +631,8 @@ constexpr Entry entries[]{
     {"Could not allocate Game View capture readback.", "Не удалось выделить память для снимка игрового вида."},
     {"Capturing the Game View framebuffer.", "Снимается изображение игрового вида."},
     {"Game View capture timed out.", "Истекло время ожидания снимка игрового вида."},
+    {"Captured Game View does not contain the expected rendered smoke sprite.",
+        "В снимке Game View не найден ожидаемый отрисованный тестовый спрайт."},
     {"Game View screenshot is ready to attach to the next saved report.",
         "Снимок игрового вида готов для вложения в следующий отчёт."},
     {"Capturing the full editor window; visible panels are included.",

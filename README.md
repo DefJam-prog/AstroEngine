@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — Game View capture content smoke (09.138)
+
+The AI Game Tester Game View evidence smoke now checks that the captured, encoded framebuffer contains the red marker sprite from its disposable Editor smoke project. Previously it validated attachment/save plumbing and a self-copied visual baseline, without asserting rendered content. The new assertion covers one known marker only; it is not a gameplay correctness test or a general visual baseline. Focused Release checks passed **4/4**; full Windows Release CTest passed **183, skipped 1 conditional mixed-DPI test, failed 0 (184 total, 352.75 s)**. Stage 09 remains open; see [09.138 report](docs/reports/09.138-game-view-capture-content-smoke.md), D419, and the [completion audit](docs/reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — stable Editor smoke layout at high system DPI (09.137)
 
 Coordinate-driven Editor smoke tests now use a validated test-only UI scale of 100%, so they remain deterministic on systems whose SDL display scale is higher. The override is honored only by smoke-mode Editor launches; ordinary Editor windows continue to follow SDL, and the dedicated mixed-DPI test does not receive the override. Added direct 200% policy coverage. Also corrected a false-positive Win32 child-handle test: it now checks whether the specific parent event was signaled instead of treating a reused numeric handle as proof of inheritance. Full Windows Release CTest passed **183 tests with 1 conditional mixed-DPI skip (184 total)**. Stage 09 remains open; see [09.137 report](docs/reports/09.137-editor-smoke-dpi-stability.md), D418, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).

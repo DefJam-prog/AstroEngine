@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.138 audit addendum — assert rendered Game View capture content
+
+The Game View evidence smoke previously checked attachment/save behavior and compared its captured TGA with a copy of the same capture. It now also parses the captured 32-bit TGA and requires at least eight pixels matching the known red `SpriteRenderer` marker from the disposable smoke project. The real Game View framebuffer and readback remain under test; the latest focused run found **312** marker pixels, and Game View/evidence/localization/primitive-material checks passed **4/4**. A broader red/green/blue assertion was rejected after capture showed only the red marker in this scene, and an experimental global renderer batching change was discarded because it regressed existing material/alpha smokes. Full Windows Release CTest passed **183, failed 0, 1 conditional mixed-DPI skip of 184 in 352.75 s**; the skip was caused by equal attached display scales. Full details are in [09.138 report](09.138-game-view-capture-content-smoke.md). This is one fixture-content assertion, not a general gameplay visual oracle. Stage 09 remains open; Stage 10 has not started. See D419.
+
 ## 09.137 audit addendum — stable Windows Release suite at system scale 2
 
 The fixed-coordinate Editor smoke suite previously ran with the real `SDL_GetWindowDisplayScale()` value and failed its framebuffer/screen probes at `displayScale=2`. CTest now supplies a validated scale override of 1 only to Editor smoke tests, excluding the dedicated mixed-DPI transition. Normal application launches remain SDL-scaled, and the UI policy unit directly covers 200%. The final Windows Release CTest passed **183, failed 0, and skipped 1 conditional mixed-DPI test of 184 in 321.49 s**; the skip remains because available displays shared one scale. The full log is in ignored `build/07.2d-release-clean/09.137-full-ctest-final2-20261207.log`.

@@ -2332,6 +2332,32 @@ bool smokeScreenshotContainsSpriteColors(const std::filesystem::path& file)
     return red >= 8 && blue >= 8 && blendedGreen >= 8;
 }
 
+bool smokeTgaContainsRedMarker(const std::vector<std::uint8_t>& tga)
+{
+    if (tga.size() < 18 || tga[2] != 2 || tga[16] != 32) return false;
+    const auto width = std::uint32_t(tga[12]) | (std::uint32_t(tga[13]) << 8);
+    const auto height = std::uint32_t(tga[14]) | (std::uint32_t(tga[15]) << 8);
+    const auto pixelCount = std::uint64_t(width) * height;
+    const auto dataOffset = std::uint64_t(18) + tga[0];
+    if (!width || !height || width > 8192 || height > 8192
+        || pixelCount > (astro::ai::maxGameTestScreenshotBytes - 18) / 4
+        || dataOffset > tga.size() || pixelCount * 4 != tga.size() - dataOffset)
+        return false;
+
+    std::uint64_t red = 0;
+    for (std::uint64_t index = 0; index < pixelCount; ++index)
+    {
+        const auto offset = static_cast<std::size_t>(dataOffset + index * 4);
+        const auto blueChannel = tga[offset];
+        const auto greenChannel = tga[offset + 1];
+        const auto redChannel = tga[offset + 2];
+        if (redChannel > 235 && greenChannel < 20 && blueChannel < 20) ++red;
+    }
+    std::cout << "[editor-game-view-smoke-pixels] width=" << width << " height=" << height
+        << " redMarkerPixels=" << red << '\n';
+    return red >= 8;
+}
+
 std::uint64_t smokeScreenshotSceneViewWhitePixels(const std::filesystem::path& file,
     const std::array<float, 4>& normalizedSceneViewRect)
 {
@@ -6543,6 +6569,7 @@ public:
         std::string aiLatestEvidenceMessage;
         bool aiGameTesterEvidenceActionTriggered = false;
         bool aiGameTesterScreenshotActionTriggered = false;
+        bool aiGameTesterGameViewContentSmokePassed = false;
         bool aiGameTesterScreenshotPending = false;
         std::uint32_t aiGameTesterScreenshotWaitFrames = 0;
         std::uint32_t aiGameTesterScreenshotStableFrames = 0;
@@ -11486,6 +11513,15 @@ public:
                     return;
                 }
                 aiGameTesterScreenshotTga = std::move(encoded).value();
+                if (aiGameTesterGameViewEvidenceSmoke)
+                {
+                    aiGameTesterGameViewContentSmokePassed = smokeTgaContainsRedMarker(aiGameTesterScreenshotTga);
+                    if (!aiGameTesterGameViewContentSmokePassed)
+                    {
+                        aiGameTesterScreenshotMessage = tr("Captured Game View does not contain the expected rendered smoke sprite.");
+                        return;
+                    }
+                }
                 aiGameTesterScreenshotMessage = tr("Game View screenshot is ready to attach to the next saved report.");
                 if (aiGameTesterAutoVisualSuiteComparePending)
                 {
@@ -20055,6 +20091,7 @@ public:
                 && aiGameTesterScreenshotKind == (aiGameTesterGameViewEvidenceSmoke
                     ? astro::ai::GameTestScreenshotKind::GameView
                     : astro::ai::GameTestScreenshotKind::EditorWindow)
+                && (!aiGameTesterGameViewEvidenceSmoke || aiGameTesterGameViewContentSmokePassed)
                 && aiGameTesterVisualBaselineSmokePassed
                 && (!aiGameTesterGameViewEvidenceSmoke
                     || (remainingReport.find("passed true\n") != std::string::npos
@@ -20066,6 +20103,7 @@ public:
                 << " screenshotKind=" << (aiGameTesterScreenshotKind == astro::ai::GameTestScreenshotKind::GameView
                     ? "game-view" : "editor-window")
                 << " screenshotBytes=" << (screenshotError ? 0 : screenshotBytes)
+                << " gameViewPixels=" << aiGameTesterGameViewContentSmokePassed
                 << " saved=" << evidenceOpened << " valid=" << aiGameTesterEvidenceSmokePassed
                 << " provider=" << provider
                 << " latestVariant=" << aiLatestEvidenceReport.index()

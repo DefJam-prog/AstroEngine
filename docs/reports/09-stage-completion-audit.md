@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.145 audit addendum — isolated POSIX metadata path policy
+
+Added a standalone POSIX implementation/test for normalized `Library/Scripts/*.dll` paths, Unicode names, traversal and absolute-path rejection, sibling-prefix confinement, regular files and file/directory symlinks. The Linux profile full build passed; CTest passed **69/69**. Windows x64 Release build required no compilation changes and full CTest passed **185**, failed **0**, with one conditional equal-scale mixed-DPI skip of **186** (**405.27 s**). The POSIX implementation is not linked to the Editor or a process worker. It does not prevent TOCTOU races and does not add Linux C# execution. Stage 09 remains open; Stage 10 has not started. See D426 and [09.145](09.145-posix-metadata-path-policy.md).
+
 ## 09.144 audit addendum — report complete metadata build prerequisites
 
 The Project C# panel no longer reports metadata validation configured from SDK/validator alone; it also requires the platform worker and path-policy adapters. AI gameplay testing depends on this chain plus the game-test worker. The pure status test checks all 64 combinations and localized missing-prerequisite messages; full Windows Release CTest passed **185, failed 0, conditionally skipped 1 equal-scale mixed-DPI test out of 186 in 388.70 s**. This is still a build-configuration signal, not runtime health. Current CMake enables the native metadata worker/path policy for Windows/MSVC only. Linux Editor and POSIX process/path implementations remain open under D403. See D425 and [09.144](09.144-csharp-metadata-capability-prerequisites.md).

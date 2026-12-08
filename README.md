@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — isolated POSIX metadata path policy (09.145)
+
+Added a POSIX implementation of the C# metadata assembly path policy and a standalone Linux unit test. It accepts only normalized relative `Library/Scripts/*.dll` paths, compares POSIX path components case-sensitively, checks canonical containment and rejects symlink components; the test also covers a Unicode filename. The Linux profile's full CTest passed **69/69**. Windows Release remained green: **185 passed, 0 failed, 1 conditional mixed-DPI skip of 186 (405.27 s)**. This implementation is compiled by the POSIX unit test only: it is not connected to a Linux Editor or C# worker, and the check does not claim resistance to filesystem TOCTOU races. See [09.145 report](docs/reports/09.145-posix-metadata-path-policy.md), D426 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.
+
 ## Stage 09 continuation — honest C# metadata availability (09.144)
 
 The Project C# capability panel now marks metadata validation ready only when the SDK, validator, platform worker and path-policy implementation are all compiled in. AI gameplay-test availability also depends on that complete metadata chain. Missing worker and path-policy reasons are shown in English and Russian. The status model exhaustively tests all 64 build-configuration combinations. Full Windows Release CTest passed **185, failed 0, and conditionally skipped 1 equal-scale mixed-DPI test out of 186 (388.70 s)**. This reports compiled configuration only; it does not add Linux Editor or POSIX worker support. See [09.144 report](docs/reports/09.144-csharp-metadata-capability-prerequisites.md), D425 and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md). Stage 09 remains open.

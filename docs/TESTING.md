@@ -1,5 +1,16 @@
 # Проверки и критерии готовности функций
 
+## 09.145 — POSIX metadata path policy
+
+WSL Ubuntu 24.04 / GCC 13 / Ninja profile:
+
+```bash
+cmake --build build/09.119-linux-graphics --parallel 4
+ctest --test-dir build/09.119-linux-graphics --output-on-failure --parallel 1 --output-log build/09.119-linux-graphics/09.145-full-ctest.log
+```
+
+The standalone `editor.csharp_metadata_path_policy.posix.unit` test covers a valid path, Unicode filename, traversal, absolute path, sibling-prefix escape, case-sensitive extension, missing file and file/directory symlinks where the host permits them. Linux build and full profile passed **69/69**. Windows Release was also rebuilt (no work required) and full CTest passed **185**, failed **0**, conditionally skipped only the equal-scale mixed-DPI test (**186 total, 405.27 s**). The POSIX policy is not linked into Editor or a worker and does not address TOCTOU races. Logs are ignored under `build/`; see [09.145 report](reports/09.145-posix-metadata-path-policy.md).
+
 ## 09.144 — C# metadata capability prerequisites
 
 Windows Release verification:

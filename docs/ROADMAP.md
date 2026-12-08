@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.145 POSIX metadata path policy
+
+Добавлен и проверен отдельный POSIX backend для допустимых путей C# metadata DLL, включая traversal, sibling-prefix, абсолютный/отсутствующий путь, Unicode-имя и symlink file/directory. Linux CTest профиль: **69/69**; Windows Release: **185 passed, 0 failed, 1 условный equal-scale mixed-DPI skip из 186 (405.27 с)**. Backend пока не подключён к Editor/worker; TOCTOU защита и POSIX запуск процессов остаются открытыми. Stage 09 продолжается, Stage 10 не начинался. См. D426 и [09.145 report](reports/09.145-posix-metadata-path-policy.md).
+
 ## Stage 09 continuation — 09.144 honest metadata capability prerequisites
 
 The C# capability model and Project panel now require all four prerequisites for metadata validation: SDK, validator, platform worker and path policy. AI gameplay-test capability also depends on those plus its own worker. Missing worker/policy gets an explicit localized reason, preventing an SDK-only configuration from appearing ready. The unit test exhaustively checks all **64** combinations of the six capability flags. Windows Release build succeeded; focused status/localization tests passed **2/2**; full CTest passed **185/186** with one conditional equal-scale mixed-DPI skip and zero failures (388.70 s). This remains compile-time reporting and does not provide POSIX worker or Linux Editor support. Stage 09 remains open; Stage 10 has not started. See D425, [09.144 report](reports/09.144-csharp-metadata-capability-prerequisites.md), and the [Stage 09 audit](reports/09-stage-completion-audit.md).

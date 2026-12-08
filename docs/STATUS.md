@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.145 POSIX metadata path policy
+
+Добавлена отдельная POSIX реализация ограничения C# assembly-пути и самостоятельный тест target. Тест проверяет нормализованный `Library/Scripts/*.dll`, traversal, абсолютные/отсутствующие пути, похожий sibling-каталог, Unicode-имя и символьные ссылки на файл/каталог. Linux CTest: **69/69 passed**. Windows Release CTest: **185 passed, 0 failed, 1 условный equal-scale mixed-DPI skip из 186 (405,27 с)**. POSIX исходник не подключён к Editor или metadata worker; ни Linux запуск C#, ни устойчивость к TOCTOU-гонкам не заявляются. Stage 09 открыт, Stage 10 не начинался. См. D426, [отчёт 09.145](reports/09.145-posix-metadata-path-policy.md) и [аудит Stage 09](reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — 09.144 зависимости C# metadata capability
 
 Проверка metadata теперь отображается доступной только при наличии SDK, validator, платформенного worker и path-policy backend в сборке. AI gameplay tests дополнительно требуют собственного worker. Если worker или path policy отсутствуют, Project C# panel показывает отдельную причину на русском и английском. Unit-тест проверяет все **64** сочетания шести флагов. Полный Windows Release CTest: **185 passed, 0 failed, 1 условный equal-scale mixed-DPI skip из 186 за 388,70 с**. Это compile-time status; POSIX worker и Linux Editor не реализованы. Stage 09 открыт, Stage 10 не начинался. См. D425 и [отчёт 09.144](reports/09.144-csharp-metadata-capability-prerequisites.md).

@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.145 — POSIX policy проверки metadata DLL
+
+`CSharpMetadataPathPolicyPosix.cpp` реализует общий контракт path policy для POSIX: UTF-8 вход преобразуется в native path, разрешается только нормализованный относительный `Library/Scripts/*.dll`, сравнение компонентов регистрозависимое, проверяются отсутствие symlink-компонентов, regular file и canonical containment. Исходник пока собирается только в отдельном POSIX unit-тесте; Linux Editor и C# process worker не подключены. Проверка не защищает от TOCTOU-гонки между проверкой и последующим открытием файла; до появления worker с descriptor-based/open-no-follow моделью считать её только fail-closed предварительной валидацией. См. D426 и [09.145](reports/09.145-posix-metadata-path-policy.md).
+
 ## Stage 09.144 — C# metadata capability prerequisites
 
 Metadata validation status теперь зависит не только от SDK и validator, но и от скомпилированных worker и path-policy backend. AI gameplay-test статус требует всю metadata цепочку и game-test worker. Причина отсутствия выбирается явно: SDK, validator, metadata process worker или path policy. Модель описывает build configuration, не runtime health; на непредусмотренной платформе UI не должен обещать эту функцию только из-за SDK. См. D425 и [09.144](reports/09.144-csharp-metadata-capability-prerequisites.md).

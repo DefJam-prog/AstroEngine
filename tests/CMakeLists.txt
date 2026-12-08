@@ -106,6 +106,20 @@ if(WIN32)
     set_tests_properties(editor.csharp_metadata_diagnostics.unit PROPERTIES LABELS "unit;editor;csharp;security" TIMEOUT 15)
 endif()
 
+if(UNIX)
+    add_executable(astro_csharp_metadata_path_policy_posix_tests
+        unit/editor/CSharpMetadataPathPolicyPosixTests.cpp
+        ../editor/CSharpMetadataPathPolicyPosix.cpp)
+    target_link_libraries(astro_csharp_metadata_path_policy_posix_tests PRIVATE astro_core)
+    target_include_directories(astro_csharp_metadata_path_policy_posix_tests PRIVATE ../editor)
+    target_compile_features(astro_csharp_metadata_path_policy_posix_tests PRIVATE cxx_std_20)
+    target_compile_options(astro_csharp_metadata_path_policy_posix_tests PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME editor.csharp_metadata_path_policy.posix.unit
+        COMMAND astro_csharp_metadata_path_policy_posix_tests)
+    set_tests_properties(editor.csharp_metadata_path_policy.posix.unit PROPERTIES
+        LABELS "unit;editor;csharp;security;posix" TIMEOUT 15)
+endif()
+
 add_executable(astro_editor_csharp_approval_tests unit/editor/CSharpPlayApprovalTests.cpp ../editor/CSharpPlayApproval.cpp)
 target_link_libraries(astro_editor_csharp_approval_tests PRIVATE astro_scene astro_assets)
 target_include_directories(astro_editor_csharp_approval_tests PRIVATE ../editor)

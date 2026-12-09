@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — POSIX metadata descriptor boundary (09.156)
+
+The POSIX C# metadata assembly opener is now covered for two additional safety properties: opened regular files carry `FD_CLOEXEC`, and a FIFO named with a `.dll` suffix is rejected as a non-regular file. The FIFO test keeps a temporary endpoint open so it cannot hang if nonblocking behavior regresses. The focused POSIX test passed 10 consecutive runs; the full WSL Linux CTest passed **72/72**. This remains a standalone path/read primitive: there is no Linux Editor or POSIX C# worker, and it does not prove a complete sandbox. See [09.156 report](docs/reports/09.156-posix-assembly-descriptor-flags.md), D437, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — assert 3D content in Runtime Game View (09.155)
 
 The fixed Windows Release smoke now checks pixels inside the actual Runtime Game View against its `#121822` clear color and requires at least 64 changed pixels. It also reports the measured count; the current D3D11 test produced **49,800**. This catches a blank frame even if the BGFX adapter reports a mesh submission. All 12 related renderer smokes passed; full Release CTest passed **185/186**, with one conditional mixed-DPI skip. This is one fixed smoke scene/backend, not general gameplay visual testing. See [09.155 report](docs/reports/09.155-runtime-gameview-pixel-smoke.md) and D436.

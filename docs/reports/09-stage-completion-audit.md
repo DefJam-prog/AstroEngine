@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.156 audit addendum — POSIX metadata descriptor flags and special files
+
+The POSIX metadata assembly path test now requires `FD_CLOEXEC` on the opened regular-file descriptor and rejects a FIFO named with a `.dll` suffix. The FIFO fixture holds an `O_RDWR` endpoint while testing, avoiding a blocking open if `O_NONBLOCK` is accidentally removed. Focused test passed **10/10**; full WSL Linux CTest passed **72/72**, no skips, in **4.39 s**. This does not connect the descriptor to a POSIX worker or prove an `exec` allow-list/sandbox. Linux Editor and macOS/mobile builds remain unavailable/unverified; Stage 09 remains open and Stage 10 has not started. See D437 and [09.156 report](09.156-posix-assembly-descriptor-flags.md).
+
 ## 09.155 audit addendum — Runtime Game View pixel evidence
 
 The base Runtime BGFX fixture now records the actual viewport bounds and verifies that the screenshot has at least 64 pixels differing from its `#121822` clear color by >3/channel. The tested Windows D3D11 frame produced **49,800** changed pixels. This closes a false-confidence gap where an adapter submission counter could pass without captured frame content. Build succeeded, the related renderer subset passed **12/12**, and full Windows Release CTest passed **185/186**, 0 failures, with one conditional equal-scale mixed-DPI skip in **321.17 s**. This is still one fixed fixture/backend and not general gameplay visual testing. Other Stage 09 gaps (verified model-provider Apply/provenance, trustworthy beneficial native candidate authorship, Stage 08 template prerequisites, Linux Editor and macOS/mobile builds) remain. Stage 09 remains open; Stage 10 has not started. See D436 and [09.155](09.155-runtime-gameview-pixel-smoke.md).

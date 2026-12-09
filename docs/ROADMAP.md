@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.156 POSIX metadata descriptor safety
+
+The standalone POSIX assembly opener now has tests for close-on-exec and rejection of a FIFO mislabeled as a DLL. Focused test: 10 consecutive passes; WSL Linux full CTest: **72/72**. This does not enable the Linux Editor or C# worker. The next Stage 09 work must close a demonstrable AI/editor integration or security gap; Stage 10 remains unopened. Details: [09.156 report](reports/09.156-posix-assembly-descriptor-flags.md), D437, and the [completion audit](reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — 09.155 Runtime Game View pixel assertion
 
 Базовый Windows Runtime BGFX smoke теперь фиксирует область настоящего Game View и проверяет, что минимум 64 TGA-пикселя отличаются от цвета очистки `#121822` более чем на 3 значения канала. D3D11 выдал **49 800** изменённых пикселей. Это ловит пустой кадр при ненулевом счётчике submission, но доказывает только одну тестовую сцену и backend, не произвольный gameplay. См. D436 и [09.155 report](reports/09.155-runtime-gameview-pixel-smoke.md).

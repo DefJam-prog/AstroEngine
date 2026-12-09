@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.156 — POSIX metadata file descriptors
+
+An opened POSIX metadata assembly must remain a regular file and carry `FD_CLOEXEC` so it is not inherited across a later process execution. Opening the final path uses nonblocking mode before `fstat`, so a FIFO or other special file cannot stall metadata inspection and is rejected. This is a file-handle boundary only; it does not provide process isolation or enable POSIX C# execution. See D437 and [09.156 report](reports/09.156-posix-assembly-descriptor-flags.md).
+
 ## Stage 09.155 — assert Runtime Game View pixels for a fixed 3D fixture
 
 The baseline Runtime BGFX Game View smoke records the normalized rectangle of the rendered Game View and counts TGA pixels whose RGB differs by more than 3/channel from the known `#121822` viewport clear color. It requires >=64 changed pixels and prints the measured count; Windows D3D11 produced 49,800. This catches a missing/blank render despite adapter submission counters. It covers one fixed unlit cube scene and one Windows backend; it is not a general visual oracle. See D436 and [09.155](reports/09.155-runtime-gameview-pixel-smoke.md).

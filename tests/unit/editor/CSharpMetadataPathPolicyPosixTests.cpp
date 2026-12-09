@@ -8,8 +8,11 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <fcntl.h>
 #include <string>
+#include <sys/stat.h>
 #include <system_error>
+#include <unistd.h>
 
 #define CHECK(condition) do { if (!(condition)) { \
     std::cerr << "CHECK failed at line " << __LINE__ << ": " #condition << '\n'; return 1; \
@@ -64,6 +67,8 @@ int main()
     auto opened = astro::editor::openCSharpMetadataAssemblyPosix(projectRoot,
         "Library/Scripts/Game.dll");
     CHECK(opened && opened.value().nativeHandle() >= 0);
+    const int descriptorFlags = ::fcntl(opened.value().nativeHandle(), F_GETFD);
+    CHECK(descriptorFlags >= 0 && (descriptorFlags & FD_CLOEXEC) != 0);
     std::array<std::byte, 7> initialBytes{};
     auto bytesRead = opened.value().readAt(0, initialBytes);
     CHECK(bytesRead && bytesRead.value() == initialBytes.size());
@@ -93,6 +98,14 @@ int main()
     CHECK(fs::create_directory(root / "Library" / "Scripts" / "Folder.dll", error) && !error);
     CHECK(!astro::editor::openCSharpMetadataAssemblyPosix(projectRoot,
         "Library/Scripts/Folder.dll"));
+
+    const auto fifoPath = root / "Library" / "Scripts" / "Pipe.dll";
+    CHECK(::mkfifo(fifoPath.c_str(), S_IRUSR | S_IWUSR) == 0);
+    const int fifoKeepAlive = ::open(fifoPath.c_str(), O_RDWR | O_CLOEXEC | O_NONBLOCK);
+    CHECK(fifoKeepAlive >= 0);
+    CHECK(!astro::editor::openCSharpMetadataAssemblyPosix(projectRoot,
+        "Library/Scripts/Pipe.dll"));
+    CHECK(::close(fifoKeepAlive) == 0);
 
     fs::create_directories(root / "outside", error);
     CHECK(!error);

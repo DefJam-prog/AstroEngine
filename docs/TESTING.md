@@ -4228,3 +4228,17 @@ ctest --test-dir build\07.2d-release-clean --output-on-failure --parallel 1 -R "
 The build succeeded and focused tests passed **4/4**. The transform unit test also resolves a 64-entity parent chain followed by its root using the same cache. Full Release CTest log: `build/07.2d-release-clean/09.136-full-ctest.log`, **110 passed, 72 failed, 2 skipped of 184 in 394.03 s**. That full run preceded the final constant-space cycle-check refinement; after it, the Release build and all four focused tests passed again. Most failing Editor UI tests reported `uiScale=2`; one unrelated managed diagnostics test failed its `sentinel-inherited=0` assertion. The two skips were the Vulkan texture smoke (unavailable runtime path) and mixed-DPI smoke (equal attached display scales).
 
 Five matched pairs used `scripts/run-optimization-pair.ps1`; each binary was supervised in AppContainer + Job, measured 48 frames across the fixed 1/100/500/1000 mesh scenes, and captured all four Scene Views. The report verifier passed for every pair; all 20 captures had zero differing pixels. Reports and local SHA-256 values are in [09.136 report](reports/09.136-transform-resolver-scratch-reuse.md). Reports are local and unsigned; synthetic fixtures do not establish real-project or other-GPU performance.
+# 09.156 — POSIX metadata descriptor flags and FIFO rejection
+
+The standalone `editor.csharp_metadata_path_policy.posix.unit` now checks that `PosixAssemblyFile`'s descriptor has `FD_CLOEXEC` and refuses a FIFO with a `.dll` name. The fixture keeps the FIFO open read/write while invoking the opener, so the test itself does not block if nonblocking open is removed.
+
+Focused repeat and full Linux profile (WSL):
+
+```sh
+cmake --build build/09.119-linux-graphics -j2 --target astro_csharp_metadata_path_policy_posix_tests
+ctest --test-dir build/09.119-linux-graphics --output-on-failure --repeat until-fail:10 -R '^editor\.csharp_metadata_path_policy\.posix\.unit$'
+cmake --build build/09.119-linux-graphics -j2
+ctest --test-dir build/09.119-linux-graphics --output-on-failure --parallel 1
+```
+
+Result: focused test passed **10/10**; full suite passed **72/72**, no skips, in **4.39 s**. This test target is POSIX-only and standalone; it does not test or enable Editor script execution. See [09.156 report](reports/09.156-posix-assembly-descriptor-flags.md) and D437.

@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.156 POSIX metadata descriptor safety
+
+POSIX metadata DLL opening now has assertions that the returned descriptor carries `FD_CLOEXEC` and that a FIFO named `Pipe.dll` is rejected. Its keep-alive handle makes the check nonblocking even if the implementation regresses. Focused test passed **10/10**; the full WSL Linux CTest passed **72/72** in 4.39 s, no skips. This only tests the standalone descriptor API; Editor and POSIX C# worker remain unavailable. See D437 and [09.156 report](reports/09.156-posix-assembly-descriptor-flags.md). Stage 09 remains open; Stage 10 has not started.
+
 ## Stage 09 continuation — 09.155 Runtime Game View visible-content assertion
 
 Исправлен test instrumentation: базовый Runtime Game View smoke ранее не заполнял bounds viewport, поэтому содержимое нельзя было проверить. Теперь он измеряет TGA-пиксели в Game View относительно `#121822` с допуском 3/channel и требует ≥64; на текущей Windows D3D11 сцене — **49 800**. Сборка `astro_editor` Release прошла, 12 связанных renderer smoke прошли, полный Windows CTest: **185 passed, 0 failed, 1 условный mixed-DPI skip из 186, 321.17 с**. Это фиксированная сцена, не произвольная визуальная регрессия. Stage 09 открыт. См. D436, [09.155 report](reports/09.155-runtime-gameview-pixel-smoke.md).

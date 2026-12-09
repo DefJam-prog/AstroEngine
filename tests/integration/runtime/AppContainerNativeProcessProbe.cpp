@@ -2,6 +2,7 @@
 #include <windows.h>
 
 #include <iostream>
+#include <vector>
 #include <string_view>
 
 namespace
@@ -75,6 +76,32 @@ bool loopbackIsDenied(const unsigned short port)
     WSACleanup();
     return !connected;
 }
+
+bool processCommitLimitIsEnforced(std::size_t& committedBeforeDenial)
+{
+    constexpr std::size_t chunkBytes = 16u * 1024u * 1024u;
+    constexpr std::size_t maximumProbeBytes = 544u * 1024u * 1024u;
+    constexpr std::size_t minimumObservedBytes = 384u * 1024u * 1024u;
+    constexpr std::size_t configuredLimitBytes = 512u * 1024u * 1024u;
+    std::vector<void*> allocations;
+    DWORD denialError = ERROR_SUCCESS;
+    while (committedBeforeDenial < maximumProbeBytes)
+    {
+        void* const allocation = VirtualAlloc(nullptr, chunkBytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!allocation)
+        {
+            denialError = GetLastError();
+            break;
+        }
+        allocations.push_back(allocation);
+        committedBeforeDenial += chunkBytes;
+    }
+    for (void* const allocation : allocations) VirtualFree(allocation, 0, MEM_RELEASE);
+
+    return (denialError == ERROR_NOT_ENOUGH_QUOTA || denialError == ERROR_COMMITMENT_LIMIT)
+        && committedBeforeDenial >= minimumObservedBytes
+        && committedBeforeDenial < configuredLimitBytes;
+}
 }
 
 int wmain(const int argumentCount, wchar_t** arguments)
@@ -98,9 +125,13 @@ int wmain(const int argumentCount, wchar_t** arguments)
     const auto inJob = isInJob();
     const auto fileDenied = outsideFileIsDenied(arguments[2]);
     const auto networkDenied = loopbackIsDenied(static_cast<unsigned short>(parsedPort));
+    std::size_t committedBeforeDenial = 0;
+    const auto memoryLimitEnforced = processCommitLimitIsEnforced(committedBeforeDenial);
     std::cout << "{\"status\":\"probe\",\"appContainer\":" << (appContainer ? "true" : "false")
         << ",\"job\":" << (inJob ? "true" : "false")
         << ",\"outsideFileDenied\":" << (fileDenied ? "true" : "false")
-        << ",\"networkDenied\":" << (networkDenied ? "true" : "false") << '}' << std::endl;
-    return appContainer && inJob && fileDenied && networkDenied ? 0 : 1;
+        << ",\"networkDenied\":" << (networkDenied ? "true" : "false")
+        << ",\"memoryLimitEnforced\":" << (memoryLimitEnforced ? "true" : "false")
+        << ",\"committedBeforeDenialBytes\":" << committedBeforeDenial << '}' << std::endl;
+    return appContainer && inJob && fileDenied && networkDenied && memoryLimitEnforced ? 0 : 1;
 }

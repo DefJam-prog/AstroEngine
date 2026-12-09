@@ -4242,3 +4242,22 @@ ctest --test-dir build/09.119-linux-graphics --output-on-failure --parallel 1
 ```
 
 Result: focused test passed **10/10**; full suite passed **72/72**, no skips, in **4.39 s**. This test target is POSIX-only and standalone; it does not test or enable Editor script execution. See [09.156 report](reports/09.156-posix-assembly-descriptor-flags.md) and D437.
+# 09.157 — Windows AppContainer per-process committed-memory denial
+
+The native child in the metadata-validator AppContainer probe reserves and commits 16 MiB chunks without touching the pages. It must observe Windows refusing a later commit between 384 MiB and the configured 512 MiB per-process Job Object limit; successful allocations are all released before it proceeds to network/file/timeout checks. The C# validator rejects an absent, malformed, too-early, or over-limit denial result.
+
+Build the changed Windows targets from a VS 2022 x64 developer environment:
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --target astro_appcontainer_native_process_probe astro_csharp_metadata_validator --parallel 8'
+```
+
+Then run the security integration and related C# regressions:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^runtime\.csharp_metadata_validator\.integration$'
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --target astro_editor astro_csharp_game_test_runner_tests --parallel 8'
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^(ai\.csharp_game_test_suite\.integration|editor\.ai_game_tester\.csharp_case_visual\.smoke)$'
+```
+
+Results: validator security integration **1/1 passed in 46.90 s**; C# game-test integration and Editor smoke **2/2 passed in 14.99 s**. The Windows 11 test stopped at **520,093,696 bytes (496 MiB)**. The entire CTest suite was not rerun. This does not validate aggregate memory, physical working-set, CPU/storage quotas, or POSIX enforcement. See [09.157 report](reports/09.157-windows-worker-memory-limit.md) and D438.

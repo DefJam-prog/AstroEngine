@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.157 Windows worker commit-limit enforcement
+
+The Windows AppContainer native-child probe now verifies the existing 512 MiB per-process committed-virtual-memory limit. It was denied at 520,093,696 bytes (496 MiB) after bounded 16 MiB requests; temporary commit was released. The metadata-validator security integration passed 1/1 and C# Game Tester regression/smoke passed 2/2. CPU, storage, job-wide aggregate memory, Linux/macOS, and mobile enforcement remain open. See [09.157 report](reports/09.157-windows-worker-memory-limit.md), D438, and the [Stage 09 audit](reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — 09.156 POSIX metadata descriptor safety
 
 The standalone POSIX assembly opener now has tests for close-on-exec and rejection of a FIFO mislabeled as a DLL. Focused test: 10 consecutive passes; WSL Linux full CTest: **72/72**. This does not enable the Linux Editor or C# worker. The next Stage 09 work must close a demonstrable AI/editor integration or security gap; Stage 10 remains unopened. Details: [09.156 report](reports/09.156-posix-assembly-descriptor-flags.md), D437, and the [completion audit](reports/09-stage-completion-audit.md).

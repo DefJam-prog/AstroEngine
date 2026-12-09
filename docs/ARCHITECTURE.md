@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.157 — validate the Windows C# worker commit limit
+
+The isolated AppContainer worker currently configures a 512 MiB per-process committed-virtual-memory limit through its Job Object. A native child test now requests memory in bounded 16 MiB chunks and requires a Windows quota/commit denial between 384 and 512 MiB, then releases all successful allocations. Current Windows 11 evidence is 496 MiB before denial. This does not establish a job-wide aggregate limit, physical working-set ceiling, CPU/disk budget, or POSIX equivalent. See D438 and [09.157 report](reports/09.157-windows-worker-memory-limit.md).
+
 ## Stage 09.156 — POSIX metadata file descriptors
 
 An opened POSIX metadata assembly must remain a regular file and carry `FD_CLOEXEC` so it is not inherited across a later process execution. Opening the final path uses nonblocking mode before `fstat`, so a FIFO or other special file cannot stall metadata inspection and is rejected. This is a file-handle boundary only; it does not provide process isolation or enable POSIX C# execution. See D437 and [09.156 report](reports/09.156-posix-assembly-descriptor-flags.md).

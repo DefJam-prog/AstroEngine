@@ -666,23 +666,28 @@ internal static class Program
             TimeSpan.FromSeconds(5));
         if (ordinary.ExitCode != 0 || ordinary.Output.Length > 4096
             || !ordinary.Output.StartsWith("{\"status\":\"probe\",", StringComparison.Ordinal))
-            throw new InvalidDataException("Native child probe failed or returned an invalid bounded result.");
+            throw new InvalidDataException($"Native child probe failed or returned an invalid bounded result (exit {ordinary.ExitCode}): {ordinary.Output}");
         using var document = JsonDocument.Parse(ordinary.Output);
         var root = document.RootElement;
+        ulong committedBytes = 0;
         var verified = root.TryGetProperty("appContainer", out var appContainer) && appContainer.ValueKind == JsonValueKind.True
             && root.TryGetProperty("job", out var inJob) && inJob.ValueKind == JsonValueKind.True
             && root.TryGetProperty("outsideFileDenied", out var fileDenied) && fileDenied.ValueKind == JsonValueKind.True
-            && root.TryGetProperty("networkDenied", out var networkDenied) && networkDenied.ValueKind == JsonValueKind.True;
+            && root.TryGetProperty("networkDenied", out var networkDenied) && networkDenied.ValueKind == JsonValueKind.True
+            && root.TryGetProperty("memoryLimitEnforced", out var memoryLimit) && memoryLimit.ValueKind == JsonValueKind.True
+            && root.TryGetProperty("committedBeforeDenialBytes", out var committed)
+            && committed.TryGetUInt64(out committedBytes)
+            && committedBytes is >= (384UL * 1024 * 1024) and < (512UL * 1024 * 1024);
         if (!verified)
-            throw new InvalidDataException("Native child did not prove AppContainer, Job, file, and network restrictions.");
+            throw new InvalidDataException("Native child did not prove AppContainer, Job, file, network, and process-memory restrictions.");
 
         var hang = RunNativeChildHang(executable, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(1));
         if (!hang.MarkerObserved || !hang.TimedOut || !hang.Terminated)
             throw new InvalidDataException("Native child timeout did not observe, terminate, and reap the controlled hanging process.");
         return new WorkerResponse(1, "ok",
-            Diagnostics: ["Fixed native test child inherited AppContainer and Job restrictions; file/network denials and child timeout were verified."],
+            Diagnostics: ["Fixed native test child inherited AppContainer and Job restrictions; file/network/process-memory denials and child timeout were verified."],
             NativeProcessProbe: new NativeProcessProbeResult(true, true, true, true,
-                hang.MarkerObserved, hang.TimedOut, hang.Terminated));
+                true, committedBytes, hang.MarkerObserved, hang.TimedOut, hang.Terminated));
     }
 
     [SupportedOSPlatform("windows")]
@@ -1160,7 +1165,8 @@ internal sealed record SandboxGameTestResult(int SchemaVersion, string Status, u
     bool Job, double[] Position, string LogUtf8Hex = "");
 
 internal sealed record NativeProcessProbeResult(bool AppContainer, bool Job, bool OutsideFileDenied,
-    bool NetworkDenied, bool HangMarkerObserved, bool TimedOut, bool ChildTerminated);
+    bool NetworkDenied, bool MemoryLimitEnforced, ulong CommittedBeforeDenialBytes,
+    bool HangMarkerObserved, bool TimedOut, bool ChildTerminated);
 
 internal sealed record NativeEditorBenchmarkResult(bool AppContainer, bool Job,
     IReadOnlyList<string> SceneMetrics, string Renderer, IReadOnlyList<NativeEditorBenchmarkCapture> Captures);

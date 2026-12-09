@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.157 audit addendum — verify Windows per-process commit denial
+
+The existing AppContainer worker configures `JOB_OBJECT_LIMIT_PROCESS_MEMORY` at 512 MiB. The native child integration now requests committed virtual memory in 16 MiB chunks and requires the OS to reject another chunk before the ceiling; the current Windows 11 run stopped at **520,093,696 bytes (496 MiB)** and released all successful allocations. `runtime.csharp_metadata_validator.integration` passed **1/1**; `ai.csharp_game_test_suite.integration` and `editor.ai_game_tester.csharp_case_visual.smoke` passed **2/2**. This checks only per-process commit enforcement on this Windows path; CPU/disk limits, job-wide aggregate memory, other platforms, and general C# Play sandboxing remain open. Stage 09 remains open; Stage 10 has not started. See D438 and [09.157 report](09.157-windows-worker-memory-limit.md).
+
 ## 09.156 audit addendum — POSIX metadata descriptor flags and special files
 
 The POSIX metadata assembly path test now requires `FD_CLOEXEC` on the opened regular-file descriptor and rejects a FIFO named with a `.dll` suffix. The FIFO fixture holds an `O_RDWR` endpoint while testing, avoiding a blocking open if `O_NONBLOCK` is accidentally removed. Focused test passed **10/10**; full WSL Linux CTest passed **72/72**, no skips, in **4.39 s**. This does not connect the descriptor to a POSIX worker or prove an `exec` allow-list/sandbox. Linux Editor and macOS/mobile builds remain unavailable/unverified; Stage 09 remains open and Stage 10 has not started. See D437 and [09.156 report](09.156-posix-assembly-descriptor-flags.md).

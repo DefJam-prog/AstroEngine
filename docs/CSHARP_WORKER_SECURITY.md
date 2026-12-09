@@ -47,6 +47,10 @@ Run against the actual signed/published worker and supported OS/kernel profile, 
 
 Every result must record OS, kernel/runtime versions, sandbox ABI/entitlements, exact capability probe and whether a case passed, failed or was unavailable. “Configured” means only that code was compiled; “available” requires successful runtime enforcement probes. No absence of failures is a guarantee against all exploits.
 
+### Current bounded evidence
+
+On the Windows 11 AppContainer metadata worker, the existing per-process `JOB_OBJECT_LIMIT_PROCESS_MEMORY` is 512 MiB. Stage 09.157's native child probe requested commit in 16 MiB chunks; Windows rejected another request after 520,093,696 bytes (496 MiB), and the probe released the successful allocations. This proves that one per-process committed-virtual-memory ceiling is active for this tested process chain. It does not cover job-wide aggregate memory, physical working set, CPU, temporary disk, all worker operations, or POSIX policy. See [09.157 report](reports/09.157-windows-worker-memory-limit.md).
+
 ## Official platform references
 
 - [Linux Landlock userspace API](https://docs.kernel.org/userspace-api/landlock.html) — query the runtime ABI and enforce only supported restrictions.

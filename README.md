@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — verify the Windows C# worker memory boundary (09.157)
+
+The AppContainer native-child integration now attempts committed virtual-memory allocations in 16 MiB chunks and requires Windows to reject the request before the configured 512 MiB per-process Job Object limit. This host stopped at **520,093,696 bytes (496 MiB)**; allocated regions are released immediately. The metadata-validator security integration passed **1/1**, and C# Game Tester integration/editor smoke passed **2/2**. This verifies only the tested Windows process limit; it does not establish CPU, disk, aggregate-job, or other-platform limits. See [09.157 report](docs/reports/09.157-windows-worker-memory-limit.md), D438, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — POSIX metadata descriptor boundary (09.156)
 
 The POSIX C# metadata assembly opener is now covered for two additional safety properties: opened regular files carry `FD_CLOEXEC`, and a FIFO named with a `.dll` suffix is rejected as a non-regular file. The FIFO test keeps a temporary endpoint open so it cannot hang if nonblocking behavior regresses. The focused POSIX test passed 10 consecutive runs; the full WSL Linux CTest passed **72/72**. This remains a standalone path/read primitive: there is no Linux Editor or POSIX C# worker, and it does not prove a complete sandbox. See [09.156 report](docs/reports/09.156-posix-assembly-descriptor-flags.md), D437, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).

@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.157 Windows worker memory-limit denial
+
+Проверен фактический отказ выделения committed virtual memory в AppContainer child: лимит Job Object 512 МиБ сработал на **520 093 696 байтах (496 МиБ)** при запросах по 16 МиБ. Выделенные регионы освобождены сразу после пробы. `runtime.csharp_metadata_validator.integration` прошёл **1/1**; C# Game Tester integration и Editor visual smoke — **2/2**. Это только per-process commit limit Windows: CPU, disk, aggregate Job memory и другие ОС не проверялись. См. D438 и [09.157 report](reports/09.157-windows-worker-memory-limit.md). Stage 09 остаётся открытым, Stage 10 не начинался.
+
 ## Stage 09 continuation — 09.156 POSIX metadata descriptor safety
 
 POSIX metadata DLL opening now has assertions that the returned descriptor carries `FD_CLOEXEC` and that a FIFO named `Pipe.dll` is rejected. Its keep-alive handle makes the check nonblocking even if the implementation regresses. Focused test passed **10/10**; the full WSL Linux CTest passed **72/72** in 4.39 s, no skips. This only tests the standalone descriptor API; Editor and POSIX C# worker remain unavailable. See D437 and [09.156 report](reports/09.156-posix-assembly-descriptor-flags.md). Stage 09 remains open; Stage 10 has not started.

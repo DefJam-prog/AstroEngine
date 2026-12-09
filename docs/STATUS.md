@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.161 verify Windows Job memory signal
+
+The supervising process now reads back the active Job Object memory limit and observes its completion-port event during the existing aggregate-pressure probe. Windows 11 returned the configured **805,306,368-byte (768 MiB)** value, denied the child's next allocation at 752 MiB of explicit parent/child allocations, and delivered `JOB_OBJECT_MSG_JOB_MEMORY_LIMIT`. Event delivery remains supplemental, not required. The Release metadata validator built with zero warnings/errors; focused security integration passed **1/1 in 47.05 s** and full Windows Release CTest passed **185/186** with zero failures and one expected equal-scale mixed-DPI skip in **364.54 s**. See D442 and [09.161 report](reports/09.161-windows-job-memory-event.md). Stage 09 remains open; Stage 10 has not started.
+
 ## Stage 09 continuation — 09.160 Windows aggregate worker memory
 
 Configured a 768 MiB aggregate committed-memory limit on the Windows AppContainer Job. The integration holds 448 MiB in a parent and exercises child allocations under the same Job; Windows denies further allocation before the child reaches its per-process 512 MiB ceiling. Release native/C# worker build succeeded; full Windows Release CTest passed **185/186** with zero failures and one expected same-scale mixed-DPI skip in **375.90 s**. The fixture measured 304 MiB in the child and `PeakJobMemoryUsed` of **808,103,936 bytes (~770.5 MiB)** across the full Job. It covers this Windows worker chain and allocation test only. See D441 and [09.160 report](reports/09.160-windows-job-memory-limit.md). Stage 09 remains open; Stage 10 has not started.

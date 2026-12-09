@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — verify the Windows Job memory-limit signal (09.161)
+
+The AppContainer supervisor now reads back the configured Job Object limit and monitors its completion port for `JOB_OBJECT_MSG_JOB_MEMORY_LIMIT` during the aggregate-memory denial probe. Windows 11 read back **805,306,368 bytes (768 MiB)**, denied at 752 MiB of explicit concurrent allocations, and emitted the Job memory-limit event. Event delivery is treated as supplemental evidence because Windows does not guarantee delivery of ordinary Job completion messages; the test's required checks are the read-back limit and allocation denial. Full Windows Release CTest passed **185/186**, with no failures and one expected same-scale mixed-DPI skip. See D442 and [09.161 report](docs/reports/09.161-windows-job-memory-event.md).
+
 ## Stage 09 continuation — enforce aggregate Windows worker commit (09.160)
 
 The Windows AppContainer Job now also sets a **768 MiB job-wide committed-memory limit**, alongside the existing 512 MiB per-process and eight-active-process limits. The native security integration holds 448 MiB in one process while a child commits in 4 MiB blocks; Windows rejects the child's next commit before it reaches its individual limit. The current Windows 11 probe reserved/committed 752 MiB across those two allocations and recorded an 808,103,936-byte (770.5 MiB) `PeakJobMemoryUsed`; this peak metric is not resident RAM and can include worker/runtime allocations beyond the two measured blocks. Full Windows Release CTest passed **185/186** with zero failures and one expected same-scale mixed-DPI skip. This covers the tested AppContainer chain only, not POSIX workers, CPU, thread count, or temporary-disk use. See D441 and [09.160 report](docs/reports/09.160-windows-job-memory-limit.md).

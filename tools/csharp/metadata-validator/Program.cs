@@ -711,7 +711,7 @@ internal static class Program
             Diagnostics: ["Fixed native test child inherited AppContainer and Job restrictions; file/network/per-process/aggregate-memory/active-process denials and child timeout were verified."],
             NativeProcessProbe: new NativeProcessProbeResult(true, true, true, true,
                 true, committedBytes, true, childCount, true, aggregateParentBytes, aggregateChildBytes,
-                aggregateDenialErrorCode, 0, hang.MarkerObserved, hang.TimedOut, hang.Terminated));
+                aggregateDenialErrorCode, false, 0, 0, hang.MarkerObserved, hang.TimedOut, hang.Terminated));
     }
 
     [SupportedOSPlatform("windows")]
@@ -1107,10 +1107,12 @@ internal static class NativeMethods
     internal const uint WAIT_OBJECT_0 = 0;
     internal const uint WAIT_TIMEOUT = 258;
     internal const int JobObjectExtendedLimitInformation = 9;
+    internal const int JobObjectAssociateCompletionPortInformation = 7;
     internal const uint JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x00000008;
     internal const uint JOB_OBJECT_LIMIT_PROCESS_MEMORY = 0x00000100;
     internal const uint JOB_OBJECT_LIMIT_JOB_MEMORY = 0x00000200;
     internal const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
+    internal const uint JOB_OBJECT_MSG_JOB_MEMORY_LIMIT = 10;
     internal const int ERROR_ALREADY_EXISTS = 183;
 
     [DllImport("d3d11.dll", ExactSpelling = true)]
@@ -1149,6 +1151,11 @@ internal static class NativeMethods
         public BasicLimitInformation BasicLimitInformation; public IoCounters IoInfo;
         public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
     }
+    [StructLayout(LayoutKind.Sequential)] internal struct AssociateCompletionPortInformation
+    {
+        public IntPtr CompletionKey;
+        public IntPtr CompletionPort;
+    }
 
     [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern int CreateAppContainerProfile(
         string appContainerName, string displayName, string description, IntPtr capabilities, uint capabilityCount, out IntPtr sid);
@@ -1162,7 +1169,10 @@ internal static class NativeMethods
         bool inheritHandles, uint creationFlags, IntPtr environment, string currentDirectory,
         ref StartupInfoEx startupInfo, out ProcessInformation processInformation);
     [DllImport("kernel32.dll", SetLastError = true)] internal static extern IntPtr CreateJobObjectW(IntPtr attributes, string? name);
+    [DllImport("kernel32.dll", SetLastError = true)] internal static extern IntPtr CreateIoCompletionPort(IntPtr fileHandle, IntPtr existingCompletionPort, UIntPtr completionKey, uint numberOfConcurrentThreads);
+    [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool GetQueuedCompletionStatus(IntPtr completionPort, out uint bytesTransferred, out UIntPtr completionKey, out IntPtr overlapped, uint milliseconds);
     [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimitInformation info, uint length);
+    [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref AssociateCompletionPortInformation info, uint length);
     [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool QueryInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimitInformation info, uint length, out uint returnLength);
     [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
     [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool TerminateJobObject(IntPtr job, uint exitCode);
@@ -1196,6 +1206,7 @@ internal sealed record NativeProcessProbeResult(bool AppContainer, bool Job, boo
     bool ActiveProcessLimitEnforced, ulong ChildrenStartedBeforeDenial,
     bool AggregateMemoryLimitEnforced, ulong AggregateParentCommittedBytes,
     ulong AggregateChildCommittedBytes, uint AggregateDenialError,
+    bool JobMemoryLimitNotificationObserved, ulong ConfiguredJobMemoryLimitBytes,
     ulong PeakJobCommitBytes,
     bool HangMarkerObserved, bool TimedOut, bool ChildTerminated);
 
@@ -1590,6 +1601,7 @@ internal static class AppContainerWorker
         var profileName = "AstroEngine.MetadataValidator." + Guid.NewGuid().ToString("N");
         IntPtr appContainerSid = IntPtr.Zero;
         IntPtr job = IntPtr.Zero;
+        IntPtr jobCompletionPort = IntPtr.Zero;
         NativeMethods.ProcessInformation process = default;
         var profileCreated = false;
         var timedOut = false;
@@ -1625,7 +1637,8 @@ internal static class AppContainerWorker
             Marshal.Copy(envChars, 0, envPtr, envChars.Length);
             try
             {
-                LaunchInAppContainer(stagedDotnetExe, commandLine, envPtr, stagedDotnetRoot, appContainerSid, out process, out job);
+                LaunchInAppContainer(stagedDotnetExe, commandLine, envPtr, stagedDotnetRoot, appContainerSid,
+                    out process, out job, out jobCompletionPort);
             }
             finally { Marshal.FreeHGlobal(envPtr); }
 
@@ -1665,7 +1678,14 @@ internal static class AppContainerWorker
                         + Marshal.GetLastWin32Error());
                 validatedResponse = validatedResponse with
                 {
-                    NativeProcessProbe = nativeProbe with { PeakJobCommitBytes = jobLimits.PeakJobMemoryUsed.ToUInt64() }
+                    NativeProcessProbe = nativeProbe with
+                    {
+                        JobMemoryLimitNotificationObserved = ReadJobMemoryLimitNotification(jobCompletionPort),
+                        ConfiguredJobMemoryLimitBytes = (jobLimits.BasicLimitInformation.LimitFlags
+                            & NativeMethods.JOB_OBJECT_LIMIT_JOB_MEMORY) != 0
+                            ? jobLimits.JobMemoryLimit.ToUInt64() : 0,
+                        PeakJobCommitBytes = jobLimits.PeakJobMemoryUsed.ToUInt64()
+                    }
                 };
             }
             if (validatedResponse.Status == "ok") responseValidated?.Invoke(outputRoot, validatedResponse);
@@ -1677,6 +1697,11 @@ internal static class AppContainerWorker
         }
         finally
         {
+            if (jobCompletionPort != IntPtr.Zero)
+            {
+                NativeMethods.CloseHandle(jobCompletionPort);
+                jobCompletionPort = IntPtr.Zero;
+            }
             if (job != IntPtr.Zero)
             {
                 NativeMethods.CloseHandle(job); // KILL_ON_JOB_CLOSE is a final containment guard.
@@ -1711,10 +1736,12 @@ internal static class AppContainerWorker
     }
 
     private static void LaunchInAppContainer(string exe, System.Text.StringBuilder commandLine, IntPtr environment,
-        string workingDirectory, IntPtr sid, out NativeMethods.ProcessInformation process, out IntPtr job)
+        string workingDirectory, IntPtr sid, out NativeMethods.ProcessInformation process, out IntPtr job,
+        out IntPtr completionPort)
     {
         process = default;
         job = IntPtr.Zero;
+        completionPort = IntPtr.Zero;
         var size = IntPtr.Zero;
         NativeMethods.InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
         if (size == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Attribute-list sizing failed.");
@@ -1765,6 +1792,18 @@ internal static class AppContainerWorker
             if (!NativeMethods.SetInformationJobObject(job, NativeMethods.JobObjectExtendedLimitInformation, ref limits,
                 (uint)Marshal.SizeOf<NativeMethods.ExtendedLimitInformation>()))
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Job Object limits failed.");
+            completionPort = NativeMethods.CreateIoCompletionPort(new IntPtr(-1), IntPtr.Zero, UIntPtr.Zero, 1);
+            if (completionPort == IntPtr.Zero)
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Job Object completion port creation failed.");
+            var completionAssociation = new NativeMethods.AssociateCompletionPortInformation
+            {
+                CompletionKey = (IntPtr)1,
+                CompletionPort = completionPort
+            };
+            if (!NativeMethods.SetInformationJobObject(job,
+                    NativeMethods.JobObjectAssociateCompletionPortInformation, ref completionAssociation,
+                    (uint)Marshal.SizeOf<NativeMethods.AssociateCompletionPortInformation>()))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Job Object completion port association failed.");
             if (!NativeMethods.AssignProcessToJobObject(job, process.hProcess))
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Worker could not be assigned to its Job Object.");
             if (NativeMethods.ResumeThread(process.hThread) == uint.MaxValue)
@@ -1778,6 +1817,11 @@ internal static class AppContainerWorker
                 NativeMethods.CloseHandle(job);
                 job = IntPtr.Zero;
             }
+            if (completionPort != IntPtr.Zero)
+            {
+                NativeMethods.CloseHandle(completionPort);
+                completionPort = IntPtr.Zero;
+            }
             if (process.hProcess != IntPtr.Zero) NativeMethods.TerminateProcess(process.hProcess, 1);
             if (process.hThread != IntPtr.Zero) NativeMethods.CloseHandle(process.hThread);
             if (process.hProcess != IntPtr.Zero) NativeMethods.CloseHandle(process.hProcess);
@@ -1790,6 +1834,26 @@ internal static class AppContainerWorker
             if (attributeListInitialized) NativeMethods.DeleteProcThreadAttributeList(list);
             Marshal.FreeHGlobal(list);
         }
+    }
+
+    private static bool ReadJobMemoryLimitNotification(IntPtr completionPort)
+    {
+        if (completionPort == IntPtr.Zero) return false;
+        var deadline = Environment.TickCount64 + 1000;
+        while (Environment.TickCount64 < deadline)
+        {
+            var remaining = (uint)Math.Clamp(deadline - Environment.TickCount64, 1, 100);
+            if (!NativeMethods.GetQueuedCompletionStatus(completionPort, out var bytesTransferred, out var key,
+                    out var overlapped, remaining))
+            {
+                if (Marshal.GetLastWin32Error() == NativeMethods.WAIT_TIMEOUT) return false;
+                return false;
+            }
+            if (key == (UIntPtr)1
+                && bytesTransferred == NativeMethods.JOB_OBJECT_MSG_JOB_MEMORY_LIMIT)
+                return true;
+        }
+        return false;
     }
 
     private static void GrantAppContainerAccess(string root, string input, string output, SecurityIdentifier sid)

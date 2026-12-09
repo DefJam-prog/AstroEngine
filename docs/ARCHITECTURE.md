@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.161 — read back and observe the aggregate Job memory limit
+
+The trusted AppContainer supervisor queries the Job's active limit flags and `JobMemoryLimit` after the native denial fixture. The test requires the job-memory flag and exact configured value (768 MiB), as well as a child allocation denial while below the per-process cap. The supervisor also associates a private I/O completion port and records whether `JOB_OBJECT_MSG_JOB_MEMORY_LIMIT` arrived. The current Windows 11 run observed it; this event is diagnostic only because normal Job completion-port delivery is not guaranteed. See D442 and [09.161 report](reports/09.161-windows-job-memory-event.md).
+
 ## Stage 09.160 — aggregate Windows worker commit limit
 
 The Windows metadata-validator AppContainer Job configures a 768 MiB aggregate committed-virtual-memory limit (`JOB_OBJECT_LIMIT_JOB_MEMORY`) in addition to the 512 MiB per-process limit, the eight-active-process limit, and kill-on-close. The native integration fixture keeps 448 MiB committed in its parent while a child allocates in 4 MiB steps; it requires a quota/commit denial while the child remains below its individual 512 MiB limit. Current Windows 11 evidence: 304 MiB in the child, 752 MiB in the two explicit probe allocations, and `PeakJobMemoryUsed` of 808,103,936 bytes (~770.5 MiB) including other Job processes. `PeakJobMemoryUsed` is a committed-memory peak, not resident RAM; the observed metric is bounded by the test to 772 MiB because accounting also includes the worker/runtime and allocation granularity. This is not a POSIX, CPU, thread-count, temporary-disk, or trusted in-process C# Play limit. See D441 and [09.160 report](reports/09.160-windows-job-memory-limit.md).

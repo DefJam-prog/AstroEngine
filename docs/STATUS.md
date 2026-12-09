@@ -1,8 +1,16 @@
 # Статус проекта
 
-## Stage 10.1a — macOS portable-core CI (in progress)
+## Stage 10.4a — Windows runtime package release gate (verified)
 
-Added a GitHub Actions job targeting `macos-26` for a no-dependency Release configure/build and backend-neutral CTest run. The local equivalent WSL/GCC profile completed **237 build actions** and passed **71/71 tests in 1.55 s**, with non-fatal existing GCC warnings. Existing Windows x64 Release build remained clean (`ninja: no work to do`); full CTest passed **185, failed 0, skipped 1 of 186 in 382.42 s**, with the known same-scale mixed-DPI test skipped. This does not constitute macOS verification; the workflow result is pending. The current Editor, SDL input/window bridge, BGFX renderer and package target are not macOS-ready. Stage 09 remains open; Stage 10.1 is in progress. See D446 and [10.1 report](reports/10.1-macos-portable-core-ci.md).
+A separate Windows x64 MSVC Release profile configured and built the standalone Game UI runtime package from the already-present local SDL3/bgfx/ImGui cache; no package install or network fetch was performed. The generated ZIP was extracted and its runtime clean-start plus bundled Puzzle campaign/save-restore smoke passed. The full profile CTest passed **75/75 in 6.33 s**. An initially unconditional native-candidate Editor integration was incorrectly included in the Editor-off package profile; its registration now requires the Editor, BGFX runtime, C# runtime and local .NET SDK that the test actually uses. The package profile passes after that correction, and the full Editor build still registers the test. The audio smoke target now compiles with `/EHsc`; MSVC `C4530` warnings remain in other test targets. See D447 and [10.4a report](reports/10.4a-windows-runtime-package.md). Stage 09 remains open.
+
+## Stage 10.1–10.3 — platform work deferred
+
+At the user's direction, macOS/Android/iOS porting is postponed. The queued macOS GitHub Actions job concluded as cancelled before any step started; it produced no build/test evidence. Do not treat 10.1 as accepted. See D447 and [10.1 report](reports/10.1-macos-portable-core-ci.md).
+
+## Stage 10.1a — macOS portable-core CI (deferred)
+
+The workflow targets `macos-26` for a no-dependency Release build/CTest of the backend-neutral profile. Its equivalent WSL/GCC profile passed **71/71**, but the hosted job was cancelled before any step ran, so macOS remains unverified. The Editor, SDL input/window bridge, BGFX renderer and package target are not claimed as macOS-ready. This item is deferred, not complete. See D446 and [10.1 report](reports/10.1-macos-portable-core-ci.md).
 
 ## Stage 09 continuation — 09.164 verify invalid policies block worker startup
 

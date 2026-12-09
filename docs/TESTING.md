@@ -1,5 +1,17 @@
 # Проверки и критерии готовности функций
 
+## 10.4a — Windows standalone runtime package
+
+From an x64 Visual Studio 2022 Developer PowerShell with the local `build/spike-deps` cache already prepared:
+
+```powershell
+cmake -S . -B build/10.4-windows-package -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DASTRO_BUILD_EDITOR=OFF -DASTRO_BUILD_STACK_SPIKE=ON -DASTRO_BUILD_GAME_UI_DEMO=ON -DASTRO_BUILD_WINDOWS_RUNTIME_PACKAGE=ON
+cmake --build build/10.4-windows-package --config Release --parallel 8
+ctest --test-dir build/10.4-windows-package -C Release --output-on-failure --parallel 8 --output-log build/10.4-windows-package/ctest-stage104-final.log
+```
+
+The complete profile passed **75/75** tests on the current Windows x64 host. The package smoke creates and extracts the CPack ZIP, checks required runtime/campaign/license files, launches the packaged runtime, and verifies the bundled campaign save/restore path. This is not Editor packaging. `ai.native_candidate_snapshot.integration` is registered only in a compatible Editor + BGFX + C# + .NET SDK Release profile, not in this runtime-only profile. See [10.4a report](reports/10.4a-windows-runtime-package.md).
+
 ## Stage 10.1a — macOS portable-core workflow
 
 The hosted job must use a real Apple Silicon macOS runner, report its CMake/Ninja/Clang versions, configure a clean Release tree with `BUILD_TESTING=ON` and `ASTRO_BUILD_EDITOR=OFF`, build, and run CTest. No SDL/bgfx/ImGui packages are installed by this first slice.

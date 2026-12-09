@@ -1,5 +1,9 @@
 # Журнал решений
 
+# D447 — Defer non-Windows platform ports while continuing Windows release validation (Stage 10)
+
+At the user's direction, defer 10.1 macOS, 10.2 Android and 10.3 iOS until they are explicitly resumed; do not mark any of them accepted. Continue with platform-independent/relevant Windows work under 10.4. The queued macOS CI job ended cancelled before executing steps and supplies no macOS evidence. For 10.4a, verify the existing Windows standalone Game UI runtime ZIP from a separate Release profile, including extraction, clean launch, bundled campaign and save/restore. Keep the Editor off in this package profile; register Editor-candidate build integration only when its required Editor/BGFX/C#/SDK profile is configured. The package Release profile passed 75/75 CTest tests. This is not a general Editor export or a Stage 10 completion. See [10.4a report](reports/10.4a-windows-runtime-package.md).
+
 # D446 — Establish a real macOS CI baseline before enabling platform features (Stage 10.1a)
 
 Use a pinned GitHub-hosted Apple Silicon `macos-26` runner to configure, build and test only the backend-neutral Release profile, with `ASTRO_BUILD_EDITOR=OFF`. Pin the required official `actions/checkout` release by commit SHA, grant only `contents: read`, and do not install packages or publish artifacts. This gives a real macOS compiler/test baseline while preserving the explicit boundary that Editor, SDL input/windowing, BGFX/Metal, resource adapters and packaging are not yet supported. The matching WSL profile is only a local preflight; acceptance depends on the hosted macOS run. Stage 09 remains open by recorded audit, but Stage 10 begins by explicit user direction. See [10.1 report](reports/10.1-macos-portable-core-ci.md).

@@ -1,8 +1,10 @@
 # AstroEngine
 
-## Stage 10.1a — macOS portable-core CI (in progress)
+## Stage 10.4a — Windows runtime release package smoke (verified)
 
-Added a least-privilege GitHub Actions workflow for a clean Release configure/build/CTest run on an Apple Silicon macOS runner. It checks out with a SHA-pinned MIT action and builds only the backend-neutral profile (`ASTRO_BUILD_EDITOR=OFF`); it installs no dependencies. The equivalent profile configured and built under WSL and passed **71/71** tests, but that is not macOS evidence. The first real macOS result will be recorded from the hosted run. This does not yet validate the Editor, SDL input, BGFX rendering, Apple resource adapters, or packaging. Stage 09 remains open; Stage 10.1 is in progress. See [10.1 report](docs/reports/10.1-macos-portable-core-ci.md).
+Configured and built the optional standalone Windows Game UI runtime ZIP using the existing local SDL3/bgfx/ImGui cache. The extracted archive contains the runtime, launcher, README, third-party notices and starter Puzzle campaign; its clean-start and campaign save/restore smoke passed. The package-enabled Release profile passed **75/75 CTest tests**. This verifies only the Windows sample package, not a general exported Editor project. See the [10.4a report](docs/reports/10.4a-windows-runtime-package.md) and [build instructions](docs/BUILD_GUIDE.md#104a-windows-runtime-package).
+
+At the user's direction, macOS/Android/iOS porting is deferred. The hosted macOS job ended as cancelled before any steps ran, so it provides no macOS build evidence. Stage 09 remains open; see D447 and the [10.1 report](docs/reports/10.1-macos-portable-core-ci.md).
 
 ## Stage 09 continuation — block worker launch until policy verification (09.164)
 

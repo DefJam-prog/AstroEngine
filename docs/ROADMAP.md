@@ -1,8 +1,8 @@
 # Этапы, подэтапы и критерии приёмки
 
-## Stage 10 — started by user direction; 10.1 macOS is in progress
+## Stage 10 — platform ports deferred; Windows 10.4 work is active
 
-Stage 09 remains open and is not marked accepted. At the user's explicit direction, Stage 10 has begun at its first listed item, 10.1. The first slice establishes an Apple Silicon macOS hosted CI job for a clean Release build and the backend-neutral CTest profile. The equivalent WSL/GCC profile built and passed **71/71**, but no macOS result is claimed until the hosted run finishes. Editor, SDL input, BGFX/Metal rendering, resource adapters and application packaging remain outside this slice. See D446 and [10.1 report](reports/10.1-macos-portable-core-ci.md).
+Stage 09 remains open and is not marked accepted. At the user's direction, 10.1 macOS, 10.2 Android and 10.3 iOS are deferred until platform porting is resumed. The queued macOS CI job ended cancelled before any steps ran; no macOS result is claimed. The platform-independent Windows release slice 10.4a configured, built and packaged the existing Game UI runtime; all **75/75** tests in that Release profile passed. This does not complete 10.4's documentation/examples/migration/release acceptance or Stage 10 as a whole. See D447 and [10.4a report](reports/10.4a-windows-runtime-package.md).
 
 ## Stage 09 continuation — 09.164 prove invalid Job policy blocks worker launch callbacks
 

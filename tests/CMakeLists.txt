@@ -252,7 +252,12 @@ add_test(NAME ai.native_optimization_proposal.integration COMMAND astro_native_o
 set_tests_properties(ai.native_optimization_proposal.integration PROPERTIES
     LABELS "integration;ai;optimization;security;filesystem;serialization" TIMEOUT 15)
 
-if(WIN32)
+# This integration configures and builds an Editor candidate using the reference
+# build's BGFX, glTF and .NET caches. Do not register it for portable/runtime-only
+# profiles that cannot satisfy that contract.
+if(WIN32 AND ASTRO_BUILD_EDITOR AND ASTRO_BUILD_STACK_SPIKE AND ASTRO_BUILD_RUNTIME_BGFX_3D
+        AND ASTRO_BUILD_CSHARP_RUNTIME AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.24
+        AND EXISTS "${ASTRO_DOTNET_ROOT}/dotnet.exe")
     find_program(ASTRO_NATIVE_SNAPSHOT_PWSH_EXECUTABLE NAMES pwsh pwsh.exe)
     find_program(ASTRO_NATIVE_SNAPSHOT_GIT_EXECUTABLE NAMES git git.exe)
     if(ASTRO_NATIVE_SNAPSHOT_PWSH_EXECUTABLE AND ASTRO_NATIVE_SNAPSHOT_GIT_EXECUTABLE)

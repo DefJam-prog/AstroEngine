@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+# 09.160 audit addendum — enforce aggregate Windows Job commit
+
+The AppContainer Job now sets a 768 MiB committed-memory ceiling. Its native integration holds 448 MiB in the parent and attempts 4 MiB commits in a child under the same Job; Windows rejects further child allocation while it remains under its 512 MiB per-process cap. The test records 304 MiB in that child, 752 MiB across the two explicit allocations, and a Job peak of 808,103,936 bytes (~770.5 MiB) including the worker/runtime processes; the child observed `ERROR_COMMITMENT_LIMIT` (1455). The acceptance range extends to 772 MiB (one 4 MiB block above the configured limit) to cover the measured peak accounting. Windows Release build succeeded; full CTest passed 185/186 with zero failures and one expected same-scale mixed-DPI skip in 375.90 s. This closes only the aggregate committed-memory limit for this Windows AppContainer test path; it does not cap resident working set, CPU, threads, temp storage, POSIX workers, or trusted in-process Play. Stage 09 remains open; Stage 10 has not started. See D441 and [09.160 report](09.160-windows-job-memory-limit.md).
+
 ## 09.159 audit addendum — query aggregate Job peak for a fixed security probe
 
 The supervising test harness now calls `QueryInformationJobObject` after the native process-denial worker exits and reports `PeakJobMemoryUsed` in the probe record. The current Windows 11 run measured **533,151,744 bytes (~508.4 MiB)** combined Job commit during the 496 MiB process-level commit test. This is telemetry for one fixture only; no aggregate cap was selected or enforced. Representative C# and graphics paths still need measurement before a job-wide budget is chosen. Security integration passed **1/1**. Stage 09 remains open; Stage 10 has not started. See D440 and [09.159 report](09.159-windows-job-memory-peak.md).

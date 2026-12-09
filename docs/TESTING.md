@@ -1,5 +1,17 @@
 # Проверки и критерии готовности функций
 
+## 09.160 — Windows aggregate AppContainer Job commit limit
+
+The native process probe keeps 448 MiB committed in the probe parent, then launches a child in the same AppContainer Job and commits 4 MiB blocks. The child must receive `ERROR_NOT_ENOUGH_QUOTA` or `ERROR_COMMITMENT_LIMIT` before reaching its own 512 MiB process limit; the Job peak must be 736–772 MiB around the configured 768 MiB cap. The test also retains existing filesystem/network denial, eight-process, timeout/cleanup, D3D11 and BGFX readback checks.
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --target astro_appcontainer_native_process_probe astro_csharp_sandbox_game_test_worker astro_editor --parallel 8'
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^runtime\.csharp_metadata_validator\.integration$'
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^ai\.csharp_game_test_suite\.integration$'
+```
+
+On the current Windows 11 Release build, the security integration and C# Game Tester suite passed; full CTest passed **185/186** with zero failures and one expected same-scale mixed-DPI skip in **375.90 s**. The probe measured 304 MiB in the child, 752 MiB in its two explicit allocations, and 808,103,936 bytes (~770.5 MiB) `PeakJobMemoryUsed` across the Job. This reports committed-memory accounting, not physical working set. Full run log: `build/07.2d-release-clean/09.160-full-ctest.log`. See [09.160 report](reports/09.160-windows-job-memory-limit.md).
+
 ## 09.155 — Runtime Game View rendered pixels
 
 The Runtime BGFX smoke records the actual Game View image rectangle, then checks the saved TGA for >=64 pixels differing from BGRA clear color `#121822` by more than 3 in any RGB channel. The smoke executable and CMake wrapper both validate/report the count.

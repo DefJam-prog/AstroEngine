@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — enforce aggregate Windows worker commit (09.160)
+
+The Windows AppContainer Job now also sets a **768 MiB job-wide committed-memory limit**, alongside the existing 512 MiB per-process and eight-active-process limits. The native security integration holds 448 MiB in one process while a child commits in 4 MiB blocks; Windows rejects the child's next commit before it reaches its individual limit. The current Windows 11 probe reserved/committed 752 MiB across those two allocations and recorded an 808,103,936-byte (770.5 MiB) `PeakJobMemoryUsed`; this peak metric is not resident RAM and can include worker/runtime allocations beyond the two measured blocks. Full Windows Release CTest passed **185/186** with zero failures and one expected same-scale mixed-DPI skip. This covers the tested AppContainer chain only, not POSIX workers, CPU, thread count, or temporary-disk use. See D441 and [09.160 report](docs/reports/09.160-windows-job-memory-limit.md).
+
 ## Stage 09 continuation — measure aggregate worker Job memory (09.159)
 
 The native AppContainer test now queries `PeakJobMemoryUsed` from the supervising Job Object after the process probe exits. The fixed Windows 11 probe measured **533,151,744 bytes (~508.4 MiB)** peak aggregate commit while the native child was stopped at 496 MiB. This is observational evidence for that one workload; it does not set or prove a job-wide ceiling. See [09.159 report](docs/reports/09.159-windows-job-memory-peak.md), D440, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).

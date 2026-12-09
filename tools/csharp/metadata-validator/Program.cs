@@ -672,6 +672,9 @@ internal static class Program
         ulong committedBytes = 0;
         ulong childCount = 0;
         uint processLimitErrorCode = 0;
+        ulong aggregateParentBytes = 0;
+        ulong aggregateChildBytes = 0;
+        uint aggregateDenialErrorCode = 0;
         var verified = root.TryGetProperty("appContainer", out var appContainer) && appContainer.ValueKind == JsonValueKind.True
             && root.TryGetProperty("job", out var inJob) && inJob.ValueKind == JsonValueKind.True
             && root.TryGetProperty("outsideFileDenied", out var fileDenied) && fileDenied.ValueKind == JsonValueKind.True
@@ -686,17 +689,29 @@ internal static class Program
             && childrenStarted.TryGetUInt64(out childCount) && childCount is > 0 and < 12
             && root.TryGetProperty("processLimitDenialError", out var processLimitError)
             && processLimitError.TryGetUInt32(out processLimitErrorCode)
-            && processLimitErrorCode == 1816;
+            && processLimitErrorCode == 1816
+            && root.TryGetProperty("aggregateLimitEnforced", out var aggregateLimit)
+            && aggregateLimit.ValueKind == JsonValueKind.True
+            && root.TryGetProperty("aggregateParentCommittedBytes", out var aggregateParent)
+            && aggregateParent.TryGetUInt64(out aggregateParentBytes)
+            && aggregateParentBytes is >= (400UL * 1024 * 1024) and < (512UL * 1024 * 1024)
+            && root.TryGetProperty("aggregateChildCommittedBytes", out var aggregateChild)
+            && aggregateChild.TryGetUInt64(out aggregateChildBytes)
+            && aggregateChildBytes is >= (128UL * 1024 * 1024) and < (512UL * 1024 * 1024)
+            && root.TryGetProperty("aggregateDenialError", out var aggregateError)
+            && aggregateError.TryGetUInt32(out aggregateDenialErrorCode)
+            && (aggregateDenialErrorCode == 1816 || aggregateDenialErrorCode == 1455);
         if (!verified)
-            throw new InvalidDataException("Native child did not prove AppContainer, Job, file, network, memory, and active-process restrictions.");
+            throw new InvalidDataException("Native child did not prove AppContainer, Job, file, network, per-process, aggregate-memory, and active-process restrictions.");
 
         var hang = RunNativeChildHang(executable, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(1));
         if (!hang.MarkerObserved || !hang.TimedOut || !hang.Terminated)
             throw new InvalidDataException("Native child timeout did not observe, terminate, and reap the controlled hanging process.");
         return new WorkerResponse(1, "ok",
-            Diagnostics: ["Fixed native test child inherited AppContainer and Job restrictions; file/network/process-memory/active-process denials and child timeout were verified."],
+            Diagnostics: ["Fixed native test child inherited AppContainer and Job restrictions; file/network/per-process/aggregate-memory/active-process denials and child timeout were verified."],
             NativeProcessProbe: new NativeProcessProbeResult(true, true, true, true,
-                true, committedBytes, true, childCount, 0, hang.MarkerObserved, hang.TimedOut, hang.Terminated));
+                true, committedBytes, true, childCount, true, aggregateParentBytes, aggregateChildBytes,
+                aggregateDenialErrorCode, 0, hang.MarkerObserved, hang.TimedOut, hang.Terminated));
     }
 
     [SupportedOSPlatform("windows")]
@@ -1094,6 +1109,7 @@ internal static class NativeMethods
     internal const int JobObjectExtendedLimitInformation = 9;
     internal const uint JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x00000008;
     internal const uint JOB_OBJECT_LIMIT_PROCESS_MEMORY = 0x00000100;
+    internal const uint JOB_OBJECT_LIMIT_JOB_MEMORY = 0x00000200;
     internal const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
     internal const int ERROR_ALREADY_EXISTS = 183;
 
@@ -1178,6 +1194,8 @@ internal sealed record SandboxGameTestResult(int SchemaVersion, string Status, u
 internal sealed record NativeProcessProbeResult(bool AppContainer, bool Job, bool OutsideFileDenied,
     bool NetworkDenied, bool MemoryLimitEnforced, ulong CommittedBeforeDenialBytes,
     bool ActiveProcessLimitEnforced, ulong ChildrenStartedBeforeDenial,
+    bool AggregateMemoryLimitEnforced, ulong AggregateParentCommittedBytes,
+    ulong AggregateChildCommittedBytes, uint AggregateDenialError,
     ulong PeakJobCommitBytes,
     bool HangMarkerObserved, bool TimedOut, bool ChildTerminated);
 
@@ -1193,6 +1211,7 @@ internal sealed record BindingInspection(string ManagedType, string Status, IRea
 internal static class AppContainerWorker
 {
     private const uint ProcessMemoryLimitBytes = 512u * 1024u * 1024u;
+    private const uint JobMemoryLimitBytes = 768u * 1024u * 1024u;
     private const uint ActiveProcessLimit = 8;
     private const long MaxManagedDependencyAssemblyBytes = 64L * 1024 * 1024;
 
@@ -1736,10 +1755,12 @@ internal static class AppContainerWorker
                 {
                     LimitFlags = NativeMethods.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
                         | NativeMethods.JOB_OBJECT_LIMIT_PROCESS_MEMORY
-                        | NativeMethods.JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+                        | NativeMethods.JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+                        | NativeMethods.JOB_OBJECT_LIMIT_JOB_MEMORY,
                     ActiveProcessLimit = ActiveProcessLimit
                 },
-                ProcessMemoryLimit = (UIntPtr)ProcessMemoryLimitBytes
+                ProcessMemoryLimit = (UIntPtr)ProcessMemoryLimitBytes,
+                JobMemoryLimit = (UIntPtr)JobMemoryLimitBytes
             };
             if (!NativeMethods.SetInformationJobObject(job, NativeMethods.JobObjectExtendedLimitInformation, ref limits,
                 (uint)Marshal.SizeOf<NativeMethods.ExtendedLimitInformation>()))

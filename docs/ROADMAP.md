@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.160 Windows AppContainer aggregate memory ceiling
+
+Set a 768 MiB `JOB_OBJECT_LIMIT_JOB_MEMORY` ceiling alongside the existing 512 MiB per-process and eight-process limits. The native test holds 448 MiB in its parent and attempts 4 MiB commits in a child; the child is denied before its own process limit, and the supervising harness records the Job peak. Windows 11 Release build succeeded. Full CTest passed **185/186** with zero failures and one expected equal-scale mixed-DPI skip in **375.90 s**; the security integration and C# Game Tester integration each passed. The test recorded 304 MiB in the child, 752 MiB across the two explicit probes, and a Job peak of **808,103,936 bytes (~770.5 MiB)** including the rest of the worker tree; test tolerance is one 4 MiB allocation step around the configured ceiling. This is committed virtual memory, not a resident-memory promise. POSIX worker, CPU, thread and temporary-storage limits remain open. See D441 and [09.160 report](reports/09.160-windows-job-memory-limit.md). Stage 09 remains open; Stage 10 was not started.
+
 ## Stage 09 continuation — 09.159 measure aggregate Job memory
 
 The Windows AppContainer integration now records Job Object `PeakJobMemoryUsed` for its native process denial fixture. The combined peak was **533,151,744 bytes (~508.4 MiB)** during the one-process 496 MiB commit probe. This is one measured workload, not a chosen or enforced aggregate limit. Use it with representative graphics/C# worker peaks before setting a job-wide budget. See [09.159 report](reports/09.159-windows-job-memory-peak.md), D440, and the [Stage 09 audit](reports/09-stage-completion-audit.md).

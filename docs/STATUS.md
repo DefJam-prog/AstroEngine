@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.160 Windows aggregate worker memory
+
+Configured a 768 MiB aggregate committed-memory limit on the Windows AppContainer Job. The integration holds 448 MiB in a parent and exercises child allocations under the same Job; Windows denies further allocation before the child reaches its per-process 512 MiB ceiling. Release native/C# worker build succeeded; full Windows Release CTest passed **185/186** with zero failures and one expected same-scale mixed-DPI skip in **375.90 s**. The fixture measured 304 MiB in the child and `PeakJobMemoryUsed` of **808,103,936 bytes (~770.5 MiB)** across the full Job. It covers this Windows worker chain and allocation test only. See D441 and [09.160 report](reports/09.160-windows-job-memory-limit.md). Stage 09 remains open; Stage 10 has not started.
+
 ## Stage 09 continuation — 09.159 aggregate Job commit telemetry
 
 Integration harness reads `PeakJobMemoryUsed` from the active AppContainer Job after the probe finishes. Windows 11 измерил **533 151 744 байта (~508,4 МиБ)** общей committed memory во время теста с 496 МиБ в нативном процессе. Это только замер фиксированного сценария: лимит для всего Job не назначался, другие операции не измерялись. См. D440 и [09.159 report](reports/09.159-windows-job-memory-peak.md). Stage 09 открыт, Stage 10 не начинался.

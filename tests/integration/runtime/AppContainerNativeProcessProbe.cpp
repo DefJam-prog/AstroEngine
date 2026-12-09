@@ -103,6 +103,107 @@ bool processCommitLimitIsEnforced(std::size_t& committedBeforeDenial)
         && committedBeforeDenial < configuredLimitBytes;
 }
 
+bool aggregateJobCommitLimitIsEnforced(std::size_t& parentCommitted, std::size_t& childCommitted,
+    DWORD& denialError)
+{
+    constexpr std::size_t chunkBytes = 4u * 1024u * 1024u;
+    constexpr std::size_t parentTargetBytes = 448u * 1024u * 1024u;
+    constexpr std::size_t minimumChildBytes = 128u * 1024u * 1024u;
+    constexpr DWORD quotaExitBase = 100;
+    constexpr DWORD commitExitBase = 250;
+    std::vector<void*> allocations;
+    while (parentCommitted < parentTargetBytes)
+    {
+        void* const allocation = VirtualAlloc(nullptr, chunkBytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!allocation)
+        {
+            denialError = GetLastError();
+            break;
+        }
+        allocations.push_back(allocation);
+        parentCommitted += chunkBytes;
+    }
+    if (parentCommitted != parentTargetBytes)
+    {
+        for (void* const allocation : allocations) VirtualFree(allocation, 0, MEM_RELEASE);
+        return false;
+    }
+
+    std::wstring executable(32768, L'\0');
+    const DWORD executableLength = GetModuleFileNameW(nullptr, executable.data(),
+        static_cast<DWORD>(executable.size()));
+    if (executableLength == 0 || executableLength >= executable.size())
+    {
+        for (void* const allocation : allocations) VirtualFree(allocation, 0, MEM_RELEASE);
+        return false;
+    }
+    executable.resize(executableLength);
+    std::wstring command = L"\"" + executable + L"\" --aggregate-memory-child";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    bool enforced = false;
+    if (CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
+            CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
+    {
+        CloseHandle(process.hThread);
+        if (WaitForSingleObject(process.hProcess, 5000) == WAIT_OBJECT_0)
+        {
+            DWORD exitCode = 0;
+            if (GetExitCodeProcess(process.hProcess, &exitCode)
+                && ((exitCode >= quotaExitBase && exitCode < quotaExitBase + 128)
+                    || (exitCode >= commitExitBase && exitCode < commitExitBase + 128)))
+            {
+                const bool quotaDenied = exitCode < commitExitBase;
+                childCommitted = static_cast<std::size_t>(exitCode
+                    - (quotaDenied ? quotaExitBase : commitExitBase)) * chunkBytes;
+                denialError = quotaDenied ? ERROR_NOT_ENOUGH_QUOTA : ERROR_COMMITMENT_LIMIT;
+                enforced = childCommitted >= minimumChildBytes && childCommitted < 512u * 1024u * 1024u;
+            }
+        }
+        else
+        {
+            TerminateProcess(process.hProcess, 1);
+            WaitForSingleObject(process.hProcess, 2000);
+        }
+        CloseHandle(process.hProcess);
+    }
+    else
+    {
+        denialError = GetLastError();
+    }
+    for (void* const allocation : allocations) VirtualFree(allocation, 0, MEM_RELEASE);
+    return enforced;
+}
+
+int aggregateMemoryChild()
+{
+    constexpr std::size_t chunkBytes = 4u * 1024u * 1024u;
+    constexpr std::size_t maximumBytes = 512u * 1024u * 1024u;
+    constexpr DWORD quotaExitBase = 100;
+    constexpr DWORD commitExitBase = 250;
+    std::vector<void*> allocations;
+    std::size_t committed = 0;
+    DWORD denialError = ERROR_SUCCESS;
+    while (committed < maximumBytes)
+    {
+        void* const allocation = VirtualAlloc(nullptr, chunkBytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!allocation)
+        {
+            denialError = GetLastError();
+            break;
+        }
+        allocations.push_back(allocation);
+        committed += chunkBytes;
+    }
+    const DWORD exitBase = denialError == ERROR_NOT_ENOUGH_QUOTA ? quotaExitBase
+        : denialError == ERROR_COMMITMENT_LIMIT ? commitExitBase : 0;
+    const DWORD exitCode = exitBase != 0 && committed < maximumBytes
+        ? exitBase + static_cast<DWORD>(committed / chunkBytes) : 2;
+    for (void* const allocation : allocations) VirtualFree(allocation, 0, MEM_RELEASE);
+    return static_cast<int>(exitCode);
+}
+
 bool activeProcessLimitIsEnforced(std::size_t& childrenStarted, DWORD& denialError)
 {
     constexpr std::size_t maximumChildrenToProbe = 12;
@@ -145,6 +246,8 @@ bool activeProcessLimitIsEnforced(std::size_t& childrenStarted, DWORD& denialErr
 
 int wmain(const int argumentCount, wchar_t** arguments)
 {
+    if (argumentCount == 2 && std::wstring_view(arguments[1]) == L"--aggregate-memory-child")
+        return aggregateMemoryChild();
     if (argumentCount == 2 && std::wstring_view(arguments[1]) == L"--hang")
     {
         std::cout << "NATIVE_CHILD_HANG_READY" << std::endl;
@@ -175,6 +278,11 @@ int wmain(const int argumentCount, wchar_t** arguments)
     DWORD processLimitDenialError = ERROR_SUCCESS;
     const auto activeProcessLimitEnforced = activeProcessLimitIsEnforced(
         childrenStarted, processLimitDenialError);
+    std::size_t aggregateParentCommitted = 0;
+    std::size_t aggregateChildCommitted = 0;
+    DWORD aggregateDenialError = ERROR_SUCCESS;
+    const auto aggregateMemoryLimitEnforced = aggregateJobCommitLimitIsEnforced(
+        aggregateParentCommitted, aggregateChildCommitted, aggregateDenialError);
     std::cout << "{\"status\":\"probe\",\"appContainer\":" << (appContainer ? "true" : "false")
         << ",\"job\":" << (inJob ? "true" : "false")
         << ",\"outsideFileDenied\":" << (fileDenied ? "true" : "false")
@@ -183,7 +291,11 @@ int wmain(const int argumentCount, wchar_t** arguments)
         << ",\"committedBeforeDenialBytes\":" << committedBeforeDenial
         << ",\"activeProcessLimitEnforced\":" << (activeProcessLimitEnforced ? "true" : "false")
         << ",\"childrenStartedBeforeDenial\":" << childrenStarted
-        << ",\"processLimitDenialError\":" << processLimitDenialError << '}' << std::endl;
+        << ",\"processLimitDenialError\":" << processLimitDenialError
+        << ",\"aggregateLimitEnforced\":" << (aggregateMemoryLimitEnforced ? "true" : "false")
+        << ",\"aggregateParentCommittedBytes\":" << aggregateParentCommitted
+        << ",\"aggregateChildCommittedBytes\":" << aggregateChildCommitted
+        << ",\"aggregateDenialError\":" << aggregateDenialError << '}' << std::endl;
     return appContainer && inJob && fileDenied && networkDenied && memoryLimitEnforced
-        && activeProcessLimitEnforced ? 0 : 1;
+        && activeProcessLimitEnforced && aggregateMemoryLimitEnforced ? 0 : 1;
 }

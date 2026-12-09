@@ -778,3 +778,7 @@ The checkout and `C:\Users\zheka\Desktop\gpt` contain no user-authored project S
 ## Stage 09.136 — hierarchical transform scratch reuse
 
 Scene View reuses the parent-chain scratch vector inside its per-frame world-transform cache and uses a constant-space cycle check, avoiding transient per-entity hash-set allocations without changing transform results or error diagnostics. Five matched Windows Release AppContainer + Job pairs showed mesh-preparation p95 improvement of 11.9% for 1,000 meshes; the 500-mesh p95 gain was small at 2.1%, with a 9.4% p50 improvement. All 20 captures were pixel-identical. Full-frame p50 remained around 10 ms and no general FPS gain is claimed. See [09.136 report](docs/reports/09.136-transform-resolver-scratch-reuse.md). Stage 09 remains open; Stage 10 has not started.
+
+### Stage 09 continuation — Windows worker cleanup
+
+Substage 09.165 hardens cleanup when an isolated Windows C# worker fails during startup. The focused security integration covers 14 partial-ownership and injected-failure cases. This does not complete Stage 09; remaining acceptance gaps are tracked in [the completion audit](docs/reports/09-stage-completion-audit.md). Details: [09.165 report](docs/reports/09.165-worker-launch-cleanup-failure-injection.md).

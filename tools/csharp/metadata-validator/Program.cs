@@ -188,7 +188,7 @@ internal static class Program
             return 1;
 
         var accepted = AppContainerWorker.JobLimitPolicySelfTest(out var rejectedInvalidPolicies,
-            out var invalidPoliciesBlocked, out var validCallbacksInOrder);
+            out var invalidPoliciesBlocked, out var validCallbacksInOrder, out var cleanupScenariosPassed);
         Console.WriteLine(JsonSerializer.Serialize(new
         {
             status = accepted ? "ok" : "error",
@@ -197,7 +197,9 @@ internal static class Program
             expectedInvalidPolicies = 10,
             invalidPoliciesBlocked,
             expectedInvalidPoliciesBlocked = 10,
-            validCallbacksInOrder
+            validCallbacksInOrder,
+            cleanupScenariosPassed,
+            expectedCleanupScenarios = 14
         }, JsonOptions));
         return accepted ? 0 : 1;
     }
@@ -1257,7 +1259,7 @@ internal static class AppContainerWorker
     private const long MaxManagedDependencyAssemblyBytes = 64L * 1024 * 1024;
 
     internal static bool JobLimitPolicySelfTest(out int rejectedInvalidPolicies,
-        out int invalidPoliciesBlocked, out bool validCallbacksInOrder)
+        out int invalidPoliciesBlocked, out bool validCallbacksInOrder, out int cleanupScenariosPassed)
     {
         const uint requiredFlags = NativeMethods.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
             | NativeMethods.JOB_OBJECT_LIMIT_PROCESS_MEMORY
@@ -1277,6 +1279,7 @@ internal static class AppContainerWorker
         rejectedInvalidPolicies = 0;
         invalidPoliciesBlocked = 0;
         validCallbacksInOrder = false;
+        cleanupScenariosPassed = 0;
         if (!HasRequiredJobLimits(valid))
             return false;
 
@@ -1284,7 +1287,8 @@ internal static class AppContainerWorker
         StartWorkerAfterPolicyVerified(valid,
             () => validCallbackOrder.Add("prepare"),
             () => validCallbackOrder.Add("assign"),
-            () => validCallbackOrder.Add("resume"));
+            () => validCallbackOrder.Add("resume"),
+            () => { });
         validCallbacksInOrder = validCallbackOrder.SequenceEqual(
             new[] { "prepare", "assign", "resume" }, StringComparer.Ordinal);
 
@@ -1338,7 +1342,8 @@ internal static class AppContainerWorker
                 StartWorkerAfterPolicyVerified(invalid,
                     () => preparationCalled = true,
                     () => assignmentCalled = true,
-                    () => resumeCalled = true);
+                    () => resumeCalled = true,
+                    () => { });
             }
             catch (InvalidOperationException)
             {
@@ -1346,20 +1351,203 @@ internal static class AppContainerWorker
             }
         }
 
+        var cleanupSelfTestPassed = WorkerLaunchCleanupSelfTest(out cleanupScenariosPassed);
         return rejectedInvalidPolicies == 10
             && invalidPoliciesBlocked == 10
-            && validCallbacksInOrder;
+            && validCallbacksInOrder
+            && cleanupSelfTestPassed;
     }
 
     private static void StartWorkerAfterPolicyVerified(NativeMethods.ExtendedLimitInformation limits,
-        Action prepareLaunch, Action assignProcess, Action resumeThread)
+        Action prepareLaunch, Action assignProcess, Action resumeThread, Action cleanupAfterFailure)
     {
-        if (!HasRequiredJobLimits(limits))
-            throw new InvalidOperationException(
-                "Job Object resource limits did not match the required process count and memory ceilings.");
-        prepareLaunch();
-        assignProcess();
-        resumeThread();
+        try
+        {
+            if (!HasRequiredJobLimits(limits))
+                throw new InvalidOperationException(
+                    "Job Object resource limits did not match the required process count and memory ceilings.");
+            prepareLaunch();
+            assignProcess();
+            resumeThread();
+        }
+        catch
+        {
+            cleanupAfterFailure();
+            throw;
+        }
+    }
+
+    private sealed class WorkerLaunchOwnership
+    {
+        internal NativeMethods.ProcessInformation Process;
+        internal IntPtr Job;
+        internal IntPtr CompletionPort;
+    }
+
+    private static IReadOnlyList<string> CleanupFailedWorkerLaunch(WorkerLaunchOwnership ownership,
+        Action<IntPtr> terminateJob, Action<IntPtr> terminateProcess, Action<IntPtr> closeHandle)
+    {
+        var process = ownership.Process;
+        var job = ownership.Job;
+        var completionPort = ownership.CompletionPort;
+        ownership.Process = default;
+        ownership.Job = IntPtr.Zero;
+        ownership.CompletionPort = IntPtr.Zero;
+
+        var failures = new List<string>();
+        void Attempt(string operation, Action cleanup)
+        {
+            try { cleanup(); }
+            catch (Exception exception) { failures.Add(operation + ": " + exception.GetType().Name + ": " + exception.Message); }
+        }
+
+        if (job != IntPtr.Zero)
+        {
+            Attempt("terminate-job", () => terminateJob(job));
+            Attempt("close-job", () => closeHandle(job));
+        }
+        if (completionPort != IntPtr.Zero)
+            Attempt("close-completion-port", () => closeHandle(completionPort));
+        if (process.hProcess != IntPtr.Zero)
+            Attempt("terminate-process", () => terminateProcess(process.hProcess));
+        if (process.hThread != IntPtr.Zero)
+            Attempt("close-thread", () => closeHandle(process.hThread));
+        if (process.hProcess != IntPtr.Zero)
+            Attempt("close-process", () => closeHandle(process.hProcess));
+        return failures;
+    }
+
+    private static bool WorkerLaunchCleanupSelfTest(out int scenariosPassed)
+    {
+        scenariosPassed = 0;
+        bool RunScenario(bool includeProcess, bool includeJob, bool includePort,
+            string? injectedCleanupFailure, string? injectedStartupFailure)
+        {
+            var ownership = new WorkerLaunchOwnership
+            {
+                Process = includeProcess
+                    ? new NativeMethods.ProcessInformation { hProcess = new IntPtr(101), hThread = new IntPtr(102) }
+                    : default,
+                Job = includeJob ? new IntPtr(201) : IntPtr.Zero,
+                CompletionPort = includePort ? new IntPtr(301) : IntPtr.Zero
+            };
+            var calls = new List<string>();
+            Action<IntPtr> terminateJob = handle => Record("terminate-job", handle);
+            Action<IntPtr> terminateProcess = handle => Record("terminate-process", handle);
+            Action<IntPtr> closeHandle = handle =>
+            {
+                var name = handle == new IntPtr(201) ? "close-job"
+                    : handle == new IntPtr(301) ? "close-completion-port"
+                    : handle == new IntPtr(102) ? "close-thread" : "close-process";
+                Record(name, handle);
+            };
+            void Record(string operation, IntPtr handle)
+            {
+                calls.Add(operation + ":" + handle.ToInt64());
+                if (string.Equals(injectedCleanupFailure, operation, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Injected cleanup failure.");
+            }
+
+            IReadOnlyList<string> failures;
+            if (injectedStartupFailure is null)
+            {
+                failures = CleanupFailedWorkerLaunch(ownership, terminateJob, terminateProcess, closeHandle);
+            }
+            else
+            {
+                var requiredFlags = NativeMethods.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                    | NativeMethods.JOB_OBJECT_LIMIT_PROCESS_MEMORY
+                    | NativeMethods.JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+                    | NativeMethods.JOB_OBJECT_LIMIT_JOB_MEMORY;
+                var validPolicy = new NativeMethods.ExtendedLimitInformation
+                {
+                    BasicLimitInformation = new NativeMethods.BasicLimitInformation
+                    {
+                        LimitFlags = requiredFlags,
+                        ActiveProcessLimit = ActiveProcessLimit
+                    },
+                    ProcessMemoryLimit = (UIntPtr)ProcessMemoryLimitBytes,
+                    JobMemoryLimit = (UIntPtr)JobMemoryLimitBytes
+                };
+                IReadOnlyList<string> startupCleanupFailures = Array.Empty<string>();
+                var startupFailureObserved = false;
+                try
+                {
+                    StartWorkerAfterPolicyVerified(validPolicy,
+                        () =>
+                        {
+                            if (injectedStartupFailure == "create-port")
+                                throw new InvalidOperationException("Injected port creation failure.");
+                            ownership.CompletionPort = new IntPtr(301);
+                            if (injectedStartupFailure == "associate-port")
+                                throw new InvalidOperationException("Injected port association failure.");
+                        },
+                        () =>
+                        {
+                            if (injectedStartupFailure == "assign")
+                                throw new InvalidOperationException("Injected process assignment failure.");
+                        },
+                        () =>
+                        {
+                            if (injectedStartupFailure == "resume")
+                                throw new InvalidOperationException("Injected thread resume failure.");
+                        },
+                        () => startupCleanupFailures = CleanupFailedWorkerLaunch(
+                            ownership, terminateJob, terminateProcess, closeHandle));
+                }
+                catch (InvalidOperationException)
+                {
+                    startupFailureObserved = true;
+                }
+                failures = startupCleanupFailures;
+                if (!startupFailureObserved || startupCleanupFailures.Count != 0)
+                    return false;
+            }
+
+            var expectedCalls = new List<string>();
+            if (includeJob)
+            {
+                expectedCalls.Add("terminate-job:201");
+                expectedCalls.Add("close-job:201");
+            }
+            var ownsPortAfterStartupFailure = injectedStartupFailure is not null
+                && injectedStartupFailure != "create-port";
+            if (includePort || ownsPortAfterStartupFailure) expectedCalls.Add("close-completion-port:301");
+            if (includeProcess)
+            {
+                expectedCalls.Add("terminate-process:101");
+                expectedCalls.Add("close-thread:102");
+                expectedCalls.Add("close-process:101");
+            }
+            return calls.SequenceEqual(expectedCalls, StringComparer.Ordinal)
+                && failures.Count == (injectedCleanupFailure is null ? 0 : 1)
+                && (injectedCleanupFailure is null || failures[0].StartsWith(injectedCleanupFailure + ":", StringComparison.Ordinal))
+                && ownership.Process.hProcess == IntPtr.Zero
+                && ownership.Process.hThread == IntPtr.Zero
+                && ownership.Job == IntPtr.Zero
+                && ownership.CompletionPort == IntPtr.Zero;
+        }
+
+        var passed = new List<bool>
+        {
+            RunScenario(false, false, false, null, null),
+            RunScenario(true, false, false, null, null),
+            RunScenario(true, true, false, null, null),
+            RunScenario(true, true, true, null, null),
+            RunScenario(true, true, false, null, "create-port"),
+            RunScenario(true, true, false, null, "associate-port"),
+            RunScenario(true, true, false, null, "assign"),
+            RunScenario(true, true, false, null, "resume")
+        };
+        foreach (var failure in new[]
+        {
+            "terminate-job", "close-job", "close-completion-port",
+            "terminate-process", "close-thread", "close-process"
+        })
+            passed.Add(RunScenario(true, true, true, failure, null));
+
+        scenariosPassed = passed.Count(result => result);
+        return passed.Count == 14 && scenariosPassed == 14;
     }
 
     private static bool HasRequiredJobLimits(NativeMethods.ExtendedLimitInformation limits)
@@ -1893,9 +2081,7 @@ internal static class AppContainerWorker
         process = default;
         job = IntPtr.Zero;
         completionPort = IntPtr.Zero;
-        var jobForLaunch = IntPtr.Zero;
-        var processForLaunch = default(NativeMethods.ProcessInformation);
-        var completionPortForLaunch = IntPtr.Zero;
+        var ownership = new WorkerLaunchOwnership();
         var size = IntPtr.Zero;
         NativeMethods.InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
         if (size == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Attribute-list sizing failed.");
@@ -1921,17 +2107,15 @@ internal static class AppContainerWorker
             };
             if (!NativeMethods.CreateProcessW(exe, commandLine, IntPtr.Zero, IntPtr.Zero, false,
                 NativeMethods.EXTENDED_STARTUPINFO_PRESENT | NativeMethods.CREATE_SUSPENDED | NativeMethods.CREATE_NO_WINDOW | NativeMethods.CREATE_UNICODE_ENVIRONMENT,
-                environment, workingDirectory, ref startup, out process))
+                environment, workingDirectory, ref startup, out ownership.Process))
             {
                 var error = Marshal.GetLastWin32Error();
                 throw new System.ComponentModel.Win32Exception(error, "AppContainer worker creation failed (" + error + "): "
                     + new System.ComponentModel.Win32Exception(error).Message);
             }
-            processForLaunch = process;
 
-            job = NativeMethods.CreateJobObjectW(IntPtr.Zero, null);
-            if (job == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Job Object creation failed.");
-            jobForLaunch = job;
+            ownership.Job = NativeMethods.CreateJobObjectW(IntPtr.Zero, null);
+            if (ownership.Job == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Job Object creation failed.");
             var limits = new NativeMethods.ExtendedLimitInformation
             {
                 BasicLimitInformation = new NativeMethods.BasicLimitInformation
@@ -1945,60 +2129,53 @@ internal static class AppContainerWorker
                 ProcessMemoryLimit = (UIntPtr)ProcessMemoryLimitBytes,
                 JobMemoryLimit = (UIntPtr)JobMemoryLimitBytes
             };
-            if (!NativeMethods.SetInformationJobObject(job, NativeMethods.JobObjectExtendedLimitInformation, ref limits,
+            if (!NativeMethods.SetInformationJobObject(ownership.Job, NativeMethods.JobObjectExtendedLimitInformation, ref limits,
                 (uint)Marshal.SizeOf<NativeMethods.ExtendedLimitInformation>()))
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Job Object limits failed.");
             var actualLimits = new NativeMethods.ExtendedLimitInformation();
-            if (!NativeMethods.QueryInformationJobObject(job, NativeMethods.JobObjectExtendedLimitInformation,
+            if (!NativeMethods.QueryInformationJobObject(ownership.Job, NativeMethods.JobObjectExtendedLimitInformation,
                     ref actualLimits, (uint)Marshal.SizeOf<NativeMethods.ExtendedLimitInformation>(), out _))
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),
                     "Job Object limits could not be read back before worker launch.");
             StartWorkerAfterPolicyVerified(actualLimits,
                 () =>
                 {
-                    completionPortForLaunch = NativeMethods.CreateIoCompletionPort(new IntPtr(-1), IntPtr.Zero, UIntPtr.Zero, 1);
-                    if (completionPortForLaunch == IntPtr.Zero)
+                    ownership.CompletionPort = NativeMethods.CreateIoCompletionPort(new IntPtr(-1), IntPtr.Zero, UIntPtr.Zero, 1);
+                    if (ownership.CompletionPort == IntPtr.Zero)
                         throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Job Object completion port creation failed.");
                     var completionAssociation = new NativeMethods.AssociateCompletionPortInformation
                     {
                         CompletionKey = (IntPtr)1,
-                        CompletionPort = completionPortForLaunch
+                        CompletionPort = ownership.CompletionPort
                     };
-                    if (!NativeMethods.SetInformationJobObject(jobForLaunch,
+                    if (!NativeMethods.SetInformationJobObject(ownership.Job,
                             NativeMethods.JobObjectAssociateCompletionPortInformation, ref completionAssociation,
                             (uint)Marshal.SizeOf<NativeMethods.AssociateCompletionPortInformation>()))
                         throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Job Object completion port association failed.");
                 },
                 () =>
                 {
-                    if (!NativeMethods.AssignProcessToJobObject(jobForLaunch, processForLaunch.hProcess))
+                    if (!NativeMethods.AssignProcessToJobObject(ownership.Job, ownership.Process.hProcess))
                         throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Worker could not be assigned to its Job Object.");
                 },
                 () =>
                 {
-                    if (NativeMethods.ResumeThread(processForLaunch.hThread) == uint.MaxValue)
+                    if (NativeMethods.ResumeThread(ownership.Process.hThread) == uint.MaxValue)
                         throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Worker thread could not be resumed.");
-                });
-            completionPort = completionPortForLaunch;
+                },
+                () => ReportWorkerLaunchCleanupFailures(CleanupFailedWorkerLaunch(ownership,
+                    TerminateJobForCleanup, TerminateProcessForCleanup, CloseHandleForCleanup)));
+            process = ownership.Process;
+            job = ownership.Job;
+            completionPort = ownership.CompletionPort;
         }
         catch
         {
-            completionPort = completionPortForLaunch;
-            if (job != IntPtr.Zero)
-            {
-                NativeMethods.TerminateJobObject(job, 1);
-                NativeMethods.CloseHandle(job);
-                job = IntPtr.Zero;
-            }
-            if (completionPort != IntPtr.Zero)
-            {
-                NativeMethods.CloseHandle(completionPort);
-                completionPort = IntPtr.Zero;
-            }
-            if (process.hProcess != IntPtr.Zero) NativeMethods.TerminateProcess(process.hProcess, 1);
-            if (process.hThread != IntPtr.Zero) NativeMethods.CloseHandle(process.hThread);
-            if (process.hProcess != IntPtr.Zero) NativeMethods.CloseHandle(process.hProcess);
+            ReportWorkerLaunchCleanupFailures(CleanupFailedWorkerLaunch(ownership,
+                TerminateJobForCleanup, TerminateProcessForCleanup, CloseHandleForCleanup));
             process = default;
+            job = IntPtr.Zero;
+            completionPort = IntPtr.Zero;
             throw;
         }
         finally
@@ -2006,6 +2183,33 @@ internal static class AppContainerWorker
             if (capsPtr != IntPtr.Zero) Marshal.FreeHGlobal(capsPtr);
             if (attributeListInitialized) NativeMethods.DeleteProcThreadAttributeList(list);
             Marshal.FreeHGlobal(list);
+        }
+    }
+
+    private static void TerminateJobForCleanup(IntPtr handle)
+    {
+        if (!NativeMethods.TerminateJobObject(handle, 1))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "TerminateJobObject failed during worker launch cleanup.");
+    }
+
+    private static void TerminateProcessForCleanup(IntPtr handle)
+    {
+        if (!NativeMethods.TerminateProcess(handle, 1))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "TerminateProcess failed during worker launch cleanup.");
+    }
+
+    private static void CloseHandleForCleanup(IntPtr handle)
+    {
+        if (!NativeMethods.CloseHandle(handle))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "CloseHandle failed during worker launch cleanup.");
+    }
+
+    private static void ReportWorkerLaunchCleanupFailures(IReadOnlyList<string> failures)
+    {
+        foreach (var failure in failures)
+        {
+            try { Console.Error.WriteLine("metadata-validator: worker launch cleanup failure: " + failure); }
+            catch { }
         }
     }
 

@@ -993,3 +993,7 @@ Puzzle Save/Load suite cases now carry only the exact snapshot restored and veri
 ## Stage 09.136 — reuse transform traversal scratch
 
 The cache retains a vector for the current parent chain and clears/reuses it for each resolution, avoiding fresh vector storage and per-entity `unordered_set` node allocation in the steady-state frame loop. A Brent cycle check preserves prompt rejection of malformed cycles with constant auxiliary memory; the entity-count bound remains as a second guard. Resolved matrix semantics and public signatures do not change. The retained scratch capacity is bounded by the deepest chain visited while this frame cache lives. Five Release/AppContainer + Job pairs improved 1,000-mesh preparation p95 by 11.9%; the 500-mesh p95 change was −2.1%, with a 9.4% p50 improvement. Full-frame p50 remained within measurement noise around VSync. See D417 and [09.136](reports/09.136-transform-resolver-scratch-reuse.md).
+
+## Stage 09.165 — partial Windows worker-launch cleanup
+
+If setup fails after acquiring some Windows worker resources, the supervisor clears recorded ownership and attempts each applicable cleanup independently. One cleanup failure does not block later Job, completion-port, process, or thread cleanup attempts. Test delegates exercise ordering and continuation; they do not simulate kernel/Win32 failures. See D448 and [09.165 report](reports/09.165-worker-launch-cleanup-failure-injection.md).

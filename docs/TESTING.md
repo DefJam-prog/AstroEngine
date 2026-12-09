@@ -4363,3 +4363,13 @@ ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --para
 ```
 
 Result: validator build succeeded; security integration passed **1/1 in 42.43 s**. Per-process child commit stopped at **520,093,696 bytes** and the Job peak was **533,151,744 bytes**. This measures a single fixture, does not impose an aggregate quota, and does not establish a peak budget for other operations. See [09.159 report](reports/09.159-windows-job-memory-peak.md) and D440.
+
+## 09.165 — Windows worker launch cleanup injection
+
+Run the offline Windows security integration:
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^runtime\.csharp_metadata_validator\.integration$"
+```
+
+The `--test-job-limit-policy` self-check requires 14/14 scenarios: empty/partial/full ownership, failures while creating/associating the completion port, assigning the process and resuming its thread, plus an injected failure for each of the six cleanup operations. It verifies all remaining cleanup actions are attempted and ownership is cleared. This validates the cleanup orchestration through delegates; it is not native Win32 fault injection.

@@ -4373,3 +4373,7 @@ ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --para
 ```
 
 The `--test-job-limit-policy` self-check requires 14/14 scenarios: empty/partial/full ownership, failures while creating/associating the completion port, assigning the process and resuming its thread, plus an injected failure for each of the six cleanup operations. It verifies all remaining cleanup actions are attempted and ownership is cleared. This validates the cleanup orchestration through delegates; it is not native Win32 fault injection.
+
+## 09.166 — startup and cleanup failure interaction
+
+The metadata validator integration requires `cleanupScenariosPassed == 18`. In addition to 09.165, four scenarios pair each startup failure (completion-port creation, association, process assignment, thread resume) with a cleanup failure. They assert the exact primary launch exception message, one separately captured cleanup error, all subsequent cleanup calls and cleared ownership. Run the focused Windows test with the 09.165 command; the full sequential Release regression log for this change is `build/07.2d-release-clean/09.166-stage09-full-ctest-serial.log`.

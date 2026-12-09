@@ -2437,3 +2437,7 @@ After `SetInformationJobObject`, query the same Job handle while the worker is s
 # D448 — Make partial worker-launch cleanup best-effort and fault-tested (Stage 09.165)
 
 When Windows worker creation advances only partway and a later setup step fails, clear the recorded ownership before cleanup to prevent double-close, then attempt termination/close operations for each acquired Job, completion port, process and thread handle even if an earlier operation fails. Keep cleanup diagnostics secondary to the original launch error. Test the production cleanup ordering with injected operation failures and injected startup failures; these delegates do not simulate kernel/Win32 failure modes. See [09.165 report](reports/09.165-worker-launch-cleanup-failure-injection.md).
+
+# D449 — Preserve the original launch error when cleanup also fails (Stage 09.166)
+
+If isolated worker startup fails and a cleanup operation fails during recovery, keep the launch failure as the primary diagnostic, record the cleanup failure separately, and continue the remaining cleanup attempts. Cover each startup stage with a matched injected cleanup failure. This does not claim that Windows kernel failures were injected. See [09.166 report](reports/09.166-cleanup-failure-preserves-launch-error.md).

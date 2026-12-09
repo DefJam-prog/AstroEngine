@@ -1598,3 +1598,7 @@ Accepted the measured Scene View candidate: one per-frame reusable parent-chain 
 ## Stage 09 continuation — 09.165 worker-launch cleanup
 
 The Windows AppContainer launch path now makes cleanup best-effort after partial acquisition and covers its ownership/order contract with injected startup and cleanup-operation failures. Focused security integration passed **1/1**; see [09.165 report](reports/09.165-worker-launch-cleanup-failure-injection.md). This closes only a local cleanup-test gap. The Stage 09 completion audit remains authoritative; do not treat 09.165 as Stage 09 completion. Cross-platform work remains deferred at the user's direction.
+
+## Stage 09 continuation — 09.166 preserve startup failure diagnostics
+
+Four combined fault-injection cases now verify the launch error remains the propagated exception when cleanup also fails, while all later cleanup operations are still attempted. Focused Windows security integration passed 1/1; complete sequential Release CTest passed 185/186 with one same-scale mixed-DPI skip. Stage 09 still has independent acceptance gaps; see [09.166 report](reports/09.166-cleanup-failure-preserves-launch-error.md).

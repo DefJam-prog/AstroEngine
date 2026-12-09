@@ -782,3 +782,7 @@ Scene View reuses the parent-chain scratch vector inside its per-frame world-tra
 ### Stage 09 continuation — Windows worker cleanup
 
 Substage 09.165 hardens cleanup when an isolated Windows C# worker fails during startup. The focused security integration covers 14 partial-ownership and injected-failure cases. This does not complete Stage 09; remaining acceptance gaps are tracked in [the completion audit](docs/reports/09-stage-completion-audit.md). Details: [09.165 report](docs/reports/09.165-worker-launch-cleanup-failure-injection.md).
+
+### Stage 09 continuation — startup error survives cleanup failures (09.166)
+
+The Windows C# worker security self-check now verifies that an injected cleanup failure does not replace the original launch failure and that later cleanup steps still run. It covers four combined startup/cleanup failure cases. Focused security integration passed 1/1; full sequential Windows Release CTest passed 185/186 with one same-scale mixed-DPI skip. Stage 09 remains open; see [09.166 report](docs/reports/09.166-cleanup-failure-preserves-launch-error.md).

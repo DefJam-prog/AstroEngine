@@ -84,8 +84,8 @@ try {
         $jobPolicy.Json.invalidPoliciesBlocked -eq 10 -and
         $jobPolicy.Json.expectedInvalidPoliciesBlocked -eq 10 -and
         $jobPolicy.Json.validCallbacksInOrder -eq $true -and
-        $jobPolicy.Json.cleanupScenariosPassed -eq 14 -and
-        $jobPolicy.Json.expectedCleanupScenarios -eq 14) 'Job Object gate accepted a mismatched policy, called worker launch callbacks in the wrong order, or failed partial-launch cleanup scenarios.'
+        $jobPolicy.Json.cleanupScenariosPassed -eq 18 -and
+        $jobPolicy.Json.expectedCleanupScenarios -eq 18) 'Job Object gate accepted a mismatched policy, called worker launch callbacks in the wrong order, or failed partial-launch cleanup scenarios.'
 
     $valid = Invoke-JsonProcess $dotnet (@($validator) + @('inspect', '--dotnet-root', $DotnetRoot, '--assembly', $fixtureDll, '--type', 'AstroEngine.Tests.Инспектор.ValidBinding'))
     Assert-True ($valid.ExitCode -eq 0 -and $valid.Json.status -eq 'ok') "Valid managed binding failed: $($valid.Stdout) $($valid.Stderr)"

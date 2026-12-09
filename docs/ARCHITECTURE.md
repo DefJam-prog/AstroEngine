@@ -997,3 +997,7 @@ The cache retains a vector for the current parent chain and clears/reuses it for
 ## Stage 09.165 — partial Windows worker-launch cleanup
 
 If setup fails after acquiring some Windows worker resources, the supervisor clears recorded ownership and attempts each applicable cleanup independently. One cleanup failure does not block later Job, completion-port, process, or thread cleanup attempts. Test delegates exercise ordering and continuation; they do not simulate kernel/Win32 failures. See D448 and [09.165 report](reports/09.165-worker-launch-cleanup-failure-injection.md).
+
+## Stage 09.166 — preserve the primary worker-launch error
+
+The worker launch gate is tested with a startup callback failure and a cleanup callback failure at the same time. It must attempt remaining cleanup actions and propagate the original startup exception message. Four combinations cover completion-port creation/association, process assignment and thread resume failures. This verifies internal orchestration using delegates, not native Win32 fault behavior. See D449 and [09.166 report](reports/09.166-cleanup-failure-preserves-launch-error.md).

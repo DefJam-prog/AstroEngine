@@ -199,7 +199,7 @@ internal static class Program
             expectedInvalidPoliciesBlocked = 10,
             validCallbacksInOrder,
             cleanupScenariosPassed,
-            expectedCleanupScenarios = 14
+            expectedCleanupScenarios = 18
         }, JsonOptions));
         return accepted ? 0 : 1;
     }
@@ -1470,7 +1470,7 @@ internal static class AppContainerWorker
                     JobMemoryLimit = (UIntPtr)JobMemoryLimitBytes
                 };
                 IReadOnlyList<string> startupCleanupFailures = Array.Empty<string>();
-                var startupFailureObserved = false;
+                string? observedStartupFailure = null;
                 try
                 {
                     StartWorkerAfterPolicyVerified(validPolicy,
@@ -1495,12 +1495,20 @@ internal static class AppContainerWorker
                         () => startupCleanupFailures = CleanupFailedWorkerLaunch(
                             ownership, terminateJob, terminateProcess, closeHandle));
                 }
-                catch (InvalidOperationException)
+                catch (InvalidOperationException exception)
                 {
-                    startupFailureObserved = true;
+                    observedStartupFailure = exception.Message;
                 }
                 failures = startupCleanupFailures;
-                if (!startupFailureObserved || startupCleanupFailures.Count != 0)
+                var expectedStartupFailure = injectedStartupFailure switch
+                {
+                    "create-port" => "Injected port creation failure.",
+                    "associate-port" => "Injected port association failure.",
+                    "assign" => "Injected process assignment failure.",
+                    "resume" => "Injected thread resume failure.",
+                    _ => null
+                };
+                if (!string.Equals(observedStartupFailure, expectedStartupFailure, StringComparison.Ordinal))
                     return false;
             }
 
@@ -1546,8 +1554,17 @@ internal static class AppContainerWorker
         })
             passed.Add(RunScenario(true, true, true, failure, null));
 
+        foreach (var (startupFailure, cleanupFailure) in new[]
+        {
+            ("create-port", "terminate-job"),
+            ("associate-port", "close-completion-port"),
+            ("assign", "terminate-process"),
+            ("resume", "close-thread")
+        })
+            passed.Add(RunScenario(true, true, false, cleanupFailure, startupFailure));
+
         scenariosPassed = passed.Count(result => result);
-        return passed.Count == 14 && scenariosPassed == 14;
+        return passed.Count == 18 && scenariosPassed == 18;
     }
 
     private static bool HasRequiredJobLimits(NativeMethods.ExtendedLimitInformation limits)

@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.163 test negative Job policy variants
+
+The validator's integration now runs the same policy predicate used before worker resume against a valid policy and 10 invalid variants: each required flag missing, active process limit ±1, per-process memory ±1 byte, and aggregate memory ±1 byte. The predicate accepted only the valid policy and rejected all 10 invalid variants. Focused security and C# Game Tester integrations passed **2/2**. This does not inject native query/set failures and does not expand platform coverage. See D444 and [09.163 report](reports/09.163-job-limit-policy-negative-tests.md). Stage 09 remains open; Stage 10 was not started.
+
 ## Stage 09 continuation — 09.162 fail closed before starting the AppContainer worker
 
 After configuring a Job Object and before assigning/resuming the worker, the trusted launcher reads the active limits back and checks all required flags plus exact values: 8 concurrent processes, 512 MiB per process, 768 MiB per Job, and kill-on-close. A query failure or mismatch terminates the suspended process and rejects launch. The native integration also checks the limit values on the live Job. Release build succeeded with zero warnings/errors; full Windows Release CTest passed **185/186** with zero failures and one expected same-scale mixed-DPI skip in **365.51 s**; focused security and C# Game Tester integrations passed **2/2**. See D443 and [09.162 report](reports/09.162-windows-job-limits-fail-closed.md). Stage 09 remains open; Stage 10 was not started.

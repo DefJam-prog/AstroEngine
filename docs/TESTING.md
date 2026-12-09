@@ -1,5 +1,15 @@
 # Проверки и критерии готовности функций
 
+## 09.163 — negative policy checks for the Windows worker Job
+
+`runtime.csharp_metadata_validator.integration` runs the validator's built-in policy self-check before its AppContainer probe. A correct policy must pass; removing each of the four required flags or changing any of the three exact resource limits must fail (10 invalid variants total). The existing native integration then checks the real configured Job and worker behavior.
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^(runtime\.csharp_metadata_validator\.integration|ai\.csharp_game_test_suite\.integration)$'
+```
+
+Focused Windows Release CTest passed **2/2 in 45.63 s**. This does not inject failures from `SetInformationJobObject` or `QueryInformationJobObject`; the production read-back/mismatch cleanup path remains guarded by code inspection and prior successful-path tests. See [09.163 report](reports/09.163-job-limit-policy-negative-tests.md).
+
 ## 09.162 — fail-closed read-back before worker launch
 
 The AppContainer launcher must query the Job Object after `SetInformationJobObject`, while the worker is still suspended, and require `KILL_ON_JOB_CLOSE`, `JOB_OBJECT_LIMIT_ACTIVE_PROCESS`, `JOB_OBJECT_LIMIT_PROCESS_MEMORY`, and `JOB_OBJECT_LIMIT_JOB_MEMORY` with exact values 8, 512 MiB, and 768 MiB. If the read-back fails or differs, launch must fail before assignment and `ResumeThread`. The native security integration independently verifies the same values through the supervisor after the worker finishes.

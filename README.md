@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — reject every mismatched worker Job policy (09.163)
+
+Added an integration self-check for the same predicate that gates AppContainer worker resume. It accepts the exact required policy and rejects 10 variants: each required flag omitted, process count ±1, and per-process/aggregate memory limits ±1 byte. The existing security integration and C# Game Tester passed **2/2**; the complete Release regression is recorded in [09.163 report](docs/reports/09.163-job-limit-policy-negative-tests.md). This tests the policy predicate, not injected Windows API failures or other operating systems. See D444. Stage 09 remains open; Stage 10 was not started.
+
 ## Stage 09 continuation — fail closed before worker launch (09.162)
 
 Before assigning or resuming an AppContainer worker, the supervisor now reads back and verifies the active Job Object policy: kill-on-close, 8 active processes, 512 MiB per process, and 768 MiB aggregate. Any missing flag or unexpected value aborts the launch. The Windows Release build succeeded with zero warnings/errors; focused security and C# Game Tester integrations passed **2/2**. Full Windows Release CTest passed **185/186** with zero failures and one expected same-scale mixed-DPI skip. See D443 and [09.162 report](docs/reports/09.162-windows-job-limits-fail-closed.md).

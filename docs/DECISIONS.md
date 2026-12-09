@@ -1,5 +1,9 @@
 # Журнал решений
 
+# D444 — Exercise rejected Windows worker Job policies before launch (Stage 09.163)
+
+Test `HasRequiredJobLimits`, the exact predicate used after `QueryInformationJobObject` and before Job assignment/resume, with one valid policy and ten invalid policies: omit each of the four required flags individually, vary the active-process count by ±1, and vary per-process and aggregate memory limits by ±1 byte. Keep the validation pure and do not add a production fault-injection switch for Windows API failures. The validator integration passed the self-check and existing native worker probe; this proves the predicate rejects these constructed mismatches, not that Win32 APIs can be fault-injected or that all launch cleanup branches were exercised. See [09.163 report](reports/09.163-job-limit-policy-negative-tests.md).
+
 # D414 — execute both sides of native benchmark pairs only through the fixed sandbox (09.134)
 
 The optimization pair runner must never launch a baseline or candidate Editor executable directly, including as a screenshot comparator. Route both fixed `--benchmark-3d` runs through the existing no-capability AppContainer + Job supervisor, and only register that CTest when the local C# validator/runtime are configured. Export only the four supervisor-validated TGA captures, only to a caller-created empty directory, with `CreateNew` and cleanup of partial outputs. Keep evidence under `build/`; compare normalized pixels in the trusted PowerShell runner rather than invoking candidate code again. A self-pair proves the route and report contract, not arbitrary native isolation, producer authenticity, or candidate benefit. See [09.134 report](reports/09.134-sandboxed-native-benchmark-pairs.md).

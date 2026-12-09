@@ -39,6 +39,8 @@ internal static class Program
                 return RunGraphicsTimeoutProbe(args);
             if (args.Length > 0 && args[0] == "--native-process-probe")
                 return RunNativeProcessProbe(args);
+            if (args.Length > 0 && args[0] == "--test-job-limit-policy")
+                return RunJobLimitPolicySelfTest(args);
             if (args.Length > 0 && args[0] == "--native-editor-benchmark")
                 return RunNativeEditorBenchmark(args);
             if (args.Length > 0 && args[0] == "game-test")
@@ -173,6 +175,27 @@ internal static class Program
         var result = AppContainerWorker.NativeProcessProbe(args[2], args[4], args[6], port);
         Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
         return result.Status == "ok" ? 0 : 1;
+    }
+
+    private static int RunJobLimitPolicySelfTest(string[] args)
+    {
+        if (args.Length != 1)
+        {
+            PrintUsage();
+            return 2;
+        }
+        if (!OperatingSystem.IsWindows())
+            return 1;
+
+        var accepted = AppContainerWorker.JobLimitPolicySelfTest(out var rejectedInvalidPolicies);
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            status = accepted ? "ok" : "error",
+            validPolicyAccepted = accepted,
+            rejectedInvalidPolicies,
+            expectedInvalidPolicies = 10
+        }, JsonOptions));
+        return accepted ? 0 : 1;
     }
 
     private static int RunNativeEditorBenchmark(string[] args)
@@ -1228,6 +1251,68 @@ internal static class AppContainerWorker
     private const uint JobMemoryLimitBytes = 768u * 1024u * 1024u;
     private const uint ActiveProcessLimit = 8;
     private const long MaxManagedDependencyAssemblyBytes = 64L * 1024 * 1024;
+
+    internal static bool JobLimitPolicySelfTest(out int rejectedInvalidPolicies)
+    {
+        const uint requiredFlags = NativeMethods.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            | NativeMethods.JOB_OBJECT_LIMIT_PROCESS_MEMORY
+            | NativeMethods.JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+            | NativeMethods.JOB_OBJECT_LIMIT_JOB_MEMORY;
+        var valid = new NativeMethods.ExtendedLimitInformation
+        {
+            BasicLimitInformation = new NativeMethods.BasicLimitInformation
+            {
+                LimitFlags = requiredFlags,
+                ActiveProcessLimit = ActiveProcessLimit
+            },
+            ProcessMemoryLimit = (UIntPtr)ProcessMemoryLimitBytes,
+            JobMemoryLimit = (UIntPtr)JobMemoryLimitBytes
+        };
+
+        rejectedInvalidPolicies = 0;
+        if (!HasRequiredJobLimits(valid))
+            return false;
+
+        foreach (var flag in new[]
+        {
+            NativeMethods.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            NativeMethods.JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+            NativeMethods.JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+            NativeMethods.JOB_OBJECT_LIMIT_JOB_MEMORY
+        })
+        {
+            var candidate = valid;
+            var basic = candidate.BasicLimitInformation;
+            basic.LimitFlags &= ~flag;
+            candidate.BasicLimitInformation = basic;
+            if (!HasRequiredJobLimits(candidate)) rejectedInvalidPolicies++;
+        }
+
+        foreach (var processCount in new[] { ActiveProcessLimit - 1, ActiveProcessLimit + 1 })
+        {
+            var candidate = valid;
+            var basic = candidate.BasicLimitInformation;
+            basic.ActiveProcessLimit = processCount;
+            candidate.BasicLimitInformation = basic;
+            if (!HasRequiredJobLimits(candidate)) rejectedInvalidPolicies++;
+        }
+
+        foreach (var processMemory in new[] { ProcessMemoryLimitBytes - 1, ProcessMemoryLimitBytes + 1 })
+        {
+            var candidate = valid;
+            candidate.ProcessMemoryLimit = (UIntPtr)processMemory;
+            if (!HasRequiredJobLimits(candidate)) rejectedInvalidPolicies++;
+        }
+
+        foreach (var jobMemory in new[] { JobMemoryLimitBytes - 1, JobMemoryLimitBytes + 1 })
+        {
+            var candidate = valid;
+            candidate.JobMemoryLimit = (UIntPtr)jobMemory;
+            if (!HasRequiredJobLimits(candidate)) rejectedInvalidPolicies++;
+        }
+
+        return rejectedInvalidPolicies == 10;
+    }
 
     private static bool HasRequiredJobLimits(NativeMethods.ExtendedLimitInformation limits)
     {

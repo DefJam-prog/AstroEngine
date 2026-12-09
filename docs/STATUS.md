@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.163 negative coverage for worker Job policy
+
+The C# metadata-validator integration exercises the actual pre-resume Job-policy predicate with one valid and 10 invalid policies. It rejects every missing required flag and ±1 deviation in process count and both memory ceilings. Focused Windows Release security and C# Game Tester integrations passed **2/2** in **45.63 s**; the validator built with zero warnings/errors. Full Release CTest passed **185, failed 0, skipped 1 of 186 in 363.97 s**. The mixed-DPI test skipped because attached displays share one scale. Native API fault injection remains untested. See D444 and [09.163 report](reports/09.163-job-limit-policy-negative-tests.md). Stage 09 remains open; Stage 10 has not started.
+
 ## Stage 09 continuation — 09.162 verify resource limits before worker launch
 
 The launcher now reads back the new Job Object's active limit flags and values before assigning or resuming the AppContainer worker. It requires kill-on-close, 8 active processes, 512 MiB per process, and 768 MiB aggregate; any mismatch exits before worker code runs. Release build succeeded with zero warnings/errors; full Windows Release CTest passed **185/186** with zero failures and one expected same-scale mixed-DPI skip in **365.51 s**. Focused security and C# Game Tester integrations passed **2/2**. See D443 and [09.162 report](reports/09.162-windows-job-limits-fail-closed.md). Stage 09 remains open; Stage 10 has not started.

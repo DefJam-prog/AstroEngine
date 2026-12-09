@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.164 prove invalid Job policy blocks worker launch callbacks
+
+The production launch path now passes completion-port preparation/association, process assignment, and thread resume through a single policy gate. The integration self-check requires the valid policy to call those actions in order and each of 10 invalid policies to call none of them. Focused Release security and C# Game Tester tests passed **2/2**. This verifies the pre-launch control flow without calling Windows APIs in the self-check; native API error/cleanup injection remains outstanding. See D445 and [09.164 report](reports/09.164-worker-launch-policy-gate.md). Stage 09 remains open; Stage 10 was not started.
+
 ## Stage 09 continuation — 09.163 test negative Job policy variants
 
 The validator's integration now runs the same policy predicate used before worker resume against a valid policy and 10 invalid variants: each required flag missing, active process limit ±1, per-process memory ±1 byte, and aggregate memory ±1 byte. The predicate accepted only the valid policy and rejected all 10 invalid variants. Focused security and C# Game Tester integrations passed **2/2**. This does not inject native query/set failures and does not expand platform coverage. See D444 and [09.163 report](reports/09.163-job-limit-policy-negative-tests.md). Stage 09 remains open; Stage 10 was not started.

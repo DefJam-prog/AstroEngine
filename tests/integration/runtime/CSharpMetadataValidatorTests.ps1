@@ -80,7 +80,10 @@ try {
     Assert-True ($jobPolicy.ExitCode -eq 0 -and $jobPolicy.Json.status -eq 'ok' -and
         $jobPolicy.Json.validPolicyAccepted -eq $true -and
         $jobPolicy.Json.rejectedInvalidPolicies -eq 10 -and
-        $jobPolicy.Json.expectedInvalidPolicies -eq 10) 'Job Object policy predicate accepted a mismatched flag or resource limit.'
+        $jobPolicy.Json.expectedInvalidPolicies -eq 10 -and
+        $jobPolicy.Json.invalidPoliciesBlocked -eq 10 -and
+        $jobPolicy.Json.expectedInvalidPoliciesBlocked -eq 10 -and
+        $jobPolicy.Json.validCallbacksInOrder -eq $true) 'Job Object gate accepted a mismatched policy or called worker launch callbacks in the wrong order.'
 
     $valid = Invoke-JsonProcess $dotnet (@($validator) + @('inspect', '--dotnet-root', $DotnetRoot, '--assembly', $fixtureDll, '--type', 'AstroEngine.Tests.Инспектор.ValidBinding'))
     Assert-True ($valid.ExitCode -eq 0 -and $valid.Json.status -eq 'ok') "Valid managed binding failed: $($valid.Stdout) $($valid.Stderr)"

@@ -187,13 +187,17 @@ internal static class Program
         if (!OperatingSystem.IsWindows())
             return 1;
 
-        var accepted = AppContainerWorker.JobLimitPolicySelfTest(out var rejectedInvalidPolicies);
+        var accepted = AppContainerWorker.JobLimitPolicySelfTest(out var rejectedInvalidPolicies,
+            out var invalidPoliciesBlocked, out var validCallbacksInOrder);
         Console.WriteLine(JsonSerializer.Serialize(new
         {
             status = accepted ? "ok" : "error",
             validPolicyAccepted = accepted,
             rejectedInvalidPolicies,
-            expectedInvalidPolicies = 10
+            expectedInvalidPolicies = 10,
+            invalidPoliciesBlocked,
+            expectedInvalidPoliciesBlocked = 10,
+            validCallbacksInOrder
         }, JsonOptions));
         return accepted ? 0 : 1;
     }
@@ -1252,7 +1256,8 @@ internal static class AppContainerWorker
     private const uint ActiveProcessLimit = 8;
     private const long MaxManagedDependencyAssemblyBytes = 64L * 1024 * 1024;
 
-    internal static bool JobLimitPolicySelfTest(out int rejectedInvalidPolicies)
+    internal static bool JobLimitPolicySelfTest(out int rejectedInvalidPolicies,
+        out int invalidPoliciesBlocked, out bool validCallbacksInOrder)
     {
         const uint requiredFlags = NativeMethods.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
             | NativeMethods.JOB_OBJECT_LIMIT_PROCESS_MEMORY
@@ -1270,9 +1275,20 @@ internal static class AppContainerWorker
         };
 
         rejectedInvalidPolicies = 0;
+        invalidPoliciesBlocked = 0;
+        validCallbacksInOrder = false;
         if (!HasRequiredJobLimits(valid))
             return false;
 
+        var validCallbackOrder = new List<string>(3);
+        StartWorkerAfterPolicyVerified(valid,
+            () => validCallbackOrder.Add("prepare"),
+            () => validCallbackOrder.Add("assign"),
+            () => validCallbackOrder.Add("resume"));
+        validCallbacksInOrder = validCallbackOrder.SequenceEqual(
+            new[] { "prepare", "assign", "resume" }, StringComparer.Ordinal);
+
+        var invalidPolicies = new List<NativeMethods.ExtendedLimitInformation>(10);
         foreach (var flag in new[]
         {
             NativeMethods.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -1285,7 +1301,7 @@ internal static class AppContainerWorker
             var basic = candidate.BasicLimitInformation;
             basic.LimitFlags &= ~flag;
             candidate.BasicLimitInformation = basic;
-            if (!HasRequiredJobLimits(candidate)) rejectedInvalidPolicies++;
+            invalidPolicies.Add(candidate);
         }
 
         foreach (var processCount in new[] { ActiveProcessLimit - 1, ActiveProcessLimit + 1 })
@@ -1294,24 +1310,56 @@ internal static class AppContainerWorker
             var basic = candidate.BasicLimitInformation;
             basic.ActiveProcessLimit = processCount;
             candidate.BasicLimitInformation = basic;
-            if (!HasRequiredJobLimits(candidate)) rejectedInvalidPolicies++;
+            invalidPolicies.Add(candidate);
         }
 
         foreach (var processMemory in new[] { ProcessMemoryLimitBytes - 1, ProcessMemoryLimitBytes + 1 })
         {
             var candidate = valid;
             candidate.ProcessMemoryLimit = (UIntPtr)processMemory;
-            if (!HasRequiredJobLimits(candidate)) rejectedInvalidPolicies++;
+            invalidPolicies.Add(candidate);
         }
 
         foreach (var jobMemory in new[] { JobMemoryLimitBytes - 1, JobMemoryLimitBytes + 1 })
         {
             var candidate = valid;
             candidate.JobMemoryLimit = (UIntPtr)jobMemory;
-            if (!HasRequiredJobLimits(candidate)) rejectedInvalidPolicies++;
+            invalidPolicies.Add(candidate);
         }
 
-        return rejectedInvalidPolicies == 10;
+        foreach (var invalid in invalidPolicies)
+        {
+            if (!HasRequiredJobLimits(invalid)) rejectedInvalidPolicies++;
+            var preparationCalled = false;
+            var assignmentCalled = false;
+            var resumeCalled = false;
+            try
+            {
+                StartWorkerAfterPolicyVerified(invalid,
+                    () => preparationCalled = true,
+                    () => assignmentCalled = true,
+                    () => resumeCalled = true);
+            }
+            catch (InvalidOperationException)
+            {
+                if (!preparationCalled && !assignmentCalled && !resumeCalled) invalidPoliciesBlocked++;
+            }
+        }
+
+        return rejectedInvalidPolicies == 10
+            && invalidPoliciesBlocked == 10
+            && validCallbacksInOrder;
+    }
+
+    private static void StartWorkerAfterPolicyVerified(NativeMethods.ExtendedLimitInformation limits,
+        Action prepareLaunch, Action assignProcess, Action resumeThread)
+    {
+        if (!HasRequiredJobLimits(limits))
+            throw new InvalidOperationException(
+                "Job Object resource limits did not match the required process count and memory ceilings.");
+        prepareLaunch();
+        assignProcess();
+        resumeThread();
     }
 
     private static bool HasRequiredJobLimits(NativeMethods.ExtendedLimitInformation limits)
@@ -1845,6 +1893,9 @@ internal static class AppContainerWorker
         process = default;
         job = IntPtr.Zero;
         completionPort = IntPtr.Zero;
+        var jobForLaunch = IntPtr.Zero;
+        var processForLaunch = default(NativeMethods.ProcessInformation);
+        var completionPortForLaunch = IntPtr.Zero;
         var size = IntPtr.Zero;
         NativeMethods.InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
         if (size == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Attribute-list sizing failed.");
@@ -1876,9 +1927,11 @@ internal static class AppContainerWorker
                 throw new System.ComponentModel.Win32Exception(error, "AppContainer worker creation failed (" + error + "): "
                     + new System.ComponentModel.Win32Exception(error).Message);
             }
+            processForLaunch = process;
 
             job = NativeMethods.CreateJobObjectW(IntPtr.Zero, null);
             if (job == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Job Object creation failed.");
+            jobForLaunch = job;
             var limits = new NativeMethods.ExtendedLimitInformation
             {
                 BasicLimitInformation = new NativeMethods.BasicLimitInformation
@@ -1900,28 +1953,37 @@ internal static class AppContainerWorker
                     ref actualLimits, (uint)Marshal.SizeOf<NativeMethods.ExtendedLimitInformation>(), out _))
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),
                     "Job Object limits could not be read back before worker launch.");
-            if (!HasRequiredJobLimits(actualLimits))
-                throw new InvalidOperationException(
-                    "Job Object resource limits did not match the required process count and memory ceilings.");
-            completionPort = NativeMethods.CreateIoCompletionPort(new IntPtr(-1), IntPtr.Zero, UIntPtr.Zero, 1);
-            if (completionPort == IntPtr.Zero)
-                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Job Object completion port creation failed.");
-            var completionAssociation = new NativeMethods.AssociateCompletionPortInformation
-            {
-                CompletionKey = (IntPtr)1,
-                CompletionPort = completionPort
-            };
-            if (!NativeMethods.SetInformationJobObject(job,
-                    NativeMethods.JobObjectAssociateCompletionPortInformation, ref completionAssociation,
-                    (uint)Marshal.SizeOf<NativeMethods.AssociateCompletionPortInformation>()))
-                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Job Object completion port association failed.");
-            if (!NativeMethods.AssignProcessToJobObject(job, process.hProcess))
-                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Worker could not be assigned to its Job Object.");
-            if (NativeMethods.ResumeThread(process.hThread) == uint.MaxValue)
-                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Worker thread could not be resumed.");
+            StartWorkerAfterPolicyVerified(actualLimits,
+                () =>
+                {
+                    completionPortForLaunch = NativeMethods.CreateIoCompletionPort(new IntPtr(-1), IntPtr.Zero, UIntPtr.Zero, 1);
+                    if (completionPortForLaunch == IntPtr.Zero)
+                        throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Job Object completion port creation failed.");
+                    var completionAssociation = new NativeMethods.AssociateCompletionPortInformation
+                    {
+                        CompletionKey = (IntPtr)1,
+                        CompletionPort = completionPortForLaunch
+                    };
+                    if (!NativeMethods.SetInformationJobObject(jobForLaunch,
+                            NativeMethods.JobObjectAssociateCompletionPortInformation, ref completionAssociation,
+                            (uint)Marshal.SizeOf<NativeMethods.AssociateCompletionPortInformation>()))
+                        throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Job Object completion port association failed.");
+                },
+                () =>
+                {
+                    if (!NativeMethods.AssignProcessToJobObject(jobForLaunch, processForLaunch.hProcess))
+                        throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Worker could not be assigned to its Job Object.");
+                },
+                () =>
+                {
+                    if (NativeMethods.ResumeThread(processForLaunch.hThread) == uint.MaxValue)
+                        throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Worker thread could not be resumed.");
+                });
+            completionPort = completionPortForLaunch;
         }
         catch
         {
+            completionPort = completionPortForLaunch;
             if (job != IntPtr.Zero)
             {
                 NativeMethods.TerminateJobObject(job, 1);

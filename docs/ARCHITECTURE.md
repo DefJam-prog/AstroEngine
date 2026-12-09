@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.164 — gate worker preparation and resume on verified Job limits
+
+The AppContainer launcher now routes its post-query sequence through one internal gate: the complete Job policy must match before the completion port is created/associated, the process is assigned to the Job, or the suspended thread is resumed. The security self-check passes callback actions for these three stages and verifies all are blocked for each invalid policy and ordered correctly for the valid policy. The surrounding native cleanup remains responsible for Job, process, thread, and completion-port handles if a callback throws. This test does not synthesize Win32 API failures or prove kernel handle cleanup. See D445 and [09.164 report](reports/09.164-worker-launch-policy-gate.md).
+
 ## Stage 09.162 — fail closed on Job limit read-back
 
 The trusted AppContainer supervisor now queries the just-configured Job Object before associating the completion port, assigning the worker, or resuming its suspended thread. It requires the complete `KILL_ON_JOB_CLOSE`, active-process, per-process-memory, and job-memory flags plus exact values of 8 processes, 512 MiB per process, and 768 MiB per Job. Query failure or any mismatch throws and terminates/closes the suspended process and Job; user code cannot start under a partially applied policy. The native integration verifies those same values from the completed worker Job. See D443 and [09.162 report](reports/09.162-windows-job-limits-fail-closed.md).

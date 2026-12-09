@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.164 verify invalid policies block worker startup
+
+The AppContainer launcher's policy gate now controls completion-port preparation, Job assignment, and resume of the suspended worker. Its self-check confirms correct-policy ordering and zero callbacks for **10/10** invalid policies. Release metadata-validator build succeeded with zero warnings/errors; focused security and C# Game Tester CTest passed **2/2 in 42.12 s**. Full Windows x64 Release CTest passed **185, failed 0, skipped 1 of 186 in 370.46 s**. The mixed-DPI smoke skipped because attached displays share one scale. This does not inject native API failures or independently test handle cleanup. See D445 and [09.164 report](reports/09.164-worker-launch-policy-gate.md). Stage 09 remains open; Stage 10 has not started.
+
 ## Stage 09 continuation — 09.163 negative coverage for worker Job policy
 
 The C# metadata-validator integration exercises the actual pre-resume Job-policy predicate with one valid and 10 invalid policies. It rejects every missing required flag and ±1 deviation in process count and both memory ceilings. Focused Windows Release security and C# Game Tester integrations passed **2/2** in **45.63 s**; the validator built with zero warnings/errors. Full Release CTest passed **185, failed 0, skipped 1 of 186 in 363.97 s**. The mixed-DPI test skipped because attached displays share one scale. Native API fault injection remains untested. See D444 and [09.163 report](reports/09.163-job-limit-policy-negative-tests.md). Stage 09 remains open; Stage 10 has not started.

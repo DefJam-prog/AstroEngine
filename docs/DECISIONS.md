@@ -1,5 +1,9 @@
 # Журнал решений
 
+# D445 — Gate all worker-start actions on the verified Job policy (Stage 09.164)
+
+Route the post-read-back startup steps through one policy gate: completion-port creation/association, process-to-Job assignment, then thread resume. The gate must reject a mismatched policy before invoking any callback. Keep Windows API calls out of the self-check: callbacks record control flow, while production callbacks perform the real Win32 calls. The integration requires the valid sequence and no callback for each of ten invalid policies. This verifies ordering only; it does not simulate native failures or verify handle cleanup after a failed Win32 call. See [09.164 report](reports/09.164-worker-launch-policy-gate.md).
+
 # D444 — Exercise rejected Windows worker Job policies before launch (Stage 09.163)
 
 Test `HasRequiredJobLimits`, the exact predicate used after `QueryInformationJobObject` and before Job assignment/resume, with one valid policy and ten invalid policies: omit each of the four required flags individually, vary the active-process count by ±1, and vary per-process and aggregate memory limits by ±1 byte. Keep the validation pure and do not add a production fault-injection switch for Windows API failures. The validator integration passed the self-check and existing native worker probe; this proves the predicate rejects these constructed mismatches, not that Win32 APIs can be fault-injected or that all launch cleanup branches were exercised. See [09.163 report](reports/09.163-job-limit-policy-negative-tests.md).

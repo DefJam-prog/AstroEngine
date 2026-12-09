@@ -1,5 +1,15 @@
 # Проверки и критерии готовности функций
 
+## 09.164 — worker startup gate ordering
+
+The self-check invokes the same gate used by production with callback recorders. For a valid policy, expected order is `prepare`, `assign`, `resume`; for each invalid Job flag/value variant, the expected callback count is zero. The test makes no Win32 calls and does not claim native error/cleanup coverage.
+
+```powershell
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^(runtime\.csharp_metadata_validator\.integration|ai\.csharp_game_test_suite\.integration)$'
+```
+
+Focused Windows Release CTest passed **2/2 in 42.12 s**. See [09.164 report](reports/09.164-worker-launch-policy-gate.md).
+
 ## 09.163 — negative policy checks for the Windows worker Job
 
 `runtime.csharp_metadata_validator.integration` runs the validator's built-in policy self-check before its AppContainer probe. A correct policy must pass; removing each of the four required flags or changing any of the three exact resource limits must fail (10 invalid variants total). The existing native integration then checks the real configured Job and worker behavior.

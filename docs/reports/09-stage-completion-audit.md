@@ -457,3 +457,9 @@ Read-only search of the checkout and sibling `Desktop\\gpt` projects found only 
 ## 09.163 audit addendum — negative Job policy predicate coverage
 
 The validator's integration now tests the exact policy predicate used before worker assignment/resume. One valid policy is accepted; ten constructed variants are rejected (each required flag missing, process count ±1, and each memory ceiling ±1 byte). Focused security/C# Game Tester CTest passed **2/2 in 45.63 s**; full Windows x64 Release CTest passed **185, failed 0, skipped 1 of 186 in 363.97 s**. The mixed-DPI smoke skipped because attached displays shared one scale. This does not inject failures from Win32 set/query APIs or exercise native launch cleanup after read-back mismatch. Stage 09 remains incomplete for the broader blockers above; Stage 10 was not started. See D444 and [09.163 report](09.163-job-limit-policy-negative-tests.md).
+
+## 09.164 audit addendum — policy gate blocks startup callbacks
+
+The production C# worker path now routes completion-port preparation/association, process assignment, and thread resume through one policy gate. Integration self-checks reject all ten invalid flag/value variants before any callback and verify the valid sequence. Focused security and C# Game Tester CTest passed **2/2 in 42.12 s**. Full Release CTest is recorded in the [09.164 report](09.164-worker-launch-policy-gate.md). The callback model does not inject native Win32 failures or verify OS handle cleanup. Stage 09 remains open; Stage 10 was not started.
+
+Final Windows x64 Release regression: **185 passed, 0 failed, 1 skipped of 186 in 370.46 s**; the only skip was the same-scale mixed-DPI smoke. Full log: `build/07.2d-release-clean/09.164-full-ctest.log`.

@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — fail closed before worker launch (09.162)
+
+Before assigning or resuming an AppContainer worker, the supervisor now reads back and verifies the active Job Object policy: kill-on-close, 8 active processes, 512 MiB per process, and 768 MiB aggregate. Any missing flag or unexpected value aborts the launch. The Windows Release build succeeded with zero warnings/errors; focused security and C# Game Tester integrations passed **2/2**. Full Windows Release CTest passed **185/186** with zero failures and one expected same-scale mixed-DPI skip. See D443 and [09.162 report](docs/reports/09.162-windows-job-limits-fail-closed.md).
+
 ## Stage 09 continuation — verify the Windows Job memory-limit signal (09.161)
 
 The AppContainer supervisor now reads back the configured Job Object limit and monitors its completion port for `JOB_OBJECT_MSG_JOB_MEMORY_LIMIT` during the aggregate-memory denial probe. Windows 11 read back **805,306,368 bytes (768 MiB)**, denied at 752 MiB of explicit concurrent allocations, and emitted the Job memory-limit event. Event delivery is treated as supplemental evidence because Windows does not guarantee delivery of ordinary Job completion messages; the test's required checks are the read-back limit and allocation denial. Full Windows Release CTest passed **185/186**, with no failures and one expected same-scale mixed-DPI skip. See D442 and [09.161 report](docs/reports/09.161-windows-job-memory-event.md).

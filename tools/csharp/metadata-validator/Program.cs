@@ -711,7 +711,8 @@ internal static class Program
             Diagnostics: ["Fixed native test child inherited AppContainer and Job restrictions; file/network/per-process/aggregate-memory/active-process denials and child timeout were verified."],
             NativeProcessProbe: new NativeProcessProbeResult(true, true, true, true,
                 true, committedBytes, true, childCount, true, aggregateParentBytes, aggregateChildBytes,
-                aggregateDenialErrorCode, false, 0, 0, hang.MarkerObserved, hang.TimedOut, hang.Terminated));
+                aggregateDenialErrorCode, false, 0, 0, false, 0, 0,
+                hang.MarkerObserved, hang.TimedOut, hang.Terminated));
     }
 
     [SupportedOSPlatform("windows")]
@@ -1206,6 +1207,8 @@ internal sealed record NativeProcessProbeResult(bool AppContainer, bool Job, boo
     bool ActiveProcessLimitEnforced, ulong ChildrenStartedBeforeDenial,
     bool AggregateMemoryLimitEnforced, ulong AggregateParentCommittedBytes,
     ulong AggregateChildCommittedBytes, uint AggregateDenialError,
+    bool RequiredJobLimitsVerified, ulong ConfiguredProcessMemoryLimitBytes,
+    uint ConfiguredActiveProcessLimit,
     bool JobMemoryLimitNotificationObserved, ulong ConfiguredJobMemoryLimitBytes,
     ulong PeakJobCommitBytes,
     bool HangMarkerObserved, bool TimedOut, bool ChildTerminated);
@@ -1225,6 +1228,18 @@ internal static class AppContainerWorker
     private const uint JobMemoryLimitBytes = 768u * 1024u * 1024u;
     private const uint ActiveProcessLimit = 8;
     private const long MaxManagedDependencyAssemblyBytes = 64L * 1024 * 1024;
+
+    private static bool HasRequiredJobLimits(NativeMethods.ExtendedLimitInformation limits)
+    {
+        const uint requiredFlags = NativeMethods.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            | NativeMethods.JOB_OBJECT_LIMIT_PROCESS_MEMORY
+            | NativeMethods.JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+            | NativeMethods.JOB_OBJECT_LIMIT_JOB_MEMORY;
+        return (limits.BasicLimitInformation.LimitFlags & requiredFlags) == requiredFlags
+            && limits.BasicLimitInformation.ActiveProcessLimit == ActiveProcessLimit
+            && limits.ProcessMemoryLimit.ToUInt64() == ProcessMemoryLimitBytes
+            && limits.JobMemoryLimit.ToUInt64() == JobMemoryLimitBytes;
+    }
 
     internal static Program.WorkerResponse RunGameTest(string dotnetRoot, string workerPath,
         string assemblyPath, string runtimeConfigPath, string scenePath, string typeName,
@@ -1680,6 +1695,9 @@ internal static class AppContainerWorker
                 {
                     NativeProcessProbe = nativeProbe with
                     {
+                        RequiredJobLimitsVerified = HasRequiredJobLimits(jobLimits),
+                        ConfiguredProcessMemoryLimitBytes = jobLimits.ProcessMemoryLimit.ToUInt64(),
+                        ConfiguredActiveProcessLimit = jobLimits.BasicLimitInformation.ActiveProcessLimit,
                         JobMemoryLimitNotificationObserved = ReadJobMemoryLimitNotification(jobCompletionPort),
                         ConfiguredJobMemoryLimitBytes = (jobLimits.BasicLimitInformation.LimitFlags
                             & NativeMethods.JOB_OBJECT_LIMIT_JOB_MEMORY) != 0
@@ -1792,6 +1810,14 @@ internal static class AppContainerWorker
             if (!NativeMethods.SetInformationJobObject(job, NativeMethods.JobObjectExtendedLimitInformation, ref limits,
                 (uint)Marshal.SizeOf<NativeMethods.ExtendedLimitInformation>()))
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Job Object limits failed.");
+            var actualLimits = new NativeMethods.ExtendedLimitInformation();
+            if (!NativeMethods.QueryInformationJobObject(job, NativeMethods.JobObjectExtendedLimitInformation,
+                    ref actualLimits, (uint)Marshal.SizeOf<NativeMethods.ExtendedLimitInformation>(), out _))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),
+                    "Job Object limits could not be read back before worker launch.");
+            if (!HasRequiredJobLimits(actualLimits))
+                throw new InvalidOperationException(
+                    "Job Object resource limits did not match the required process count and memory ceilings.");
             completionPort = NativeMethods.CreateIoCompletionPort(new IntPtr(-1), IntPtr.Zero, UIntPtr.Zero, 1);
             if (completionPort == IntPtr.Zero)
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Job Object completion port creation failed.");

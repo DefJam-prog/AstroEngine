@@ -59,6 +59,8 @@ Stage 09.160 configures `JOB_OBJECT_LIMIT_JOB_MEMORY` to 768 MiB on the Windows 
 
 Stage 09.161 strengthens this evidence by requiring the trusted supervisor to read back the live Job's memory-limit flag and exact 768 MiB value. A private completion port also captured `JOB_OBJECT_MSG_JOB_MEMORY_LIMIT` on the current Windows 11 host. The completion event is recorded as supplemental evidence only: Microsoft documents that ordinary Job completion messages are not guaranteed. The memory-limit query and actual denied allocation remain mandatory assertions. See [09.161 report](reports/09.161-windows-job-memory-event.md), D442, [Job completion port](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_associate_completion_port), and [Job Object messages](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects).
 
+Stage 09.162 moves that trust check to worker startup: immediately after limit configuration, the supervisor reads the Job back while the worker remains suspended. Missing required flags or unexpected process/memory values abort before the Job assignment and thread resume. The security integration also checks the full policy after the native probe. See [09.162 report](reports/09.162-windows-job-limits-fail-closed.md) and D443.
+
 ## Official platform references
 
 - [Linux Landlock userspace API](https://docs.kernel.org/userspace-api/landlock.html) — query the runtime ABI and enforce only supported restrictions.

@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.162 verify resource limits before worker launch
+
+The launcher now reads back the new Job Object's active limit flags and values before assigning or resuming the AppContainer worker. It requires kill-on-close, 8 active processes, 512 MiB per process, and 768 MiB aggregate; any mismatch exits before worker code runs. Release build succeeded with zero warnings/errors; full Windows Release CTest passed **185/186** with zero failures and one expected same-scale mixed-DPI skip in **365.51 s**. Focused security and C# Game Tester integrations passed **2/2**. See D443 and [09.162 report](reports/09.162-windows-job-limits-fail-closed.md). Stage 09 remains open; Stage 10 has not started.
+
 ## Stage 09 continuation — 09.161 verify Windows Job memory signal
 
 The supervising process now reads back the active Job Object memory limit and observes its completion-port event during the existing aggregate-pressure probe. Windows 11 returned the configured **805,306,368-byte (768 MiB)** value, denied the child's next allocation at 752 MiB of explicit parent/child allocations, and delivered `JOB_OBJECT_MSG_JOB_MEMORY_LIMIT`. Event delivery remains supplemental, not required. The Release metadata validator built with zero warnings/errors; focused security integration passed **1/1 in 47.05 s** and full Windows Release CTest passed **185/186** with zero failures and one expected equal-scale mixed-DPI skip in **364.54 s**. See D442 and [09.161 report](reports/09.161-windows-job-memory-event.md). Stage 09 remains open; Stage 10 has not started.

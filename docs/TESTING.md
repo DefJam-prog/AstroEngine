@@ -1,5 +1,16 @@
 # Проверки и критерии готовности функций
 
+## 09.162 — fail-closed read-back before worker launch
+
+The AppContainer launcher must query the Job Object after `SetInformationJobObject`, while the worker is still suspended, and require `KILL_ON_JOB_CLOSE`, `JOB_OBJECT_LIMIT_ACTIVE_PROCESS`, `JOB_OBJECT_LIMIT_PROCESS_MEMORY`, and `JOB_OBJECT_LIMIT_JOB_MEMORY` with exact values 8, 512 MiB, and 768 MiB. If the read-back fails or differs, launch must fail before assignment and `ResumeThread`. The native security integration independently verifies the same values through the supervisor after the worker finishes.
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --target astro_appcontainer_native_process_probe astro_csharp_sandbox_game_test_worker astro_editor --parallel 8'
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^runtime\.csharp_metadata_validator\.integration$|^ai\.csharp_game_test_suite\.integration$'
+```
+
+Focused Windows Release build completed with zero warnings/errors; security and C# Game Tester integrations passed **2/2**. Full Windows Release CTest passed **185/186**, with zero failures and one expected same-scale mixed-DPI skip in **365.51 s**. Log: `build/07.2d-release-clean/09.162-full-ctest.log`. See [09.162 report](reports/09.162-windows-job-limits-fail-closed.md).
+
 ## 09.161 — read back the aggregate Job limit and capture its event
 
 The trusted supervisor must query the live Job Object after the native allocation fixture and require `JOB_OBJECT_LIMIT_JOB_MEMORY` in the active flags with `JobMemoryLimit == 805306368`. It also records (but does not require) `JOB_OBJECT_MSG_JOB_MEMORY_LIMIT` from the associated completion port because standard Job message delivery is best-effort. The fixture still requires OS allocation denial below the per-process 512 MiB ceiling and checks the Job peak.

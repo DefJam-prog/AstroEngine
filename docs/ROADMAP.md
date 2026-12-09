@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.162 fail closed before starting the AppContainer worker
+
+After configuring a Job Object and before assigning/resuming the worker, the trusted launcher reads the active limits back and checks all required flags plus exact values: 8 concurrent processes, 512 MiB per process, 768 MiB per Job, and kill-on-close. A query failure or mismatch terminates the suspended process and rejects launch. The native integration also checks the limit values on the live Job. Release build succeeded with zero warnings/errors; full Windows Release CTest passed **185/186** with zero failures and one expected same-scale mixed-DPI skip in **365.51 s**; focused security and C# Game Tester integrations passed **2/2**. See D443 and [09.162 report](reports/09.162-windows-job-limits-fail-closed.md). Stage 09 remains open; Stage 10 was not started.
+
 ## Stage 09 continuation — 09.161 read back Job limit and observe its signal
 
 The trusted supervisor reads back `JOB_OBJECT_LIMIT_JOB_MEMORY` and the configured byte value from the live Job Object, and records the `JOB_OBJECT_MSG_JOB_MEMORY_LIMIT` completion-port event during the native aggregate-memory denial. Windows 11 returned **805,306,368 bytes**, the expected 768 MiB, and emitted the event while the explicit parent/child allocations totaled 752 MiB. Event delivery is diagnostic rather than a required assertion because standard Job completion messages are not guaranteed. The metadata-validator Release build succeeded with zero warnings/errors; focused security integration passed **1/1 in 47.05 s**. Full Windows Release CTest passed **185/186**, with zero failures and one expected equal-scale mixed-DPI skip in **364.54 s**. See [09.161 report](reports/09.161-windows-job-memory-event.md). See D442. Stage 09 remains open; Stage 10 was not started.

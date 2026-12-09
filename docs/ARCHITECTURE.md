@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.162 — fail closed on Job limit read-back
+
+The trusted AppContainer supervisor now queries the just-configured Job Object before associating the completion port, assigning the worker, or resuming its suspended thread. It requires the complete `KILL_ON_JOB_CLOSE`, active-process, per-process-memory, and job-memory flags plus exact values of 8 processes, 512 MiB per process, and 768 MiB per Job. Query failure or any mismatch throws and terminates/closes the suspended process and Job; user code cannot start under a partially applied policy. The native integration verifies those same values from the completed worker Job. See D443 and [09.162 report](reports/09.162-windows-job-limits-fail-closed.md).
+
 ## Stage 09.161 — read back and observe the aggregate Job memory limit
 
 The trusted AppContainer supervisor queries the Job's active limit flags and `JobMemoryLimit` after the native denial fixture. The test requires the job-memory flag and exact configured value (768 MiB), as well as a child allocation denial while below the per-process cap. The supervisor also associates a private I/O completion port and records whether `JOB_OBJECT_MSG_JOB_MEMORY_LIMIT` arrived. The current Windows 11 run observed it; this event is diagnostic only because normal Job completion-port delivery is not guaranteed. See D442 and [09.161 report](reports/09.161-windows-job-memory-event.md).

@@ -4261,3 +4261,17 @@ ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --para
 ```
 
 Results: validator security integration **1/1 passed in 46.90 s**; C# game-test integration and Editor smoke **2/2 passed in 14.99 s**. The Windows 11 test stopped at **520,093,696 bytes (496 MiB)**. The entire CTest suite was not rerun. This does not validate aggregate memory, physical working-set, CPU/storage quotas, or POSIX enforcement. See [09.157 report](reports/09.157-windows-worker-memory-limit.md) and D438.
+# 09.158 — Windows AppContainer active-process limit
+
+`AppContainerWorker.LaunchInAppContainer` now configures `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` with a limit of 8. In `runtime.csharp_metadata_validator.integration`, the native probe attempts at most 12 suspended descendants. It requires `CreateProcessW` to fail with `ERROR_NOT_ENOUGH_QUOTA` before the probe cap and terminates/waits for every child it created. This exercises the actual inherited worker Job; it is not merely a unit test of a constant.
+
+Build and run:
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --target astro_appcontainer_native_process_probe astro_csharp_metadata_validator --parallel 8'
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^runtime\.csharp_metadata_validator\.integration$'
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --target astro_editor astro_csharp_game_test_runner_tests --parallel 8'
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^(ai\.csharp_game_test_suite\.integration|editor\.ai_game_tester\.csharp_case_visual\.smoke)$'
+```
+
+Results: targeted builds succeeded; security integration passed **1/1 in 42.41 s**. It created six children, then observed `ERROR_NOT_ENOUGH_QUOTA`; the memory check in the same fixture stopped at **520,093,696 bytes (496 MiB)**. The two C# game-test regressions passed **2/2 in 13.29 s**. Full CTest was not rerun. Threads, job-wide aggregate memory, disk, and other OS limits remain unverified. See [09.158 report](reports/09.158-windows-worker-process-limit.md) and D439.

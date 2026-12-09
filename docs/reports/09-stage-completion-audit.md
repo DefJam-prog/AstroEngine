@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.158 audit addendum — bound active Windows worker processes
+
+The AppContainer Job now sets `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` to **8**, alongside its existing per-process 512 MiB committed-memory ceiling and kill-on-close. The security fixture created six suspended descendants under the worker/probe pair; Windows refused the next with `ERROR_NOT_ENOUGH_QUOTA`, and the test terminated/reaped all six. `runtime.csharp_metadata_validator.integration` passed **1/1**; `ai.csharp_game_test_suite.integration` and `editor.ai_game_tester.csharp_case_visual.smoke` passed **2/2**. No thread, job-wide aggregate-memory, or temporary-disk quota was added. Stage 09 remains open; Stage 10 has not started. See D439 and [09.158 report](09.158-windows-worker-process-limit.md).
+
 ## 09.157 audit addendum — verify Windows per-process commit denial
 
 The existing AppContainer worker configures `JOB_OBJECT_LIMIT_PROCESS_MEMORY` at 512 MiB. The native child integration now requests committed virtual memory in 16 MiB chunks and requires the OS to reject another chunk before the ceiling; the current Windows 11 run stopped at **520,093,696 bytes (496 MiB)** and released all successful allocations. `runtime.csharp_metadata_validator.integration` passed **1/1**; `ai.csharp_game_test_suite.integration` and `editor.ai_game_tester.csharp_case_visual.smoke` passed **2/2**. This checks only per-process commit enforcement on this Windows path; CPU/disk limits, job-wide aggregate memory, other platforms, and general C# Play sandboxing remain open. Stage 09 remains open; Stage 10 has not started. See D438 and [09.157 report](09.157-windows-worker-memory-limit.md).

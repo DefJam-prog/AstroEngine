@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.158 — Windows worker process-tree bound
+
+The AppContainer Job Object now sets `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` to 8. The limit applies to concurrently active processes in that worker job, including descendants; worker launch already fails closed if Job configuration or assignment fails. A Windows integration probe created six suspended child processes under the worker/probe pair, observed the OS deny the next process with `ERROR_NOT_ENOUGH_QUOTA`, and reaped each child. This does not limit threads or set a job-wide memory/disk quota. See D439 and [09.158 report](reports/09.158-windows-worker-process-limit.md).
+
 ## Stage 09.157 — validate the Windows C# worker commit limit
 
 The isolated AppContainer worker currently configures a 512 MiB per-process committed-virtual-memory limit through its Job Object. A native child test now requests memory in bounded 16 MiB chunks and requires a Windows quota/commit denial between 384 and 512 MiB, then releases all successful allocations. Current Windows 11 evidence is 496 MiB before denial. This does not establish a job-wide aggregate limit, physical working-set ceiling, CPU/disk budget, or POSIX equivalent. See D438 and [09.157 report](reports/09.157-windows-worker-memory-limit.md).

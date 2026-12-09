@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.158 Windows active-process ceiling
+
+AppContainer Job Object ограничивает дерево C# worker восемью одновременно активными процессами. Windows integration probe создал шесть приостановленных потомков сверх пары worker/probe, получил `ERROR_NOT_ENOUGH_QUOTA` на следующем создании и подтвердил завершение всех временных процессов. `runtime.csharp_metadata_validator.integration` — **1/1 passed**; C# game-test integration и Editor smoke — **2/2 passed**. Лимит потоков, общей памяти Job и временного диска не добавлен. См. D439 и [09.158 report](reports/09.158-windows-worker-process-limit.md). Stage 09 остаётся открытым, Stage 10 не начинался.
+
 ## Stage 09 continuation — 09.157 Windows worker memory-limit denial
 
 Проверен фактический отказ выделения committed virtual memory в AppContainer child: лимит Job Object 512 МиБ сработал на **520 093 696 байтах (496 МиБ)** при запросах по 16 МиБ. Выделенные регионы освобождены сразу после пробы. `runtime.csharp_metadata_validator.integration` прошёл **1/1**; C# Game Tester integration и Editor visual smoke — **2/2**. Это только per-process commit limit Windows: CPU, disk, aggregate Job memory и другие ОС не проверялись. См. D438 и [09.157 report](reports/09.157-windows-worker-memory-limit.md). Stage 09 остаётся открытым, Stage 10 не начинался.

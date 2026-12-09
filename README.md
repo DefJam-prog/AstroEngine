@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — cap active processes in the Windows C# worker (09.158)
+
+The AppContainer Job Object now limits its process tree to **8 active processes**, in addition to the existing 512 MiB per-process commit ceiling and kill-on-close behavior. The native integration probe reached six suspended descendants (worker plus probe plus six), observed `ERROR_NOT_ENOUGH_QUOTA` on the next child, and confirmed every created child exited. Validator security integration passed **1/1**; C# game-test integration and Editor smoke passed **2/2**. This does not impose a thread-count, job-wide memory, or temporary-disk quota. See [09.158 report](docs/reports/09.158-windows-worker-process-limit.md), D439, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — verify the Windows C# worker memory boundary (09.157)
 
 The AppContainer native-child integration now attempts committed virtual-memory allocations in 16 MiB chunks and requires Windows to reject the request before the configured 512 MiB per-process Job Object limit. This host stopped at **520,093,696 bytes (496 MiB)**; allocated regions are released immediately. The metadata-validator security integration passed **1/1**, and C# Game Tester integration/editor smoke passed **2/2**. This verifies only the tested Windows process limit; it does not establish CPU, disk, aggregate-job, or other-platform limits. See [09.157 report](docs/reports/09.157-windows-worker-memory-limit.md), D438, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).

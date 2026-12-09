@@ -51,6 +51,8 @@ Every result must record OS, kernel/runtime versions, sandbox ABI/entitlements, 
 
 On the Windows 11 AppContainer metadata worker, the existing per-process `JOB_OBJECT_LIMIT_PROCESS_MEMORY` is 512 MiB. Stage 09.157's native child probe requested commit in 16 MiB chunks; Windows rejected another request after 520,093,696 bytes (496 MiB), and the probe released the successful allocations. This proves that one per-process committed-virtual-memory ceiling is active for this tested process chain. It does not cover job-wide aggregate memory, physical working set, CPU, temporary disk, all worker operations, or POSIX policy. See [09.157 report](reports/09.157-windows-worker-memory-limit.md).
 
+Stage 09.158 additionally sets `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` to 8 on that AppContainer Job. A test child created six suspended descendants before Windows denied another with `ERROR_NOT_ENOUGH_QUOTA`; all children were terminated and reaped. This bounds concurrent process count for the worker process tree. It does not cap threads, total job memory, or storage consumption. See [09.158 report](reports/09.158-windows-worker-process-limit.md).
+
 ## Official platform references
 
 - [Linux Landlock userspace API](https://docs.kernel.org/userspace-api/landlock.html) — query the runtime ABI and enforce only supported restrictions.

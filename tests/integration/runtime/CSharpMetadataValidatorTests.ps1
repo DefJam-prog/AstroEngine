@@ -168,10 +168,11 @@ try {
             Assert-True ($nativeChild.ExitCode -eq 0 -and $nativeChild.Json.status -eq 'ok' -and $null -ne $childResult) "AppContainer native child probe failed: $($nativeChild.Stdout) $($nativeChild.Stderr)"
             Assert-True ($childResult.appContainer -and $childResult.job -and $childResult.outsideFileDenied -and $childResult.networkDenied) 'Native child did not prove inherited AppContainer/Job restrictions and denied file/network access.'
             Assert-True ($childResult.memoryLimitEnforced -and $childResult.committedBeforeDenialBytes -ge 384MB -and $childResult.committedBeforeDenialBytes -lt 512MB) 'Native child did not observe the configured 512 MiB per-process commit limit.'
+            Assert-True ($childResult.activeProcessLimitEnforced -and $childResult.childrenStartedBeforeDenial -gt 0 -and $childResult.childrenStartedBeforeDenial -lt 12) 'Native child did not observe the configured active-process limit.'
             Assert-True ($childResult.hangMarkerObserved -and $childResult.timedOut -and $childResult.childTerminated) 'Native hanging child timeout and termination were not verified.'
             Assert-True ($nativeChild.Json.temporaryArtifactsRemoved -eq $true) 'Native child probe temporary worker artifacts were not removed.'
             Assert-True (-not $listener.Pending()) 'Native AppContainer child reached the local TCP listener.'
-            Write-Output "AppContainer native child: AppContainer/Job inherited, outside file and loopback denied, commit stopped at $($childResult.committedBeforeDenialBytes) bytes, controlled hang terminated, temporary artifacts removed."
+            Write-Output "AppContainer native child: AppContainer/Job inherited, outside file and loopback denied, commit stopped at $($childResult.committedBeforeDenialBytes) bytes, process creation stopped after $($childResult.childrenStartedBeforeDenial) children, controlled hang terminated, temporary artifacts removed."
         }
         Assert-True ($probe.Json.graphicsProbe.attempted -and $probe.Json.graphicsProbe.hResult) "AppContainer D3D11 probe did not return a bounded device-creation result: $($probe.Stdout) $($probe.Stderr)"
         Write-Output "AppContainer D3D11 probe: created=$($probe.Json.graphicsProbe.deviceCreated), HRESULT=$($probe.Json.graphicsProbe.hResult), featureLevel=$($probe.Json.graphicsProbe.featureLevel)"

@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.158 Windows AppContainer process-tree limit
+
+Set an 8-process active limit on the existing C# AppContainer Job Object and test actual OS enforcement. The test created six suspended descendants under the worker/probe pair; Windows rejected another child with `ERROR_NOT_ENOUGH_QUOTA`, and all six were terminated/reaped. The security integration passed 1/1; C# Game Tester integration/editor smoke passed 2/2. Thread count, aggregate memory, and temp disk remain open. See [09.158 report](reports/09.158-windows-worker-process-limit.md), D439, and the [Stage 09 audit](reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — 09.157 Windows worker commit-limit enforcement
 
 The Windows AppContainer native-child probe now verifies the existing 512 MiB per-process committed-virtual-memory limit. It was denied at 520,093,696 bytes (496 MiB) after bounded 16 MiB requests; temporary commit was released. The metadata-validator security integration passed 1/1 and C# Game Tester regression/smoke passed 2/2. CPU, storage, job-wide aggregate memory, Linux/macOS, and mobile enforcement remain open. See [09.157 report](reports/09.157-windows-worker-memory-limit.md), D438, and the [Stage 09 audit](reports/09-stage-completion-audit.md).

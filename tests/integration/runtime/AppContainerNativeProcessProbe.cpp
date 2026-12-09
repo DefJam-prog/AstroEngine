@@ -102,6 +102,45 @@ bool processCommitLimitIsEnforced(std::size_t& committedBeforeDenial)
         && committedBeforeDenial >= minimumObservedBytes
         && committedBeforeDenial < configuredLimitBytes;
 }
+
+bool activeProcessLimitIsEnforced(std::size_t& childrenStarted, DWORD& denialError)
+{
+    constexpr std::size_t maximumChildrenToProbe = 12;
+    std::wstring executable(32768, L'\0');
+    const DWORD executableLength = GetModuleFileNameW(nullptr, executable.data(),
+        static_cast<DWORD>(executable.size()));
+    if (executableLength == 0 || executableLength >= executable.size()) return false;
+    executable.resize(executableLength);
+
+    std::vector<HANDLE> children;
+    for (; childrenStarted < maximumChildrenToProbe;)
+    {
+        std::wstring command = L"\"" + executable + L"\" --process-limit-sleeper";
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION process{};
+        if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
+                CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
+        {
+            denialError = GetLastError();
+            break;
+        }
+        CloseHandle(process.hThread);
+        children.push_back(process.hProcess);
+        ++childrenStarted;
+    }
+
+    bool childrenTerminated = true;
+    for (const HANDLE child : children)
+    {
+        if (!TerminateProcess(child, 1) || WaitForSingleObject(child, 2000) != WAIT_OBJECT_0)
+            childrenTerminated = false;
+        CloseHandle(child);
+    }
+
+    return childrenTerminated && denialError == ERROR_NOT_ENOUGH_QUOTA
+        && childrenStarted > 0 && childrenStarted < maximumChildrenToProbe;
+}
 }
 
 int wmain(const int argumentCount, wchar_t** arguments)
@@ -109,6 +148,11 @@ int wmain(const int argumentCount, wchar_t** arguments)
     if (argumentCount == 2 && std::wstring_view(arguments[1]) == L"--hang")
     {
         std::cout << "NATIVE_CHILD_HANG_READY" << std::endl;
+        Sleep(INFINITE);
+        return 2;
+    }
+    if (argumentCount == 2 && std::wstring_view(arguments[1]) == L"--process-limit-sleeper")
+    {
         Sleep(INFINITE);
         return 2;
     }
@@ -127,11 +171,19 @@ int wmain(const int argumentCount, wchar_t** arguments)
     const auto networkDenied = loopbackIsDenied(static_cast<unsigned short>(parsedPort));
     std::size_t committedBeforeDenial = 0;
     const auto memoryLimitEnforced = processCommitLimitIsEnforced(committedBeforeDenial);
+    std::size_t childrenStarted = 0;
+    DWORD processLimitDenialError = ERROR_SUCCESS;
+    const auto activeProcessLimitEnforced = activeProcessLimitIsEnforced(
+        childrenStarted, processLimitDenialError);
     std::cout << "{\"status\":\"probe\",\"appContainer\":" << (appContainer ? "true" : "false")
         << ",\"job\":" << (inJob ? "true" : "false")
         << ",\"outsideFileDenied\":" << (fileDenied ? "true" : "false")
         << ",\"networkDenied\":" << (networkDenied ? "true" : "false")
         << ",\"memoryLimitEnforced\":" << (memoryLimitEnforced ? "true" : "false")
-        << ",\"committedBeforeDenialBytes\":" << committedBeforeDenial << '}' << std::endl;
-    return appContainer && inJob && fileDenied && networkDenied && memoryLimitEnforced ? 0 : 1;
+        << ",\"committedBeforeDenialBytes\":" << committedBeforeDenial
+        << ",\"activeProcessLimitEnforced\":" << (activeProcessLimitEnforced ? "true" : "false")
+        << ",\"childrenStartedBeforeDenial\":" << childrenStarted
+        << ",\"processLimitDenialError\":" << processLimitDenialError << '}' << std::endl;
+    return appContainer && inJob && fileDenied && networkDenied && memoryLimitEnforced
+        && activeProcessLimitEnforced ? 0 : 1;
 }

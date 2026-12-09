@@ -670,6 +670,8 @@ internal static class Program
         using var document = JsonDocument.Parse(ordinary.Output);
         var root = document.RootElement;
         ulong committedBytes = 0;
+        ulong childCount = 0;
+        uint processLimitErrorCode = 0;
         var verified = root.TryGetProperty("appContainer", out var appContainer) && appContainer.ValueKind == JsonValueKind.True
             && root.TryGetProperty("job", out var inJob) && inJob.ValueKind == JsonValueKind.True
             && root.TryGetProperty("outsideFileDenied", out var fileDenied) && fileDenied.ValueKind == JsonValueKind.True
@@ -677,17 +679,24 @@ internal static class Program
             && root.TryGetProperty("memoryLimitEnforced", out var memoryLimit) && memoryLimit.ValueKind == JsonValueKind.True
             && root.TryGetProperty("committedBeforeDenialBytes", out var committed)
             && committed.TryGetUInt64(out committedBytes)
-            && committedBytes is >= (384UL * 1024 * 1024) and < (512UL * 1024 * 1024);
+            && committedBytes is >= (384UL * 1024 * 1024) and < (512UL * 1024 * 1024)
+            && root.TryGetProperty("activeProcessLimitEnforced", out var processLimit)
+            && processLimit.ValueKind == JsonValueKind.True
+            && root.TryGetProperty("childrenStartedBeforeDenial", out var childrenStarted)
+            && childrenStarted.TryGetUInt64(out childCount) && childCount is > 0 and < 12
+            && root.TryGetProperty("processLimitDenialError", out var processLimitError)
+            && processLimitError.TryGetUInt32(out processLimitErrorCode)
+            && processLimitErrorCode == 1816;
         if (!verified)
-            throw new InvalidDataException("Native child did not prove AppContainer, Job, file, network, and process-memory restrictions.");
+            throw new InvalidDataException("Native child did not prove AppContainer, Job, file, network, memory, and active-process restrictions.");
 
         var hang = RunNativeChildHang(executable, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(1));
         if (!hang.MarkerObserved || !hang.TimedOut || !hang.Terminated)
             throw new InvalidDataException("Native child timeout did not observe, terminate, and reap the controlled hanging process.");
         return new WorkerResponse(1, "ok",
-            Diagnostics: ["Fixed native test child inherited AppContainer and Job restrictions; file/network/process-memory denials and child timeout were verified."],
+            Diagnostics: ["Fixed native test child inherited AppContainer and Job restrictions; file/network/process-memory/active-process denials and child timeout were verified."],
             NativeProcessProbe: new NativeProcessProbeResult(true, true, true, true,
-                true, committedBytes, hang.MarkerObserved, hang.TimedOut, hang.Terminated));
+                true, committedBytes, true, childCount, hang.MarkerObserved, hang.TimedOut, hang.Terminated));
     }
 
     [SupportedOSPlatform("windows")]
@@ -1083,6 +1092,7 @@ internal static class NativeMethods
     internal const uint WAIT_OBJECT_0 = 0;
     internal const uint WAIT_TIMEOUT = 258;
     internal const int JobObjectExtendedLimitInformation = 9;
+    internal const uint JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x00000008;
     internal const uint JOB_OBJECT_LIMIT_PROCESS_MEMORY = 0x00000100;
     internal const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
     internal const int ERROR_ALREADY_EXISTS = 183;
@@ -1166,6 +1176,7 @@ internal sealed record SandboxGameTestResult(int SchemaVersion, string Status, u
 
 internal sealed record NativeProcessProbeResult(bool AppContainer, bool Job, bool OutsideFileDenied,
     bool NetworkDenied, bool MemoryLimitEnforced, ulong CommittedBeforeDenialBytes,
+    bool ActiveProcessLimitEnforced, ulong ChildrenStartedBeforeDenial,
     bool HangMarkerObserved, bool TimedOut, bool ChildTerminated);
 
 internal sealed record NativeEditorBenchmarkResult(bool AppContainer, bool Job,
@@ -1180,6 +1191,7 @@ internal sealed record BindingInspection(string ManagedType, string Status, IRea
 internal static class AppContainerWorker
 {
     private const uint ProcessMemoryLimitBytes = 512u * 1024u * 1024u;
+    private const uint ActiveProcessLimit = 8;
     private const long MaxManagedDependencyAssemblyBytes = 64L * 1024 * 1024;
 
     internal static Program.WorkerResponse RunGameTest(string dotnetRoot, string workerPath,
@@ -1706,7 +1718,10 @@ internal static class AppContainerWorker
             {
                 BasicLimitInformation = new NativeMethods.BasicLimitInformation
                 {
-                    LimitFlags = NativeMethods.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | NativeMethods.JOB_OBJECT_LIMIT_PROCESS_MEMORY
+                    LimitFlags = NativeMethods.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                        | NativeMethods.JOB_OBJECT_LIMIT_PROCESS_MEMORY
+                        | NativeMethods.JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+                    ActiveProcessLimit = ActiveProcessLimit
                 },
                 ProcessMemoryLimit = (UIntPtr)ProcessMemoryLimitBytes
             };

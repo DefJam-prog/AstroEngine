@@ -696,7 +696,7 @@ internal static class Program
         return new WorkerResponse(1, "ok",
             Diagnostics: ["Fixed native test child inherited AppContainer and Job restrictions; file/network/process-memory/active-process denials and child timeout were verified."],
             NativeProcessProbe: new NativeProcessProbeResult(true, true, true, true,
-                true, committedBytes, true, childCount, hang.MarkerObserved, hang.TimedOut, hang.Terminated));
+                true, committedBytes, true, childCount, 0, hang.MarkerObserved, hang.TimedOut, hang.Terminated));
     }
 
     [SupportedOSPlatform("windows")]
@@ -1147,6 +1147,7 @@ internal static class NativeMethods
         ref StartupInfoEx startupInfo, out ProcessInformation processInformation);
     [DllImport("kernel32.dll", SetLastError = true)] internal static extern IntPtr CreateJobObjectW(IntPtr attributes, string? name);
     [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimitInformation info, uint length);
+    [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool QueryInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimitInformation info, uint length, out uint returnLength);
     [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
     [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool TerminateJobObject(IntPtr job, uint exitCode);
     [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool TerminateProcess(IntPtr process, uint exitCode);
@@ -1177,6 +1178,7 @@ internal sealed record SandboxGameTestResult(int SchemaVersion, string Status, u
 internal sealed record NativeProcessProbeResult(bool AppContainer, bool Job, bool OutsideFileDenied,
     bool NetworkDenied, bool MemoryLimitEnforced, ulong CommittedBeforeDenialBytes,
     bool ActiveProcessLimitEnforced, ulong ChildrenStartedBeforeDenial,
+    ulong PeakJobCommitBytes,
     bool HangMarkerObserved, bool TimedOut, bool ChildTerminated);
 
 internal sealed record NativeEditorBenchmarkResult(bool AppContainer, bool Job,
@@ -1633,6 +1635,20 @@ internal static class AppContainerWorker
             var validatedResponse = exitCode == 0 ? response : response.Status == "ok"
                 ? Program.WorkerResponse.Error("Metadata worker exited with code " + exitCode + ".")
                 : response;
+            if (validatedResponse.Status == "ok" && request.Operation == "native-process-probe")
+            {
+                if (validatedResponse.NativeProcessProbe is not { } nativeProbe)
+                    return Program.WorkerResponse.Error("Native process probe omitted its bounded result.");
+                var jobLimits = new NativeMethods.ExtendedLimitInformation();
+                if (!NativeMethods.QueryInformationJobObject(job, NativeMethods.JobObjectExtendedLimitInformation,
+                        ref jobLimits, (uint)Marshal.SizeOf<NativeMethods.ExtendedLimitInformation>(), out _))
+                    return Program.WorkerResponse.Error("Could not read the native process probe Job Object peak usage: "
+                        + Marshal.GetLastWin32Error());
+                validatedResponse = validatedResponse with
+                {
+                    NativeProcessProbe = nativeProbe with { PeakJobCommitBytes = jobLimits.PeakJobMemoryUsed.ToUInt64() }
+                };
+            }
             if (validatedResponse.Status == "ok") responseValidated?.Invoke(outputRoot, validatedResponse);
             return validatedResponse;
         }

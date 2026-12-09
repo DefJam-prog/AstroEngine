@@ -53,6 +53,8 @@ On the Windows 11 AppContainer metadata worker, the existing per-process `JOB_OB
 
 Stage 09.158 additionally sets `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` to 8 on that AppContainer Job. A test child created six suspended descendants before Windows denied another with `ERROR_NOT_ENOUGH_QUOTA`; all children were terminated and reaped. This bounds concurrent process count for the worker process tree. It does not cap threads, total job memory, or storage consumption. See [09.158 report](reports/09.158-windows-worker-process-limit.md).
 
+Stage 09.159 queries the peak total committed memory reported by the Job for the same fixed native process probe. The host reported 533,151,744 bytes (~508.4 MiB) while one child reached 496 MiB. This is not a representative high-water mark for graphics or user C# workloads and is not an aggregate limit. Measure those paths before selecting a Job-wide memory quota. See [09.159 report](reports/09.159-windows-job-memory-peak.md).
+
 ## Official platform references
 
 - [Linux Landlock userspace API](https://docs.kernel.org/userspace-api/landlock.html) — query the runtime ABI and enforce only supported restrictions.

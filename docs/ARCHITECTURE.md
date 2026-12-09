@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 09.159 — observe aggregate Windows worker commit
+
+The metadata-validator harness queries the live worker Job Object's `PeakJobMemoryUsed` after the native process probe has exited and includes that measurement in the test result. Current Windows 11 evidence is **533,151,744 bytes (~508.4 MiB)** for the combined Job during the 496 MiB per-process probe. This is a fixed test observation, not an aggregate quota or a representative maximum for every worker operation. See D440 and [09.159 report](reports/09.159-windows-job-memory-peak.md).
+
 ## Stage 09.158 — Windows worker process-tree bound
 
 The AppContainer Job Object now sets `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` to 8. The limit applies to concurrently active processes in that worker job, including descendants; worker launch already fails closed if Job configuration or assignment fails. A Windows integration probe created six suspended child processes under the worker/probe pair, observed the OS deny the next process with `ERROR_NOT_ENOUGH_QUOTA`, and reaped each child. This does not limit threads or set a job-wide memory/disk quota. See D439 and [09.158 report](reports/09.158-windows-worker-process-limit.md).

@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 09 continuation — measure aggregate worker Job memory (09.159)
+
+The native AppContainer test now queries `PeakJobMemoryUsed` from the supervising Job Object after the process probe exits. The fixed Windows 11 probe measured **533,151,744 bytes (~508.4 MiB)** peak aggregate commit while the native child was stopped at 496 MiB. This is observational evidence for that one workload; it does not set or prove a job-wide ceiling. See [09.159 report](docs/reports/09.159-windows-job-memory-peak.md), D440, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — cap active processes in the Windows C# worker (09.158)
 
 The AppContainer Job Object now limits its process tree to **8 active processes**, in addition to the existing 512 MiB per-process commit ceiling and kill-on-close behavior. The native integration probe reached six suspended descendants (worker plus probe plus six), observed `ERROR_NOT_ENOUGH_QUOTA` on the next child, and confirmed every created child exited. Validator security integration passed **1/1**; C# game-test integration and Editor smoke passed **2/2**. This does not impose a thread-count, job-wide memory, or temporary-disk quota. See [09.158 report](docs/reports/09.158-windows-worker-process-limit.md), D439, and the [Stage 09 audit](docs/reports/09-stage-completion-audit.md).

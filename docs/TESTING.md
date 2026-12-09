@@ -4275,3 +4275,13 @@ ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --para
 ```
 
 Results: targeted builds succeeded; security integration passed **1/1 in 42.41 s**. It created six children, then observed `ERROR_NOT_ENOUGH_QUOTA`; the memory check in the same fixture stopped at **520,093,696 bytes (496 MiB)**. The two C# game-test regressions passed **2/2 in 13.29 s**. Full CTest was not rerun. Threads, job-wide aggregate memory, disk, and other OS limits remain unverified. See [09.158 report](reports/09.158-windows-worker-process-limit.md) and D439.
+# 09.159 — Observe Windows Job Object aggregate peak usage
+
+For `native-process-probe` only, the outer trusted validator queries `JobObjectExtendedLimitInformation` on the still-open Job handle after the AppContainer process has completed. It adds `PeakJobMemoryUsed` to the bounded test response. The PowerShell integration requires the Job peak to be at least the child's known committed bytes and prints both numbers.
+
+```powershell
+cmd.exe /d /s /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && cmake --build build\07.2d-release-clean --config Release --target astro_csharp_metadata_validator --parallel 8'
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R '^runtime\.csharp_metadata_validator\.integration$'
+```
+
+Result: validator build succeeded; security integration passed **1/1 in 42.43 s**. Per-process child commit stopped at **520,093,696 bytes** and the Job peak was **533,151,744 bytes**. This measures a single fixture, does not impose an aggregate quota, and does not establish a peak budget for other operations. See [09.159 report](reports/09.159-windows-job-memory-peak.md) and D440.

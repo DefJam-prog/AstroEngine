@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.159 aggregate Job commit telemetry
+
+Integration harness reads `PeakJobMemoryUsed` from the active AppContainer Job after the probe finishes. Windows 11 измерил **533 151 744 байта (~508,4 МиБ)** общей committed memory во время теста с 496 МиБ в нативном процессе. Это только замер фиксированного сценария: лимит для всего Job не назначался, другие операции не измерялись. См. D440 и [09.159 report](reports/09.159-windows-job-memory-peak.md). Stage 09 открыт, Stage 10 не начинался.
+
 ## Stage 09 continuation — 09.158 Windows active-process ceiling
 
 AppContainer Job Object ограничивает дерево C# worker восемью одновременно активными процессами. Windows integration probe создал шесть приостановленных потомков сверх пары worker/probe, получил `ERROR_NOT_ENOUGH_QUOTA` на следующем создании и подтвердил завершение всех временных процессов. `runtime.csharp_metadata_validator.integration` — **1/1 passed**; C# game-test integration и Editor smoke — **2/2 passed**. Лимит потоков, общей памяти Job и временного диска не добавлен. См. D439 и [09.158 report](reports/09.158-windows-worker-process-limit.md). Stage 09 остаётся открытым, Stage 10 не начинался.

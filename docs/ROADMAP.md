@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 09 continuation — 09.159 measure aggregate Job memory
+
+The Windows AppContainer integration now records Job Object `PeakJobMemoryUsed` for its native process denial fixture. The combined peak was **533,151,744 bytes (~508.4 MiB)** during the one-process 496 MiB commit probe. This is one measured workload, not a chosen or enforced aggregate limit. Use it with representative graphics/C# worker peaks before setting a job-wide budget. See [09.159 report](reports/09.159-windows-job-memory-peak.md), D440, and the [Stage 09 audit](reports/09-stage-completion-audit.md).
+
 ## Stage 09 continuation — 09.158 Windows AppContainer process-tree limit
 
 Set an 8-process active limit on the existing C# AppContainer Job Object and test actual OS enforcement. The test created six suspended descendants under the worker/probe pair; Windows rejected another child with `ERROR_NOT_ENOUGH_QUOTA`, and all six were terminated/reaped. The security integration passed 1/1; C# Game Tester integration/editor smoke passed 2/2. Thread count, aggregate memory, and temp disk remain open. See [09.158 report](reports/09.158-windows-worker-process-limit.md), D439, and the [Stage 09 audit](reports/09-stage-completion-audit.md).

@@ -1,5 +1,9 @@
 # Этап 09 — аудит реализации и приёмки
 
+## 09.159 audit addendum — query aggregate Job peak for a fixed security probe
+
+The supervising test harness now calls `QueryInformationJobObject` after the native process-denial worker exits and reports `PeakJobMemoryUsed` in the probe record. The current Windows 11 run measured **533,151,744 bytes (~508.4 MiB)** combined Job commit during the 496 MiB process-level commit test. This is telemetry for one fixture only; no aggregate cap was selected or enforced. Representative C# and graphics paths still need measurement before a job-wide budget is chosen. Security integration passed **1/1**. Stage 09 remains open; Stage 10 has not started. See D440 and [09.159 report](09.159-windows-job-memory-peak.md).
+
 ## 09.158 audit addendum — bound active Windows worker processes
 
 The AppContainer Job now sets `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` to **8**, alongside its existing per-process 512 MiB committed-memory ceiling and kill-on-close. The security fixture created six suspended descendants under the worker/probe pair; Windows refused the next with `ERROR_NOT_ENOUGH_QUOTA`, and the test terminated/reaped all six. `runtime.csharp_metadata_validator.integration` passed **1/1**; `ai.csharp_game_test_suite.integration` and `editor.ai_game_tester.csharp_case_visual.smoke` passed **2/2**. No thread, job-wide aggregate-memory, or temporary-disk quota was added. Stage 09 remains open; Stage 10 has not started. See D439 and [09.158 report](09.158-windows-worker-process-limit.md).

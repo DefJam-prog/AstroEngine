@@ -1,5 +1,9 @@
 # Журнал решений
 
+# D446 — Establish a real macOS CI baseline before enabling platform features (Stage 10.1a)
+
+Use a pinned GitHub-hosted Apple Silicon `macos-26` runner to configure, build and test only the backend-neutral Release profile, with `ASTRO_BUILD_EDITOR=OFF`. Pin the required official `actions/checkout` release by commit SHA, grant only `contents: read`, and do not install packages or publish artifacts. This gives a real macOS compiler/test baseline while preserving the explicit boundary that Editor, SDL input/windowing, BGFX/Metal, resource adapters and packaging are not yet supported. The matching WSL profile is only a local preflight; acceptance depends on the hosted macOS run. Stage 09 remains open by recorded audit, but Stage 10 begins by explicit user direction. See [10.1 report](reports/10.1-macos-portable-core-ci.md).
+
 # D445 — Gate all worker-start actions on the verified Job policy (Stage 09.164)
 
 Route the post-read-back startup steps through one policy gate: completion-port creation/association, process-to-Job assignment, then thread resume. The gate must reject a mismatched policy before invoking any callback. Keep Windows API calls out of the self-check: callbacks record control flow, while production callbacks perform the real Win32 calls. The integration requires the valid sequence and no callback for each of ten invalid policies. This verifies ordering only; it does not simulate native failures or verify handle cleanup after a failed Win32 call. See [09.164 report](reports/09.164-worker-launch-policy-gate.md).

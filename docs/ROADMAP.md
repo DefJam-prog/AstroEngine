@@ -1,5 +1,9 @@
 # Этапы, подэтапы и критерии приёмки
 
+## Stage 10 — started by user direction; 10.1 macOS is in progress
+
+Stage 09 remains open and is not marked accepted. At the user's explicit direction, Stage 10 has begun at its first listed item, 10.1. The first slice establishes an Apple Silicon macOS hosted CI job for a clean Release build and the backend-neutral CTest profile. The equivalent WSL/GCC profile built and passed **71/71**, but no macOS result is claimed until the hosted run finishes. Editor, SDL input, BGFX/Metal rendering, resource adapters and application packaging remain outside this slice. See D446 and [10.1 report](reports/10.1-macos-portable-core-ci.md).
+
 ## Stage 09 continuation — 09.164 prove invalid Job policy blocks worker launch callbacks
 
 The production launch path now passes completion-port preparation/association, process assignment, and thread resume through a single policy gate. The integration self-check requires the valid policy to call those actions in order and each of 10 invalid policies to call none of them. Focused Release security and C# Game Tester tests passed **2/2**. This verifies the pre-launch control flow without calling Windows APIs in the self-check; native API error/cleanup injection remains outstanding. See D445 and [09.164 report](reports/09.164-worker-launch-policy-gate.md). Stage 09 remains open; Stage 10 was not started.

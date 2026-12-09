@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 10.1a — macOS portable-core CI (in progress)
+
+Added a GitHub Actions job targeting `macos-26` for a no-dependency Release configure/build and backend-neutral CTest run. The local equivalent WSL/GCC profile completed **237 build actions** and passed **71/71 tests in 1.55 s**, with non-fatal existing GCC warnings. Existing Windows x64 Release build remained clean (`ninja: no work to do`); full CTest passed **185, failed 0, skipped 1 of 186 in 382.42 s**, with the known same-scale mixed-DPI test skipped. This does not constitute macOS verification; the workflow result is pending. The current Editor, SDL input/window bridge, BGFX renderer and package target are not macOS-ready. Stage 09 remains open; Stage 10.1 is in progress. See D446 and [10.1 report](reports/10.1-macos-portable-core-ci.md).
+
 ## Stage 09 continuation — 09.164 verify invalid policies block worker startup
 
 The AppContainer launcher's policy gate now controls completion-port preparation, Job assignment, and resume of the suspended worker. Its self-check confirms correct-policy ordering and zero callbacks for **10/10** invalid policies. Release metadata-validator build succeeded with zero warnings/errors; focused security and C# Game Tester CTest passed **2/2 in 42.12 s**. Full Windows x64 Release CTest passed **185, failed 0, skipped 1 of 186 in 370.46 s**. The mixed-DPI smoke skipped because attached displays share one scale. This does not inject native API failures or independently test handle cleanup. See D445 and [09.164 report](reports/09.164-worker-launch-policy-gate.md). Stage 09 remains open; Stage 10 has not started.

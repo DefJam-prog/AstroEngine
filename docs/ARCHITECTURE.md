@@ -1,5 +1,9 @@
 # Слои архитектуры и контракты
 
+## Stage 10.1a — macOS target boundary
+
+The initial macOS CI target deliberately builds the portable C++ engine profile with `ASTRO_BUILD_EDITOR=OFF`. It exercises the host C++20 compiler and backend-neutral tests without claiming that the current Win32/D3D11 Editor or BGFX adapter is portable. SDL window/input, Metal-backed rendering, macOS resource handling and application packaging require separate platform adapters and an actual macOS acceptance run. The job checks out source read-only and has no dependency-install or package-publish step. See D446 and [10.1 report](reports/10.1-macos-portable-core-ci.md).
+
 ## Stage 09.164 — gate worker preparation and resume on verified Job limits
 
 The AppContainer launcher now routes its post-query sequence through one internal gate: the complete Job policy must match before the completion port is created/associated, the process is assigned to the Job, or the suspended thread is resumed. The security self-check passes callback actions for these three stages and verifies all are blocked for each invalid policy and ordered correctly for the valid policy. The surrounding native cleanup remains responsible for Job, process, thread, and completion-port handles if a callback throws. This test does not synthesize Win32 API failures or prove kernel handle cleanup. See D445 and [09.164 report](reports/09.164-worker-launch-policy-gate.md).

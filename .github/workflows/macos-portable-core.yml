@@ -1,0 +1,43 @@
+name: macOS portable-core validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-portable-core:
+    name: Apple Silicon Release build and CTest
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (MIT)
+        with:
+          persist-credentials: false
+
+      - name: Record native toolchain
+        run: |
+          cmake --version
+          ninja --version
+          clang++ --version
+
+      - name: Configure portable Release profile
+        run: >-
+          cmake -S . -B build/macos-portable-release -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_TESTING=ON
+          -DASTRO_BUILD_EDITOR=OFF
+
+      - name: Build
+        run: cmake --build build/macos-portable-release --parallel 3
+
+      - name: Run CTest
+        run: >-
+          ctest --test-dir build/macos-portable-release
+          --output-on-failure --parallel 3
+          --output-log build/macos-portable-release/ctest.log

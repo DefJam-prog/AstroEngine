@@ -1,5 +1,17 @@
 # Проверки и критерии готовности функций
 
+## Stage 10.1a — macOS portable-core workflow
+
+The hosted job must use a real Apple Silicon macOS runner, report its CMake/Ninja/Clang versions, configure a clean Release tree with `BUILD_TESTING=ON` and `ASTRO_BUILD_EDITOR=OFF`, build, and run CTest. No SDL/bgfx/ImGui packages are installed by this first slice.
+
+Equivalent local preflight used WSL Ubuntu 24.04 with the same CMake profile:
+
+```powershell
+wsl.exe --exec bash -lc "cd /mnt/c/Users/zheka/Desktop/gpt/AstroEngine && cmake -S . -B build/10.1-portable-macos-profile -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DASTRO_BUILD_EDITOR=OFF && cmake --build build/10.1-portable-macos-profile --parallel 4 && ctest --test-dir build/10.1-portable-macos-profile --output-on-failure --parallel 2 --output-log build/10.1-portable-macos-profile/ctest.log"
+```
+
+Local Linux preflight: build succeeded and **71/71** tests passed in **1.55 s**. It does not substitute for or predict the macOS result. The first hosted result is pending. See [10.1 report](reports/10.1-macos-portable-core-ci.md).
+
 ## 09.164 — worker startup gate ordering
 
 The self-check invokes the same gate used by production with callback recorders. For a valid policy, expected order is `prepare`, `assign`, `resume`; for each invalid Job flag/value variant, the expected callback count is zero. The test makes no Win32 calls and does not claim native error/cleanup coverage.

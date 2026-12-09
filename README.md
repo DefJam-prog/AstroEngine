@@ -1,5 +1,9 @@
 # AstroEngine
 
+## Stage 10.1a — macOS portable-core CI (in progress)
+
+Added a least-privilege GitHub Actions workflow for a clean Release configure/build/CTest run on an Apple Silicon macOS runner. It checks out with a SHA-pinned MIT action and builds only the backend-neutral profile (`ASTRO_BUILD_EDITOR=OFF`); it installs no dependencies. The equivalent profile configured and built under WSL and passed **71/71** tests, but that is not macOS evidence. The first real macOS result will be recorded from the hosted run. This does not yet validate the Editor, SDL input, BGFX rendering, Apple resource adapters, or packaging. Stage 09 remains open; Stage 10.1 is in progress. See [10.1 report](docs/reports/10.1-macos-portable-core-ci.md).
+
 ## Stage 09 continuation — block worker launch until policy verification (09.164)
 
 Worker startup now passes through one internal gate that verifies the queried Job policy before completion-port setup, process assignment, or thread resume. Its integration self-check proves all launch callbacks stay untouched for **10/10** invalid policies, and the valid policy runs preparation → assignment → resume in order. Release validator build succeeded with zero warnings/errors; focused security and C# Game Tester tests passed **2/2**. See D445 and [09.164 report](docs/reports/09.164-worker-launch-policy-gate.md). The callback check does not simulate native API failures or verify OS handle cleanup after such failures. Stage 09 remains open; Stage 10 was not started.

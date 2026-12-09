@@ -6,6 +6,10 @@ Configured and built the optional standalone Windows Game UI runtime ZIP using t
 
 At the user's direction, macOS/Android/iOS porting is deferred. The hosted macOS job ended as cancelled before any steps ran, so it provides no macOS build evidence. Stage 09 remains open; see D447 and the [10.1 report](docs/reports/10.1-macos-portable-core-ci.md).
 
+## Stage 09 continuation — capture the active project Game View (09.167)
+
+The AI Game Tester evidence smoke now captures the normal `gameTarget` rendered from the temporary project scene's Play copy. D3D11 and Vulkan both produced a 286×166 frame with 676 red, 676 green and 676 blue marker pixels; the old hidden synthetic render target is removed. Full Windows Release CTest passed **185/186** with no failures; the conditional mixed-DPI test skipped because the displays report equal scaling. This verifies one fixed project fixture on two backends, not arbitrary gameplay or per-test-case visual assertions. Stage 08-dependent templates remain blocked by missing prerequisites. See D450 and the [09.167 report](docs/reports/09.167-project-gameview-evidence-scene.md).
+
 ## Stage 09 continuation — block worker launch until policy verification (09.164)
 
 Worker startup now passes through one internal gate that verifies the queried Job policy before completion-port setup, process assignment, or thread resume. Its integration self-check proves all launch callbacks stay untouched for **10/10** invalid policies, and the valid policy runs preparation → assignment → resume in order. Release validator build succeeded with zero warnings/errors; focused security and C# Game Tester tests passed **2/2**. See D445 and [09.164 report](docs/reports/09.164-worker-launch-policy-gate.md). The callback check does not simulate native API failures or verify OS handle cleanup after such failures. Stage 09 remains open; Stage 10 was not started.

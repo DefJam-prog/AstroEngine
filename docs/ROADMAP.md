@@ -4,6 +4,10 @@
 
 Stage 09 remains open and is not marked accepted. At the user's direction, 10.1 macOS, 10.2 Android and 10.3 iOS are deferred until platform porting is resumed. The queued macOS CI job ended cancelled before any steps ran; no macOS result is claimed. The platform-independent Windows release slice 10.4a configured, built and packaged the existing Game UI runtime; all **75/75** tests in that Release profile passed. This does not complete 10.4's documentation/examples/migration/release acceptance or Stage 10 as a whole. See D447 and [10.4a report](reports/10.4a-windows-runtime-package.md).
 
+## Stage 09 continuation — 09.167 active project Game View evidence
+
+The evidence smoke now reads back the same `gameTarget` used by the Editor, after rendering a saved temporary project scene and its Play copy. D3D11 and Vulkan returned **676 red, 676 green and 676 blue marker pixels** in the captured 286×166 viewport. The full Windows Release suite passed **185 tests**, failed **0**, and conditionally skipped the equal-scale mixed-DPI check (**186 total, 385.87 s**). This only verifies a fixed fixture; arbitrary gameplay frame capture/per-case assertions remain incomplete. Stage 08 templates are still deferred until their required gameplay systems and export path exist. See D450 and [09.167 report](reports/09.167-project-gameview-evidence-scene.md).
+
 ## Stage 09 continuation — 09.164 prove invalid Job policy blocks worker launch callbacks
 
 The production launch path now passes completion-port preparation/association, process assignment, and thread resume through a single policy gate. The integration self-check requires the valid policy to call those actions in order and each of 10 invalid policies to call none of them. Focused Release security and C# Game Tester tests passed **2/2**. This verifies the pre-launch control flow without calling Windows APIs in the self-check; native API error/cleanup injection remains outstanding. See D445 and [09.164 report](reports/09.164-worker-launch-policy-gate.md). Stage 09 remains open; Stage 10 was not started.

@@ -1,5 +1,9 @@
 # Журнал решений
 
+# D450 — Capture Game View evidence from the active project scene (Stage 09.167)
+
+The AI Game Tester visual-evidence smoke must read back the normal Editor `gameTarget` after it renders the saved temporary project scene's Play copy. Do not satisfy the pixel assertion with a second hidden target or scene. Explicitly put the known red/green/blue marker SpriteRenderers on that disposable project scene before starting Play, preserving its other transforms and test state. D3D11 and Vulkan both captured 286×166 with 676 pixels for each marker color; the full Windows Release CTest passed 185, failed 0, and skipped the equal-scale mixed-DPI check (186 total, 385.87 s). This establishes only the fixed fixture and these two Windows backends. General arbitrary-gameplay/per-case visual verification remains open, as do Stage 08 prerequisites for game templates. See [09.167 report](reports/09.167-project-gameview-evidence-scene.md) and the [Stage 09 audit](reports/09-stage-completion-audit.md).
+
 # D447 — Defer non-Windows platform ports while continuing Windows release validation (Stage 10)
 
 At the user's direction, defer 10.1 macOS, 10.2 Android and 10.3 iOS until they are explicitly resumed; do not mark any of them accepted. Continue with platform-independent/relevant Windows work under 10.4. The queued macOS CI job ended cancelled before executing steps and supplies no macOS evidence. For 10.4a, verify the existing Windows standalone Game UI runtime ZIP from a separate Release profile, including extraction, clean launch, bundled campaign and save/restore. Keep the Editor off in this package profile; register Editor-candidate build integration only when its required Editor/BGFX/C#/SDK profile is configured. The package Release profile passed 75/75 CTest tests. This is not a general Editor export or a Stage 10 completion. See [10.4a report](reports/10.4a-windows-runtime-package.md).

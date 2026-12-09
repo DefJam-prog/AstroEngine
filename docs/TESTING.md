@@ -1,5 +1,17 @@
 # Проверки и критерии готовности функций
 
+## Stage 09.167 — visual evidence from the active project Game View
+
+Build the Editor from an x64 Visual Studio 2022 Developer PowerShell, then run both fixed Game View evidence backend smokes and the complete Release profile:
+
+```powershell
+cmake --build build/07.2d-release-clean --config Release --target astro_editor --parallel 8
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 -R "^editor\.ai_game_tester\.game_view_evidence"
+ctest --test-dir build/07.2d-release-clean -C Release --output-on-failure --parallel 1 --output-log build/07.2d-release-clean/09.167-full-ctest.log
+```
+
+The first command requires an initialized MSVC developer environment. Both focused tests capture the same `gameTarget` rendered for the temporary project scene's Play copy and require red, green and blue sprite markers in the TGA. The verified Windows Release result was **2/2 focused** and **185 passed, 0 failed, 1 conditional skip of 186 total in 385.87 s**; the skip was the mixed-DPI test because attached displays report equal scales. Vulkan ran on the local AMD Radeon Graphics adapter. This is a fixed fixture and backend pair, not certification for arbitrary user scenes, all GPU drivers, or per-case gameplay visuals. See [09.167 report](reports/09.167-project-gameview-evidence-scene.md).
+
 ## 10.4a — Windows standalone runtime package
 
 From an x64 Visual Studio 2022 Developer PowerShell with the local `build/spike-deps` cache already prepared:

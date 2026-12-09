@@ -1,5 +1,9 @@
 # Статус проекта
 
+## Stage 09 continuation — 09.167 захват кадра активной сцены Game View
+
+Evidence smoke теперь захватывает обычный `gameTarget`, куда редактор выводит Play-копию временной проектной сцены. Из скрытого отдельного синтетического render target кадр больше не берётся. D3D11 и Vulkan: **286×166**, по **676** красных, зелёных и синих маркерных пикселей. Полный Windows Release CTest: **185 passed, 0 failed, 1 условный skip из 186 за 385.87 с**; пропущена проверка mixed-DPI, так как подключённые дисплеи имеют одинаковый масштаб. Это одна фиксированная сцена, не произвольное gameplay и не покейсовая визуальная проверка. Этап 09 остаётся незавершённым; шаблоны этапа 08 по-прежнему зависят от ещё не готовых подсистем. См. D450 и [09.167 report](reports/09.167-project-gameview-evidence-scene.md).
+
 ## Stage 10.4a — Windows runtime package release gate (verified)
 
 A separate Windows x64 MSVC Release profile configured and built the standalone Game UI runtime package from the already-present local SDL3/bgfx/ImGui cache; no package install or network fetch was performed. The generated ZIP was extracted and its runtime clean-start plus bundled Puzzle campaign/save-restore smoke passed. The full profile CTest passed **75/75 in 6.33 s**. An initially unconditional native-candidate Editor integration was incorrectly included in the Editor-off package profile; its registration now requires the Editor, BGFX runtime, C# runtime and local .NET SDK that the test actually uses. The package profile passes after that correction, and the full Editor build still registers the test. The audio smoke target now compiles with `/EHsc`; MSVC `C4530` warnings remain in other test targets. See D447 and [10.4a report](reports/10.4a-windows-runtime-package.md). Stage 09 remains open.

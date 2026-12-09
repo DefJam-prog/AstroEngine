@@ -6732,7 +6732,6 @@ public:
         auto pendingEditorLanguage = gEditorLanguage;
         bool editorSettingsWindowDrawn = false;
         SceneViewTarget sceneTarget{1}, gameTarget{2};
-        SceneViewTarget aiGameTesterGameViewSmokeTarget{7};
 #if defined(ASTRO_EDITOR_HAS_RENDER3D_SCENE_VIEW)
         SceneViewTarget assetModelPreviewTarget{5};
         sceneTarget.forceZeroLightLambert(directionalLightZeroShaderSmoke);
@@ -6953,7 +6952,6 @@ public:
         char name[256] = "My Game";
         std::string activeProject, message = tr("Create or open a project using File.");
         Scene scene(1, "Main Scene");
-        Scene aiGameTesterGameViewSmokeScene(2, "AI Game Tester Game View Smoke");
         Scene projectAssetPreviewScene(0xFFFF'FFF0u, "Project Model Preview");
         astro::core::EngineContext commandContext;
         astro::core::CommandRegistry commands(commandContext);
@@ -9356,7 +9354,7 @@ public:
         };
         std::filesystem::path smokeScreenshot;
         std::array<astro::assets::AssetId, 3> smokeSpriteAssets{};
-        if (smoke || benchmark)
+        if (smoke || benchmark || aiGameTesterEvidenceSmoke)
         {
             const auto started = logicDebugger.start(logicGraph);
             const auto evaluated = started ? logicDebugger.runToEnd()
@@ -10772,22 +10770,6 @@ public:
             blueTransform.position.x = 2.5;
             if (!scene.setTransform(child.value(), greenTransform) || !scene.setTransform(blueEntity.value(), blueTransform))
                 throw std::runtime_error("Visual regression sprite positioning failed");
-            if (aiGameTesterGameViewEvidenceSmoke)
-            {
-                constexpr std::array<double, 3> fixtureX{{-1.25, 0.0, 1.25}};
-                for (std::size_t index = 0; index < smokeSpriteAssets.size(); ++index)
-                {
-                    const auto fixtureEntity = aiGameTesterGameViewSmokeScene.createEntity(
-                        "Game View smoke sprite " + std::to_string(index));
-                    if (!fixtureEntity || !aiGameTesterGameViewSmokeScene.setSpriteRenderer(
-                            fixtureEntity.value(), smokeSpriteAssets[index]))
-                        throw std::runtime_error("Game View evidence smoke could not create its isolated sprite fixture");
-                    astro::scene::Transform fixtureTransform;
-                    fixtureTransform.position.x = fixtureX[index];
-                    if (!aiGameTesterGameViewSmokeScene.setTransform(fixtureEntity.value(), fixtureTransform))
-                        throw std::runtime_error("Game View evidence smoke could not position its isolated sprite fixture");
-                }
-            }
             if (!saveSystemDocument.createGroup("smoke-actors")
                 || !saveSystemDocument.setGroupMember("smoke-actors", root.value(), true)
                 || !saveSystemDocument.createProfile("smoke-progress")
@@ -10915,8 +10897,20 @@ public:
 #endif
                 }
                 else
+                {
+                    if (aiGameTesterGameViewEvidenceSmoke)
+                    {
+                        if (!scene.setSpriteRenderer(root.value(), smokeSpriteAssets[0], true)
+                            || !scene.setSpriteRenderer(child.value(), smokeSpriteAssets[1], true)
+                            || !scene.setSpriteRenderer(blueEntity.value(), smokeSpriteAssets[2], true))
+                            throw std::runtime_error("Game View evidence smoke could not configure sprites on the project scene");
+                        sceneDirty = true;
+                        if (!saveCurrentScene())
+                            throw std::runtime_error("Game View evidence smoke could not save its temporary project scene");
+                    }
                     playStarted = playSession.play(scene,
                         [](Scene&, double) { return astro::core::Result<void>::success(); });
+                }
                 if (!playStarted || !playSession.runtimeScene())
                     throw std::runtime_error("Game View runtime copy smoke failed");
             }
@@ -11396,8 +11390,7 @@ public:
                 aiGameTesterScreenshotMessage = tr("Finish a test for the open project before capturing evidence.");
                 return;
             }
-            auto& captureTarget = aiGameTesterGameViewEvidenceSmoke
-                ? aiGameTesterGameViewSmokeTarget : gameTarget;
+            auto& captureTarget = gameTarget;
             const auto source = captureTarget.framebufferTexture();
             const int width = captureTarget.framebufferWidth();
             const int height = captureTarget.framebufferHeight();
@@ -16000,18 +15993,6 @@ public:
                         program, sampler, outputMode, layout, renderedTexture, renderError,
                         benchmark ? &editorGameTiming : nullptr, gameViewRuntime3d))
                 {
-                    if (aiGameTesterGameViewEvidenceSmoke)
-                    {
-                        bgfx::TextureHandle smokeTexture = BGFX_INVALID_HANDLE;
-                        std::string smokeRenderError;
-                        if (!aiGameTesterGameViewSmokeTarget.render(aiGameTesterGameViewSmokeScene,
-                                &*assetRegistry, spriteTextures, static_cast<int>(available.x),
-                                static_cast<int>(available.y), program, sampler, outputMode, layout,
-                                smokeTexture, smokeRenderError))
-                            throw std::runtime_error("Game View evidence smoke fixture render failed: "
-                                + smokeRenderError);
-                        (void)smokeTexture;
-                    }
                     ImGui::Image(static_cast<ImTextureID>(renderedTexture.idx + 1), available,
                         framebufferUv0(), framebufferUv1());
 #if defined(ASTRO_EDITOR_HAS_RENDER3D_SCENE_VIEW)
